@@ -152,22 +152,39 @@ export function assignVoiceParts(tracks: { name: string | null; pitches: number[
 		}
 
 		// Divisi split: every desk needs its own, non-colliding number. Trust
-		// the file's own numbering only when it's complete and collision-free
-		// across every matched track; otherwise fall back to high->low
-		// mean-pitch order, the same tie-break the plain mean-pitch fallback
-		// below uses.
-		const explicit = matches.map((m) => m.subIndex);
-		const cleanNumbering = explicit.every((n) => n !== undefined) && new Set(explicit).size === explicit.length;
-		const ordered = cleanNumbering
-			? matches
-			: [...matches].sort((a, b) => meanPitch(tracks[b.index].pitches) - meanPitch(tracks[a.index].pitches));
+		// the file's own numbers whenever at least one track has one and none
+		// collide; an unnumbered track then takes the lowest free number in
+		// file order, so "Tenor" + "Tenor 2" reads as desks 1 and 2 the way
+		// the score means it. Colliding numbers, or no numbers at all, give
+		// no usable signal, so those fall back to high->low mean-pitch order,
+		// the same tie-break the plain mean-pitch fallback below uses.
+		const explicit = matches.map((m) => m.subIndex).filter((n) => n !== undefined);
+		const trustNumbering = explicit.length > 0 && new Set(explicit).size === explicit.length;
+		const subIndexByTrack = new Map<number, number>();
+		if (trustNumbering) {
+			const taken = new Set(explicit);
+			let next = 1;
+			for (const match of matches) {
+				if (match.subIndex !== undefined) {
+					subIndexByTrack.set(match.index, match.subIndex);
+					continue;
+				}
+				while (taken.has(next)) next++;
+				taken.add(next);
+				subIndexByTrack.set(match.index, next);
+			}
+		} else {
+			[...matches]
+				.sort((a, b) => meanPitch(tracks[b.index].pitches) - meanPitch(tracks[a.index].pitches))
+				.forEach((match, i) => subIndexByTrack.set(match.index, i + 1));
+		}
 
-		ordered.forEach((match, i) => {
-			const subIndex = cleanNumbering ? match.subIndex! : i + 1;
+		for (const match of matches) {
+			const subIndex = subIndexByTrack.get(match.index)!;
 			const id = `${base}-${subIndex}`;
 			trackParts[match.index] = id;
 			parts.push({ id, base, subIndex, label: `${capitalize(base)} ${subIndex}` });
-		});
+		}
 	}
 
 	// Pass 2: mean-pitch fallback (high->low) for whatever voice parts

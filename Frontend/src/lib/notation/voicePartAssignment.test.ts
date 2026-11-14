@@ -61,6 +61,31 @@ describe('assignVoiceParts ambiguous candidates', () => {
 	});
 });
 
+describe('assignVoiceParts desk numbering', () => {
+	const ids = (names: (string | null)[], pitches: number[][]) =>
+		assignVoiceParts(names.map((name, i) => ({ name, pitches: pitches[i] }))).trackParts;
+
+	it('gives an unnumbered part the lowest free desk, even when it sings lower (Ezekiel "Tenor" + "Tenor 2")', () => {
+		expect(ids(['Tenor', 'Tenor 2'], [[50], [57]])).toMatchObject({ 0: 'tenor-1', 1: 'tenor-2' });
+	});
+
+	it('fills free numbers in file order around the explicit ones', () => {
+		expect(ids(['Alto', 'Alto 1', 'Alto'], [[60], [62], [64]])).toEqual({ 0: 'alto-2', 1: 'alto-1', 2: 'alto-3' });
+	});
+
+	it('trusts complete, collision-free numbering as written', () => {
+		expect(ids(['Soprano 2', 'Soprano 1'], [[74], [67]])).toMatchObject({ 0: 'soprano-2', 1: 'soprano-1' });
+	});
+
+	it('falls back to high->low mean pitch when explicit numbers collide', () => {
+		expect(ids(['Bass 1', 'Bass 1'], [[40], [50]])).toMatchObject({ 0: 'bass-2', 1: 'bass-1' });
+	});
+
+	it('falls back to high->low mean pitch when no track is numbered', () => {
+		expect(ids(['Tenor', 'Tenor'], [[50], [57]])).toMatchObject({ 0: 'tenor-2', 1: 'tenor-1' });
+	});
+});
+
 describe('splitChordalDivisi', () => {
 	it('splits a base voice whose every onset has exactly 2 notes, higher pitch on desk 1', () => {
 		const notes: MIDINote[] = [
