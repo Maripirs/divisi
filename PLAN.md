@@ -182,10 +182,12 @@ choice is stored.
 
 ### Other open work
 
-- [ ] Piece-view converter ignores pickup measures: its fixed grid starts
+- [x] Piece-view converter ignores pickup measures: its fixed grid starts
       full measures at time 0, so every barline of a piece with a pickup
       (Ezekiel: eighth-note pickup) lands late by the pickup's length.
-      Found while fixing two-voice staves (75b92ad).
+      Found while fixing two-voice staves (75b92ad). Fixed in `c56f156`
+      (MusicXML only; MIDI carries no pickup). Not yet eyeballed in the
+      app on Ezekiel.
 - [ ] `assignVoiceParts` numbering: "Tenor" + "Tenor 2" falls back to
       mean-pitch order and can swap desks (Ezekiel tenors). Unnumbered
       parts should take the lowest free number in file order when the
