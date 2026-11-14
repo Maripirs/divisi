@@ -188,11 +188,12 @@ choice is stored.
       Found while fixing two-voice staves (75b92ad). Fixed in `c56f156`
       (MusicXML only; MIDI carries no pickup). Not yet eyeballed in the
       app on Ezekiel.
-- [ ] `assignVoiceParts` numbering: "Tenor" + "Tenor 2" falls back to
+- [x] `assignVoiceParts` numbering: "Tenor" + "Tenor 2" falls back to
       mean-pitch order and can swap desks (Ezekiel tenors). Unnumbered
       parts should take the lowest free number in file order when the
       explicit numbers don't collide. May be moot for Ezekiel once custom
-      lines land, still wrong in general.
+      lines land, still wrong in general. Fixed in `ede0272`; all-unnumbered
+      or colliding numbers still use mean-pitch order.
 
 Both halves of the ambiguous voice-part gate (Part A: `/review`
 confirmation, `cf362db`; Part B: Tracks-tab direct-upload gate, `4bb9fbc`)
