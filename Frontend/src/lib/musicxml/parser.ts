@@ -152,6 +152,7 @@ export function parseMusicXmlFile(xmlText: string): ParsedMIDI {
 	const keySignatureFifths = rawParts.map((p) => p.keySignatureFifths).find((v) => v != null) ?? 0;
 	const timeSignature = rawParts.map((p) => p.timeSignature).find((v) => v != null) ?? DEFAULT_TIME_SIGNATURE;
 	const tempoBPM = scoreTempoBPM;
+	const pickupMs = pickupMsFor(rawParts, timeSignature, tempoBPM);
 
 	return {
 		sourceMusicXml: xmlText,
@@ -160,12 +161,33 @@ export function parseMusicXmlFile(xmlText: string): ParsedMIDI {
 		lyrics: split.lyrics,
 		tempoBPM,
 		timeSignature,
+		...(pickupMs !== undefined && { pickupMs }),
 		keySignatureFifths,
 		parts: split.parts,
 		trackParts,
 		voicePartChannels: {},
 		ambiguousParts
 	};
+}
+
+/** Half a millisecond: comfortably above the float drift of summing
+ * `divisionsToMs` results, far below any real note value. */
+const PICKUP_TOLERANCE_MS = 0.5;
+
+/**
+ * The opening measure's length when it is a pickup: measurably shorter than
+ * one full bar of `timeSignature` at `tempoBPM`. Goes by measured length
+ * rather than `implicit="yes"`, since length is what actually moves every
+ * later barline (and some exports leave the attribute off). Read from the
+ * first part that has any measure at all, the same first-occurrence
+ * simplification as the time signature and key above.
+ */
+function pickupMsFor(rawParts: RawPart[], timeSignature: MIDITimeSignature, tempoBPM: number): number | undefined {
+	const firstMeasureMs = rawParts.map((p) => p.firstMeasureMs).find((v) => v != null);
+	if (firstMeasureMs == null) return undefined;
+	const fullMeasureMs = timeSignature.numerator * (4 / timeSignature.denominator) * (60_000 / tempoBPM);
+	const isPickup = firstMeasureMs > PICKUP_TOLERANCE_MS && firstMeasureMs < fullMeasureMs - PICKUP_TOLERANCE_MS;
+	return isPickup ? firstMeasureMs : undefined;
 }
 
 // MARK: - Per-part reading
@@ -203,6 +225,10 @@ interface RawPart {
 	lyrics: { text: string; timeMs: number; voice: string; measureIndex: number }[];
 	keySignatureFifths: number | null;
 	timeSignature: MIDITimeSignature | null;
+	/** How long the part's first `<measure>` lasts (its furthest-reaching
+	 * voice, same as every measure's length below), `null` for a part with
+	 * no measures. Feeds `pickupMsFor`. */
+	firstMeasureMs: number | null;
 }
 
 /**
@@ -226,7 +252,8 @@ function readPart(doc: Document, partId: string, name: string | null, initialTem
 		notes: [],
 		lyrics: [],
 		keySignatureFifths: null,
-		timeSignature: null
+		timeSignature: null,
+		firstMeasureMs: null
 	};
 
 	const partEl = doc.querySelector(`part[id="${partId}"]`);
@@ -329,6 +356,7 @@ function readPart(doc: Document, partId: string, name: string | null, initialTem
 					break;
 			}
 		}
+		if (measureIndex === 0) result.firstMeasureMs = measureEndMs - measureStartMs;
 		measureStartMs = measureEndMs;
 	}
 

@@ -72,3 +72,47 @@ describe('parseMusicXmlFile unnamed divisi', () => {
 		for (const n of parsed.notes) expect(Object.keys(n).sort()).toEqual(['durationMs', 'partId', 'pitch', 'startMs']);
 	});
 });
+
+/** Mirrors `engineAdapter.test.ts`'s `PICKUP_XML`: a one-eighth pickup in
+ * 2/4 (no tempo direction, so quarter = 500ms at the 120 BPM default), the
+ * lower part's pickup a measure rest. `implicit` is left off on purpose:
+ * the measured length alone has to mark it. */
+const PICKUP_SCORE = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list>
+    <score-part id="P1"><part-name>S</part-name></score-part>
+    <score-part id="P2"><part-name>A</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="0">
+      <attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note>${pitch('G', 4)}<duration>1</duration></note>
+    </measure>
+    <measure number="1">
+      <note>${pitch('C', 5)}<duration>2</duration></note>
+      <note><rest/><duration>2</duration></note>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="0">
+      <attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><rest measure="yes"/><duration>1</duration></note>
+    </measure>
+    <measure number="1">
+      <note>${pitch('E', 4)}<duration>4</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+describe('parseMusicXmlFile pickup', () => {
+	it('sets pickupMs to the opening measure length when it is short of a full bar', () => {
+		const parsed = parseMusicXmlFile(PICKUP_SCORE);
+		expect(parsed.pickupMs).toBe(250);
+		// Notes keep their own timing: the pickup starts at 0ms.
+		expect(parsed.notes.map((n) => n.startMs)).toEqual([0, 250, 250]);
+	});
+
+	it('omits pickupMs when the piece opens on a full bar', () => {
+		expect('pickupMs' in parseMusicXmlFile(SCORE)).toBe(false);
+	});
+});

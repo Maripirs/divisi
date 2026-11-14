@@ -163,6 +163,14 @@ export interface ParsedMIDI {
 	lyrics: MIDILyricEvent[];
 	tempoBPM: number;
 	timeSignature: MIDITimeSignature;
+	/** Length of an incomplete opening measure (a pickup, or anacrusis), in
+	 * ms at `tempoBPM`, e.g. "Ezekiel Saw de Wheel"'s one-eighth pickup.
+	 * Its first note still starts at 0ms; this only tells
+	 * `musicXmlConverter.ts` where the first barline falls, so every later
+	 * barline and measure number lines up with the printed score. Absent
+	 * when the piece starts on a full bar, or when the source is MIDI, which
+	 * carries no notion of a pickup. */
+	pickupMs?: number;
 	/** Signed count of sharps (positive) or flats (negative) in the initial
 	 * key signature. 0 (C major/A minor) when absent. */
 	keySignatureFifths: number;

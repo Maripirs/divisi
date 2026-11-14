@@ -74,13 +74,13 @@ export function convert(parsed: ParsedMIDI, partId: MixPart): ConvertResult {
 	if (!info || notesForId(parsed, partId).length === 0) throw new NoNotesForVoicePartError(partId);
 
 	const unitMs = msPerUnit(parsed.tempoBPM);
-	const unitsPerMeasure = unitsPerMeasureFor(parsed.timeSignature);
+	const grid = measureGridFor(parsed, unitMs);
 	const notes = notesForPart(parsed, info, unitMs);
-	const measureUnitSpans = measuresFor(notes, unitMs, unitsPerMeasure);
+	const measureUnitSpans = measuresFor(notes, unitMs, grid);
 	const useFlats = parsed.keySignatureFifths < 0;
 	const attributes = attributesXML(parsed.timeSignature, parsed.keySignatureFifths, info.base);
 
-	const body = bodyXML(measureUnitSpans.map((pieces) => [pieces]), useFlats, attributes);
+	const body = bodyXML(measureUnitSpans.map((pieces) => [pieces]), grid, useFlats, attributes);
 	const xml = scoreXML([{ id: 'P1', name: info.label, body }]);
 	return { xml, msPerWholeNote: unitMs * UNITS_PER_WHOLE_NOTE, staffVisualStates: ['active'], staffBases: [info.base] };
 }
@@ -123,7 +123,7 @@ export function convertVisualParts(
 	const displayVisualStates = merged.visualStates;
 
 	const unitMs = msPerUnit(displayParsed.tempoBPM);
-	const unitsPerMeasure = unitsPerMeasureFor(displayParsed.timeSignature);
+	const grid = measureGridFor(displayParsed, unitMs);
 	const useFlats = displayParsed.keySignatureFifths < 0;
 	const visibleParts = displayParsed.parts.filter((part) => displayVisualStates[part.id] !== 'off');
 
@@ -134,24 +134,23 @@ export function convertVisualParts(
 		const deskNotes = merged.notes.filter((n) => n.partId === part.id && n.desks);
 		if (deskNotes.length > 0) {
 			const deskLyrics = merged.lyrics.filter((l) => l.partId === part.id);
-			measureUnitSpansByPart.set(part.id, deskMeasuresFor(deskNotes, deskLyrics, unitMs, unitsPerMeasure));
+			measureUnitSpansByPart.set(part.id, deskMeasuresFor(deskNotes, deskLyrics, unitMs, grid));
 			continue;
 		}
 		const notes = notesForPart(displayParsed, part, unitMs);
-		measureUnitSpansByPart.set(part.id, measuresFor(notes, unitMs, unitsPerMeasure).map((pieces) => [pieces]));
+		measureUnitSpansByPart.set(part.id, measuresFor(notes, unitMs, grid).map((pieces) => [pieces]));
 	}
 
 	const sharedMeasureCount = Math.max(1, ...[...measureUnitSpansByPart.values()].map((m) => m.length));
-	const restMeasure: Measure = [restPieces(unitsPerMeasure)];
 	for (const part of visibleParts) {
 		const spans = measureUnitSpansByPart.get(part.id)!;
-		while (spans.length < sharedMeasureCount) spans.push(restMeasure);
+		while (spans.length < sharedMeasureCount) spans.push([restMeasureAt(spans.length, grid)]);
 	}
 
 	const parts = visibleParts.map((part, index) => {
 		const attributes = attributesXML(displayParsed.timeSignature, displayParsed.keySignatureFifths, part.base);
 		const color = displayVisualStates[part.id] === 'muted' ? mutedNoteColor : undefined;
-		const body = bodyXML(measureUnitSpansByPart.get(part.id)!, useFlats, attributes, color);
+		const body = bodyXML(measureUnitSpansByPart.get(part.id)!, grid, useFlats, attributes, color);
 		return { id: `P${index + 1}`, name: part.label, body };
 	});
 
@@ -220,10 +219,14 @@ function attachLyrics(notes: MIDINote[], lyricEvents: MIDILyricEvent[], unitMs: 
  * independent voices (see `deskMeasuresFor`). */
 type Measure = MeasurePiece[][];
 
-function restPieces(unitsPerMeasure: number): MeasurePiece[] {
-	return [
-		{ durationUnits: unitsPerMeasure, pitches: null, lyric: null, continuesFromPrevious: false, continuesToNext: false }
-	];
+function restPieces(units: number): MeasurePiece[] {
+	return [{ durationUnits: units, pitches: null, lyric: null, continuesFromPrevious: false, continuesToNext: false }];
+}
+
+/** A whole-measure rest for measure `index` of `grid`: pickup-length for
+ * measure 0 of a piece that opens with a pickup, a full bar otherwise. */
+function restMeasureAt(index: number, grid: MeasureGrid): MeasurePiece[] {
+	return restPieces(index === 0 ? grid.firstMeasureUnits : grid.unitsPerMeasure);
 }
 
 /**
@@ -248,16 +251,16 @@ function deskMeasuresFor(
 	notes: DisplayNote[],
 	lyrics: DisplayLyric[],
 	unitMs: number,
-	unitsPerMeasure: number
+	grid: MeasureGrid
 ): Measure[] {
 	const deskMeasures = ([1, 2] as DisplayDesk[]).map((desk) => {
 		const deskNotes = notes.filter((n) => n.desks?.includes(desk));
 		const deskLyrics = lyrics.filter((l) => l.desks?.includes(desk));
-		return measuresFor(attachLyrics(deskNotes, deskLyrics, unitMs), unitMs, unitsPerMeasure);
+		return measuresFor(attachLyrics(deskNotes, deskLyrics, unitMs), unitMs, grid);
 	});
 	const count = Math.max(...deskMeasures.map((m) => m.length));
 	const [upper, lower] = deskMeasures.map((m) =>
-		Array.from({ length: count }, (_, i) => m[i] ?? restPieces(unitsPerMeasure))
+		Array.from({ length: count }, (_, i) => m[i] ?? restMeasureAt(i, grid))
 	);
 
 	const twoVoice = upper.map((pieces, i) => !sameRhythm(pieces, lower[i]));
@@ -333,9 +336,36 @@ function unitsPerMeasureFor(timeSignature: MIDITimeSignature): number {
 	return timeSignature.numerator * (UNITS_PER_WHOLE_NOTE / timeSignature.denominator);
 }
 
-function measuresFor(notes: TimedNote[], unitMs: number, unitsPerMeasure: number): MeasurePiece[][] {
-	const timeline = buildTimeline(notes, unitMs, unitsPerMeasure);
-	return splitAtMeasureBoundaries(timeline, unitsPerMeasure);
+/** Where the barlines fall on the unit grid. Every measure is
+ * `unitsPerMeasure` long except the first, which is `firstMeasureUnits`:
+ * the same full bar for a piece that starts on a downbeat, or a shorter
+ * pickup (anacrusis) for one whose score opens with an incomplete measure,
+ * e.g. "Ezekiel Saw de Wheel"'s eighth-note pickup. Without that offset
+ * every barline after a pickup lands late by the pickup's length and the
+ * measure numbers drift one off the printed score. */
+interface MeasureGrid {
+	unitsPerMeasure: number;
+	firstMeasureUnits: number;
+	/** Whether `firstMeasureUnits` is a real pickup, i.e. shorter than a
+	 * full bar. Numbers it measure 0 (see `bodyXML`). */
+	hasPickup: boolean;
+}
+
+/** Only `ParsedMIDI.pickupMs` can mark a pickup (MIDI files never carry
+ * one), and only a pickup that still rounds to a partial bar on this grid
+ * counts: one that snaps to nothing or to a whole bar is just an ordinary
+ * downbeat start. No note times shift either way, since the parser already
+ * starts the pickup's first note at 0ms; only the barlines move. */
+function measureGridFor(parsed: ParsedMIDI, unitMs: number): MeasureGrid {
+	const unitsPerMeasure = unitsPerMeasureFor(parsed.timeSignature);
+	const pickupUnits = Math.round((parsed.pickupMs ?? 0) / unitMs);
+	const hasPickup = pickupUnits > 0 && pickupUnits < unitsPerMeasure;
+	return { unitsPerMeasure, firstMeasureUnits: hasPickup ? pickupUnits : unitsPerMeasure, hasPickup };
+}
+
+function measuresFor(notes: TimedNote[], unitMs: number, grid: MeasureGrid): MeasurePiece[][] {
+	const timeline = buildTimeline(notes, unitMs, grid);
+	return splitAtMeasureBoundaries(timeline, grid);
 }
 
 // MARK: - Grid quantization
@@ -355,9 +385,10 @@ interface GridEvent {
  * last measure comes out full: a file's closing beats of silence are rarely
  * a real MIDI event (nothing follows to end them against), so without this
  * the last measure would fall short of `unitsPerMeasure` and mis-justify in
- * notation software.
+ * notation software. The remainder is counted from the end of the first
+ * measure, so a pickup's offset doesn't leave the last measure short too.
  */
-function buildTimeline(notes: TimedNote[], unitMs: number, unitsPerMeasure: number): GridEvent[] {
+function buildTimeline(notes: TimedNote[], unitMs: number, grid: MeasureGrid): GridEvent[] {
 	const notesByStartUnit = new Map<number, { endUnit: number; pitch: number; lyric: string | null }[]>();
 	for (const note of notes) {
 		const startUnit = Math.round(note.startMs / unitMs);
@@ -401,8 +432,13 @@ function buildTimeline(notes: TimedNote[], unitMs: number, unitsPerMeasure: numb
 		unitCursor = note.endUnit;
 	}
 
-	const remainder = unitCursor % unitsPerMeasure;
-	if (remainder !== 0) {
+	// An empty timeline stays empty (the caller pads whole rest measures);
+	// otherwise fill up to the next barline. Before the first barline that
+	// is just the rest of the first measure, which the double modulo covers
+	// too: a cursor short of a pickup's end gives a negative offset.
+	const { unitsPerMeasure, firstMeasureUnits } = grid;
+	const remainder = (((unitCursor - firstMeasureUnits) % unitsPerMeasure) + unitsPerMeasure) % unitsPerMeasure;
+	if (unitCursor > 0 && remainder !== 0) {
 		timeline.push({ startUnit: unitCursor, durationUnits: unitsPerMeasure - remainder, pitches: null, lyric: null });
 	}
 	return timeline;
@@ -426,23 +462,22 @@ interface MeasurePiece {
  * can't represent a single `<note>` crossing a barline, only two tied notes
  * either side of it.
  */
-function splitAtMeasureBoundaries(timeline: GridEvent[], unitsPerMeasure: number): MeasurePiece[][] {
+function splitAtMeasureBoundaries(timeline: GridEvent[], grid: MeasureGrid): MeasurePiece[][] {
 	const measures: MeasurePiece[][] = [[]];
-	let measureStart = 0;
+	let measureEnd = grid.firstMeasureUnits;
 
 	for (const event of timeline) {
 		// How many barline-crossing pieces this event will produce, given
 		// where the measure boundary currently sits — computed up front so
 		// each piece emitted below can know whether a later piece of the
 		// same event follows, for tie continuation.
-		const totalPieces = pieceCount(event.startUnit, event.durationUnits, measureStart, unitsPerMeasure);
+		const totalPieces = pieceCount(event.startUnit, event.durationUnits, measureEnd, grid.unitsPerMeasure);
 		const isNote = event.pitches !== null;
 
 		let remainingStart = event.startUnit;
 		let remainingDuration = event.durationUnits;
 		let pieceIndex = 0;
 		while (remainingDuration > 0) {
-			const measureEnd = measureStart + unitsPerMeasure;
 			const roomInMeasure = measureEnd - remainingStart;
 			const pieceDuration = Math.min(remainingDuration, roomInMeasure);
 			measures[measures.length - 1].push({
@@ -456,7 +491,7 @@ function splitAtMeasureBoundaries(timeline: GridEvent[], unitsPerMeasure: number
 			remainingDuration -= pieceDuration;
 			pieceIndex += 1;
 			if (remainingStart >= measureEnd) {
-				measureStart = measureEnd;
+				measureEnd += grid.unitsPerMeasure;
 				measures.push([]);
 			}
 		}
@@ -467,20 +502,21 @@ function splitAtMeasureBoundaries(timeline: GridEvent[], unitsPerMeasure: number
 
 /** Dry-run of the splitting loop above that only counts how many
  * barline-crossing pieces `duration` units starting at `start` would
- * produce — used as a look-ahead so tie-continuation flags can be set in a
- * single real pass. */
-function pieceCount(start: number, duration: number, measureStart: number, unitsPerMeasure: number): number {
+ * produce, given that the current measure ends at `measureEnd`. Used as a
+ * look-ahead so tie-continuation flags can be set in a single real pass.
+ * Taking the current measure's end rather than its start is what lets a
+ * short pickup measure come first: every later measure is a full bar. */
+function pieceCount(start: number, duration: number, measureEnd: number, unitsPerMeasure: number): number {
 	let remainingStart = start;
 	let remainingDuration = duration;
-	let boundary = measureStart;
+	let boundary = measureEnd;
 	let count = 0;
 	while (remainingDuration > 0) {
-		const measureEnd = boundary + unitsPerMeasure;
-		const pieceDuration = Math.min(remainingDuration, measureEnd - remainingStart);
+		const pieceDuration = Math.min(remainingDuration, boundary - remainingStart);
 		remainingStart += pieceDuration;
 		remainingDuration -= pieceDuration;
 		count += 1;
-		if (remainingStart >= measureEnd) boundary = measureEnd;
+		if (remainingStart >= boundary) boundary += unitsPerMeasure;
 	}
 	return count;
 }
@@ -656,11 +692,21 @@ function escapeXmlText(text: string): string {
  * and multi-part conversions. `color`, when given, tints this part's
  * rendered symbols for muted/custom display modes. A measure with more than
  * one voice writes each in turn, numbered, with a `<backup>` back to the
- * barline between them. */
-function bodyXML(measures: Measure[], useFlats: boolean, firstMeasureAttributesXML: string, color?: string): string {
+ * barline between them. A pickup is written the way score editors write it,
+ * `<measure number="0" implicit="yes">`, so the full bars after it number
+ * from 1 and match the printed score; otherwise numbering starts at 1. */
+function bodyXML(
+	measures: Measure[],
+	grid: MeasureGrid,
+	useFlats: boolean,
+	firstMeasureAttributesXML: string,
+	color?: string
+): string {
 	let body = '';
 	measures.forEach((voices, measureIndex) => {
-		body += `    <measure number="${measureIndex + 1}">\n`;
+		const isPickup = grid.hasPickup && measureIndex === 0;
+		const number = grid.hasPickup ? measureIndex : measureIndex + 1;
+		body += `    <measure number="${number}"${isPickup ? ' implicit="yes"' : ''}>\n`;
 		if (measureIndex === 0) body += firstMeasureAttributesXML;
 		voices.forEach((measureEvents, voiceIndex) => {
 			const voice = voices.length > 1 ? voiceIndex + 1 : undefined;

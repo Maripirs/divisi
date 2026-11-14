@@ -8,11 +8,11 @@
 // composable in the repo (steps 1-3 only moved pure fns): same runes, same
 // `$lib/...` imports, just a factory that owns the annotation list/sheet/
 // shares `$state` and every CRUD/share call. External reads the moved code
-// needs (`remoteMeta.pieceId`, `page.data.user`, `parsed.timeSignature`) are
-// threaded in as getters rather than closed over. `remoteMeta`/`parsed` are
-// assigned imperatively in the component (not `$state`), and getters keep
-// this testable, matching how steps 1-2 passed params instead of importing
-// module state.
+// needs (`remoteMeta.pieceId`, `page.data.user`, `parsed.timeSignature` and
+// its pickup length) are threaded in as getters rather than closed over.
+// `remoteMeta`/`parsed` are assigned imperatively in the component (not
+// `$state`), and getters keep this testable, matching how steps 1-2 passed
+// params instead of importing module state.
 
 import {
 	AnnotationApiError,
@@ -28,6 +28,7 @@ import {
 } from '$lib/api/annotations';
 import type { MIDITimeSignature } from '$lib/midi/types';
 import { m } from '$lib/paraglide/messages';
+import { measureNumberAt } from '$lib/player/measureNumber';
 
 export interface AnnotationControllerDeps {
 	/** `remoteMeta?.pieceId`. Annotations only exist for a real Backend
@@ -38,6 +39,10 @@ export interface AnnotationControllerDeps {
 	/** `parsed?.timeSignature`, `undefined` until `bootstrap()` parses the
 	 * file (or for a PDF-only piece that never parses anything). */
 	timeSignature: () => MIDITimeSignature | undefined;
+	/** Length of the piece's pickup measure in whole notes (see
+	 * `pickupWholeNotesFor`), `undefined` when it opens on a full bar, so
+	 * labels count the pickup as measure 0 like the printed score. */
+	pickupWholeNotes: () => number | undefined;
 }
 
 // `null` closed; otherwise either a brand-new marker's position (create)
@@ -79,13 +84,12 @@ export function createAnnotationController(deps: AnnotationControllerDeps) {
 	/** "Measure N" rather than a raw beat/whole-note count, matching how a
 	 * singer actually talks about a spot in the music (and the fixture-era
 	 * `AnnotationModal`'s own framing). Tempo-independent: `positionWholeNotes`
-	 * (and thus the stored position) never changes when tempo is adjusted. */
+	 * (and thus the stored position) never changes when tempo is adjusted.
+	 * Pickup-aware, see `measureNumberAt`. */
 	function measureLabel(wholeNotes: number): string {
 		const timeSignature = deps.timeSignature();
 		if (!timeSignature) return m.piece_annotation_position_generic();
-		const { numerator, denominator } = timeSignature;
-		const measureLenWholeNotes = numerator / denominator;
-		const measureNumber = measureLenWholeNotes > 0 ? Math.floor(wholeNotes / measureLenWholeNotes) + 1 : 1;
+		const measureNumber = measureNumberAt(wholeNotes, timeSignature, deps.pickupWholeNotes());
 		return m.piece_annotation_measure({ number: measureNumber });
 	}
 

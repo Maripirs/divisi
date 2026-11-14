@@ -60,6 +60,7 @@
 	import { listGuestGroupNotes, type PieceNote } from '$lib/api/pieceNotes';
 	import { listGroupCues } from '$lib/api/pieceMarkup';
 	import { createAnnotationController } from '$lib/player/annotations.svelte';
+	import { pickupWholeNotesFor } from '$lib/player/measureNumber';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
 
@@ -459,7 +460,7 @@
 	// the PDF markup UI, which is not annotation-specific.
 	const canAnnotate = $derived(!!remoteMeta && !actsAsGuest);
 	// F4: the whole annotation feature (list/sheet/shares state + CRUD/share
-	// calls) lives in this composable now (round-2 cleanup step 4). The three
+	// calls) lives in this composable now (round-2 cleanup step 4). The
 	// external reads it needs are threaded in as getters: `remoteMeta`/`parsed`
 	// are assigned imperatively later in this file (not `$state`), and the
 	// arrow-fn getters aren't invoked until the controller acts, so referring
@@ -467,7 +468,8 @@
 	const ann = createAnnotationController({
 		pieceId: () => remoteMeta?.pieceId,
 		currentUser: () => page.data.user ?? undefined,
-		timeSignature: () => parsed?.timeSignature
+		timeSignature: () => parsed?.timeSignature,
+		pickupWholeNotes: () => (parsed ? pickupWholeNotesFor(parsed) : undefined)
 	});
 
 	// F22: cue glyphs render in the PDF player for everyone with the reference
