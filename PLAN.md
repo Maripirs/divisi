@@ -156,6 +156,20 @@ Listen mode already drives the engine cursor from the app's own player.
       straight to `finished` with no one-frame `matched` state, so the UI
       turns that last note green from `finished`. Acceptance: Playwright
       pass with a fake mic stream; human sing-test below.
+      Done (UI, unwired): `practice/pitchMode.ts` (`PitchModeController`:
+      prompt / requesting / listening / denied / unavailable over an
+      injected `PitchTracker`, `micErrorKind`, `needlePosition`,
+      `matchedStepIndex`, unit-tested), `PitchPracticePanel.svelte`
+      (needle with in-tune band and hold bar, green "in tune" flash held
+      600 ms after a one-frame match, green finish, settings: tolerance 30
+      cents, hold 400 ms, any octave), piece page Pitch button, part
+      picker, tap-to-jump, current step in the selection colour.
+      Left: (1) wire Slice 6's mic tracker into `practice/pitchTracker.ts`
+      (`createPitchTracker` is null, so Pitch stays disabled; adapt it to
+      `start(onFrame)` with `PitchFrame` {timeMs, frequency, confidence},
+      `stop()`, rejecting with `MicError` or the getUserMedia DOMException);
+      (2) the Playwright fake-mic pass (skipped for time); (3) real green
+      note colouring once the engine has `setNoteColors`.
 
 **Tasks (Human):**
 - [ ] Slice 1: when the tuner reads flat, run `__divisiAudio.direct()` in
