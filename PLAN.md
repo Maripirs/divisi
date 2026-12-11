@@ -129,8 +129,9 @@ Listen mode already drives the engine cursor from the app's own player.
       Playwright pass stepping a real piece.
       Done 102e4fd (`stepSession.ts`, `e2e/step-mode.spec.ts`, run with
       `--no-deps`). Scoped out: declared divisi layouts
-      (`AdaptiveScoreView`, needs a cross-section staff mapping), and a
-      step always sounds for 1 s rather than its written length.
+      (`AdaptiveScoreView`, needs a cross-section staff mapping). A step
+      now sounds for its written length (longest note of a chord, at the
+      current tempo, clamped to 0.15 to 4 s): cfd28d5.
 - [x] **Slice 5: Pitch detector (pure).** YIN or similar over a
       `Float32Array` and sample rate, returning frequency + confidence.
       Acceptance: unit tests on synthetic signals (sines across the vocal
