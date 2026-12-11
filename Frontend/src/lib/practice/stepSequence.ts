@@ -21,6 +21,7 @@ export interface StepSequenceSource {
 				readonly isGrace: boolean;
 				readonly tiedToId: NoteId | null;
 				readonly hidden: boolean;
+				readonly durationWholes: number;
 			}[];
 		}[];
 	}[];
@@ -34,9 +35,13 @@ export interface StepSequenceSource {
  *   every voice included; for a rest step, the rests.
  * - `midiPitches`: their pitches, low to high, without duplicates (two
  *   voices in unison sound one key). Empty for a rest step.
+ * - `durationWholes`: the longest written duration among those notes (a
+ *   chord sounds as long as its longest note), in whole notes. A tie's
+ *   continuation is not added: this is the struck note's own value.
  */
 export interface PracticeStep extends OnsetGroup {
 	readonly midiPitches: readonly number[];
+	readonly durationWholes: number;
 }
 
 export interface StepSequenceOptions {
@@ -89,6 +94,8 @@ export function buildStepSequence(
 		pitches: Set<number>;
 		rests: NoteId[];
 		held: boolean;
+		struckWholes: number;
+		restWholes: number;
 	}
 	const slots = new Map<number, Slot>();
 	for (const [staffIndex, staff] of score.staves.entries()) {
@@ -101,18 +108,22 @@ export function buildStepSequence(
 				const key = onsetKey(onset);
 				let slot = slots.get(key);
 				if (!slot) {
-					slot = { struck: [], pitches: new Set(), rests: [], held: false };
+					slot = { struck: [], pitches: new Set(), rests: [], held: false, struckWholes: 0, restWholes: 0 };
 					slots.set(key, slot);
 				}
 				const midi = midiPitchForEngineNote(note);
 				if (midi === null) {
 					// A rest, or a pitch out of MIDI range: nothing to sound.
-					if (!note.pitch) slot.rests.push(note.id);
+					if (!note.pitch) {
+						slot.rests.push(note.id);
+						slot.restWholes = Math.max(slot.restWholes, note.durationWholes);
+					}
 				} else if (continuations.has(note.id)) {
 					slot.held = true;
 				} else {
 					slot.struck.push(note.id);
 					slot.pitches.add(midi);
+					slot.struckWholes = Math.max(slot.struckWholes, note.durationWholes);
 				}
 			}
 		}
@@ -121,9 +132,14 @@ export function buildStepSequence(
 	const steps: PracticeStep[] = [];
 	for (const [wholes, slot] of slots) {
 		if (slot.struck.length > 0) {
-			steps.push({ wholes, noteIds: slot.struck, midiPitches: [...slot.pitches].sort((a, b) => a - b) });
+			steps.push({
+				wholes,
+				noteIds: slot.struck,
+				midiPitches: [...slot.pitches].sort((a, b) => a - b),
+				durationWholes: slot.struckWholes
+			});
 		} else if (options.includeRests && !slot.held && slot.rests.length > 0) {
-			steps.push({ wholes, noteIds: slot.rests, midiPitches: [] });
+			steps.push({ wholes, noteIds: slot.rests, midiPitches: [], durationWholes: slot.restWholes });
 		}
 	}
 	return steps.sort((a, b) => a.wholes - b.wholes);

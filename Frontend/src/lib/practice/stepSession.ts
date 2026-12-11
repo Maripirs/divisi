@@ -110,3 +110,18 @@ export function stepSounds(
 	}
 	return sounds;
 }
+
+/** Shortest and longest a step sounds, so a grace-sized value still speaks
+ * and a long held note does not drone on past the next arrow press. */
+export const STEP_SOUND_MIN_MS = 150;
+export const STEP_SOUND_MAX_MS = 4000;
+
+/** How long a step of `durationWholes` sounds: Listen mode's conversion
+ * (`msPerWholeNote`, at the piece's original tempo) divided by `rate`, the
+ * current tempo over the original (`MidiPlayer`'s rate), clamped. Falls
+ * back to the minimum when the timing is unknown. */
+export function stepSoundMs(durationWholes: number, msPerWholeNote: number, rate = 1): number {
+	const ms = rate > 0 ? (durationWholes * msPerWholeNote) / rate : 0;
+	if (!Number.isFinite(ms) || ms <= 0) return STEP_SOUND_MIN_MS;
+	return Math.min(STEP_SOUND_MAX_MS, Math.max(STEP_SOUND_MIN_MS, ms));
+}

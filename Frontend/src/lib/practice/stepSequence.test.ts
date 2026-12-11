@@ -191,6 +191,36 @@ describe('buildStepSequence with a tie under another voice', () => {
 			[1, []]
 		]);
 	});
+
+	it('gives each step its struck note\'s written length, not the tie chain', () => {
+		const steps = buildStepSequence(score, index, { includeRests: true });
+		expect(steps.map((step) => step.durationWholes)).toEqual([0.5, 0.25, 0.25, 0.5]);
+	});
+});
+
+describe('buildStepSequence durations in a chord across voices', () => {
+	const score = importMusicXml(`<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+	<part-list><score-part id="P1"><part-name>S</part-name></score-part></part-list>
+	<part id="P1">
+		<measure number="1">
+			<attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+			<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+			<note><chord/><pitch><step>E</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type></note>
+			<note><pitch><step>D</step><octave>5</octave></pitch><duration>3</duration><voice>1</voice><type>quarter</type><dot/></note>
+			<backup><duration>4</duration></backup>
+			<note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><type>half</type></note>
+		</measure>
+	</part>
+</score-partwise>`);
+
+	it('sounds a step as long as its longest note', () => {
+		const steps = buildStepSequence(score, createOnsetIndex(score));
+		expect(steps.map((step) => [step.wholes, step.durationWholes])).toEqual([
+			[0, 0.5],
+			[0.125, 0.375]
+		]);
+	});
 });
 
 /** A hidden C5 (print-object="no") between two visible notes, then a bar

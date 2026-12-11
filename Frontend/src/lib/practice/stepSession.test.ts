@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createOnsetIndex, importMusicXml } from 'notation-engine';
 import { buildStepSequence } from './stepSequence';
-import { StepSession, stepSounds } from './stepSession';
+import { StepSession, STEP_SOUND_MAX_MS, STEP_SOUND_MIN_MS, stepSoundMs, stepSounds } from './stepSession';
 
 const steps = [0, 0.25, 0.75, 1].map((wholes) => ({ wholes, noteIds: [`n${wholes}`] }));
 
@@ -94,5 +94,21 @@ describe('stepSounds', () => {
 	it('is just the step with no other parts', () => {
 		expect(stepSounds([67], [], 0.4)).toEqual([{ midiPitch: 67, volume: 1 }]);
 		expect(stepSounds([], [], 0.4)).toEqual([]);
+	});
+});
+
+describe('stepSoundMs', () => {
+	it('converts written wholes to ms at the current tempo', () => {
+		// 2000 ms per whole note: a quarter is 500 ms, at double tempo 250 ms.
+		expect(stepSoundMs(0.25, 2000)).toBe(500);
+		expect(stepSoundMs(0.25, 2000, 2)).toBe(250);
+		expect(stepSoundMs(0.5, 2000, 0.5)).toBe(2000);
+	});
+
+	it('clamps tiny and very long values, and unknown timing', () => {
+		expect(stepSoundMs(1 / 64, 2000)).toBe(STEP_SOUND_MIN_MS);
+		expect(stepSoundMs(4, 2000)).toBe(STEP_SOUND_MAX_MS);
+		expect(stepSoundMs(0.25, 0)).toBe(STEP_SOUND_MIN_MS);
+		expect(stepSoundMs(0.25, 2000, 0)).toBe(STEP_SOUND_MIN_MS);
 	});
 });

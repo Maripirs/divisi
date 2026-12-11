@@ -53,7 +53,7 @@
 		type PracticePart,
 		type PracticeStep
 	} from '$lib/practice/stepSequence';
-	import { StepSession, stepSounds, type StepSessionState } from '$lib/practice/stepSession';
+	import { StepSession, stepSoundMs, stepSounds, type StepSessionState } from '$lib/practice/stepSession';
 	import type { OnsetIndex, Score as EngineScore } from 'notation-engine';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
@@ -407,9 +407,8 @@
 	// separate scores with different staves each. Session-only, never
 	// persisted: a piece always opens in Listen mode.
 	type PracticeMode = 'listen' | 'step' | 'pitch';
-	// How long a step sounds, and how loud the other parts are under it
-	// with "also play the other parts" on.
-	const STEP_SOUND_MS = 1000;
+	// How loud the other parts are under a step with "also play the other
+	// parts" on. A step sounds for its written length (`stepSoundMs`).
 	const STEP_OTHERS_VOLUME = 0.4;
 	let practiceMode = $state<PracticeMode>('listen');
 	// The score the engine view is showing, reported by its `onScore`.
@@ -1161,7 +1160,11 @@
 		const others = stepPlayOthers
 			? otherStavesSounding(engineScore.score, engineScore.onsets, step.wholes, stepStaves)
 			: [];
-		player?.previewChord(stepSounds(step.midiPitches, others, STEP_OTHERS_VOLUME), STEP_SOUND_MS);
+		const rate = player && player.baseBPM > 0 ? player.tempoBPM / player.baseBPM : 1;
+		player?.previewChord(
+			stepSounds(step.midiPitches, others, STEP_OTHERS_VOLUME),
+			stepSoundMs(step.durationWholes, msPerWholeNote, rate)
+		);
 	}
 
 	function handleGlobalKeydown(event: KeyboardEvent) {
