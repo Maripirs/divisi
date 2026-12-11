@@ -84,7 +84,7 @@ Listen mode already drives the engine cursor from the app's own player.
 - [ ] `npm run check` / `test` / `build` green throughout
 
 **Tasks (Claude):**
-- [ ] **Slice 0: Foundation.** Remove the `[DEBUG-a4f2]` pitch-drift probe
+- [x] **Slice 0: Foundation.** Remove the `[DEBUG-a4f2]` pitch-drift probe
       from `Frontend/src/lib/audio/player.ts` (or keep it only until Slice
       1's diagnosis lands), sync the vendored engine to v0.3.0, and commit
       the engine path (`?renderer=engine`, tap-to-select, read-mode arrow
@@ -94,7 +94,8 @@ Listen mode already drives the engine cursor from the app's own player.
       `EngineScoreView` (no title block, like OSMD's `drawTitle: false`).
       Partly done: engine path committed on 0.1.0 (e9bb335); synced to
       0.3.0 (045ac8f) with `header: false`, Step mode skipping hidden
-      notes (78778c1). Left: the probe removal.
+      notes (78778c1). The `[DEBUG-a4f2]` probe is gone from `player.ts`
+      (verified by grep, 2026-12-11).
 - [ ] **Slice 1: Fix the audio pitch drift.** After a while on a piece,
       playback and tapped notes go flat (C4 measured at 258 Hz vs 261.6,
       about 24 cents) and sometimes recover; a fresh tab is in tune. Ruled
@@ -134,11 +135,13 @@ Listen mode already drives the engine cursor from the app's own player.
       `Float32Array` and sample rate, returning frequency + confidence.
       Acceptance: unit tests on synthetic signals (sines across the vocal
       range, vibrato, noise/silence rejected, octave-error cases).
-- [ ] **Slice 6: Mic tracker.** `getUserMedia` only after a user gesture,
+- [x] **Slice 6: Mic tracker.** `getUserMedia` only after a user gesture,
       per-frame detection, reports nearest note and cents off, full
       cleanup on stop (tracks stopped, nodes disconnected). Needs HTTPS
       (localhost is fine). Acceptance: unit tests with a fake stream/frame
       source; manual mic check.
+      Done ab97759 (`micTracker.ts`, injectable getUserMedia, AudioContext
+      and frame clock). Manual mic check is a human task below.
 - [x] **Slice 7: Pitch session logic (pure).** State machine: the target
       is the current step of the chosen part; holding within a tolerance
       for a hold time advances; rests auto-advance; settings for tolerance
@@ -166,6 +169,9 @@ Listen mode already drives the engine cursor from the app's own player.
 - [ ] Step mode device check (`?renderer=engine`): iOS Safari audio on
       first tap, own-vs-other-parts volume, phone layout of the practice
       bar, scroll-follow on Der Abend, default part pick.
+- [ ] Slice 6 manual mic check: on localhost, start a `MicTracker` from a
+      tap, sing or play A4 and confirm the note and cents, then stop and
+      confirm the browser's mic indicator goes off.
 - [ ] Sing-test Step and Pitch mode on a laptop, a phone, and iOS Safari.
 
 ### Custom lines [ ] (design not started)
