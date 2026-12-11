@@ -54,6 +54,10 @@
 		type PracticeStep
 	} from '$lib/practice/stepSequence';
 	import { StepSession, stepSounds, type StepSessionState } from '$lib/practice/stepSession';
+	import { DEFAULT_PITCH_SESSION_SETTINGS, PitchSession, type PitchSessionSettings } from '$lib/practice/pitchSession';
+	import { PitchModeController, type PitchModeState } from '$lib/practice/pitchMode';
+	import { createPitchTracker } from '$lib/practice/pitchTracker';
+	import PitchPracticePanel from '$lib/components/PitchPracticePanel.svelte';
 	import type { OnsetIndex, Score as EngineScore } from 'notation-engine';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
@@ -399,8 +403,9 @@
 	// --- Practice modes --------------------------------------------------
 	// Listen is the player as it always was. Step walks the score note by
 	// note (see `$lib/practice/stepSequence` and `stepSession`), sounding
-	// each step as it lands; Pitch (mic, "wait for pitch") is not built yet
-	// and shows disabled. Step mode needs the engine renderer's note ids, so
+	// each step as it lands; Pitch (mic, "wait for pitch") walks the same
+	// steps as the singer sings them in tune, and shows disabled until a mic
+	// tracker is wired in. Step mode needs the engine renderer's note ids, so
 	// the switch only shows on the plain engine view: not on OSMD, and not on
 	// a declared divisi layout (`AdaptiveScoreView`), whose sections are
 	// separate scores with different staves each. Session-only, never
@@ -446,9 +451,23 @@
 	let stepSteps = $derived(
 		engineScore ? buildStepSequence(engineScore.score, engineScore.onsets, { staves: stepStaves }) : []
 	);
-	let currentStepNoteIds = $derived(
-		practiceMode === 'step' && stepState ? (stepSession?.steps[stepState.stepIndex]?.noteIds ?? []) : null
-	);
+	// Pitch mode: the same steps, advanced by singing them in tune (see
+	// `$lib/practice/pitchMode`). The mic tracker is injected; Pitch stays
+	// disabled until one is wired into `createPitchTracker`.
+	let pitchController = $state.raw<PitchModeController<PracticeStep> | null>(null);
+	let pitchState = $state.raw<PitchModeState | null>(null);
+	let pitchSettings = $state.raw<PitchSessionSettings>({ ...DEFAULT_PITCH_SESSION_SETTINGS });
+	// Until the engine can colour notes (`setNoteColors`), the current pitch
+	// step is marked with the selection colour like Step mode's; the panel
+	// shows the green "in tune" for a match, and for the last step from
+	// 'finished' (which skips 'matched').
+	let currentStepNoteIds = $derived.by(() => {
+		if (practiceMode === 'step' && stepState) return stepSession?.steps[stepState.stepIndex]?.noteIds ?? [];
+		if (practiceMode === 'pitch' && pitchState && pitchController) {
+			return pitchController.session.steps[pitchState.session.stepIndex]?.noteIds ?? [];
+		}
+		return null;
+	});
 	let pdfView: PdfView | undefined = $state();
 
 	// F4: annotations only ever exist for a real Backend piece (Backend's
@@ -655,6 +674,7 @@
 	}
 
 	onDestroy(() => {
+		pitchController?.stop();
 		destroyed = true;
 		cancelAnimationFrame(rafHandle);
 		clearTimeout(wakeRetryTimer);
@@ -915,6 +935,10 @@
 			soundStep();
 			return;
 		}
+		if (practiceMode === 'pitch' && pitchController) {
+			pitchController.goTo(stepIndexAt(pitchController.session.steps, wholeNotes));
+			return;
+		}
 		seek(wholeNotes * msPerWholeNote);
 		const playing = audioSource === 'reference' ? referencePlayer?.isPlaying : player?.isPlaying;
 		if (midiPitch !== null && !playing) player?.previewNote(midiPitch);
@@ -1096,32 +1120,80 @@
 		return `${part.name ?? ''}@${part.staves.join(',')}`;
 	}
 
+	/** The step at or before `wholes`, by the same rule Step mode uses. */
+	function stepIndexAt(steps: readonly PracticeStep[], wholes: number): number {
+		return Math.max(0, new StepSession(steps, wholes).state.stepIndex);
+	}
+
+	/** Where the practice cursor is in the music: the current step or pitch
+	 * step's onset, or the playback position. */
+	function practiceWholes(): number {
+		if (stepSession?.currentStep) return stepSession.currentStep.wholes;
+		if (pitchController && pitchState) {
+			const step = pitchController.session.steps[pitchState.session.stepIndex];
+			if (step) return step.wholes;
+		}
+		return msPerWholeNote > 0 ? positionMs / msPerWholeNote : 0;
+	}
+
+	function newPitchSession(steps: readonly PracticeStep[], wholes: number): PitchSession<PracticeStep> {
+		const session = new PitchSession(steps, pitchSettings);
+		session.goTo(stepIndexAt(steps, wholes));
+		return session;
+	}
+
 	function setPracticeMode(mode: PracticeMode) {
-		if (mode === practiceMode || mode === 'pitch') return;
+		if (mode === practiceMode) return;
+		if (mode === 'pitch' && !createPitchTracker) return;
+		const wholes = practiceWholes();
+		// Leaving Pitch mode always releases the mic.
+		pitchController?.stop();
+		pitchController = null;
+		pitchState = null;
 		if (mode === 'step') {
 			// Stepping and playback would talk over each other.
 			player?.pause();
-			stepSession = new StepSession(stepSteps, msPerWholeNote > 0 ? positionMs / msPerWholeNote : 0);
+			stepSession = new StepSession(stepSteps, wholes);
 			stepState = stepSession.state;
 			practiceMode = 'step';
 			soundStep();
 			return;
 		}
-		// Back to Listen from where stepping left off.
-		const step = stepSession?.currentStep;
-		if (step && msPerWholeNote > 0) seek(step.wholes * msPerWholeNote);
 		stepSession = null;
 		stepState = null;
+		if (mode === 'pitch' && createPitchTracker) {
+			player?.pause();
+			// The mic is only asked for when the singer presses start (a user
+			// gesture, which iOS Safari needs), never on entering the mode.
+			pitchController = new PitchModeController(
+				newPitchSession(stepSteps, wholes),
+				createPitchTracker,
+				(state) => (pitchState = state)
+			);
+			pitchState = pitchController.state;
+			practiceMode = 'pitch';
+			return;
+		}
+		// Back to Listen from where practising left off.
+		if (msPerWholeNote > 0) seek(wholes * msPerWholeNote);
 		practiceMode = mode;
+	}
+
+	function setPitchSettings(settings: Partial<PitchSessionSettings>) {
+		pitchSettings = { ...pitchSettings, ...settings };
+		pitchController?.setSettings(settings);
 	}
 
 	// The piece reloaded its score (a display change): keep the step session
 	// on the new steps, at the same place in the music.
 	$effect(() => {
 		const steps = stepSteps;
-		if (practiceMode !== 'step') return;
+		if (practiceMode !== 'step' && practiceMode !== 'pitch') return;
 		untrack(() => {
 			if (stepSession && stepSession.steps !== steps) stepState = stepSession.setSteps(steps);
+			if (pitchController && pitchController.session.steps !== steps) {
+				pitchController.setSession(newPitchSession(steps, practiceWholes()));
+			}
 		});
 	});
 
@@ -1593,9 +1665,18 @@
 					>
 						{m.piece_mode_step()}
 					</button>
-					<button type="button" disabled title={m.piece_mode_pitch_soon()}>{m.piece_mode_pitch()}</button>
+					<button
+						type="button"
+						class:active={practiceMode === 'pitch'}
+						aria-pressed={practiceMode === 'pitch'}
+						disabled={!createPitchTracker}
+						title={createPitchTracker ? undefined : m.piece_mode_pitch_soon()}
+						onclick={() => setPracticeMode('pitch')}
+					>
+						{m.piece_mode_pitch()}
+					</button>
 				</div>
-				{#if practiceMode === 'step'}
+				{#if practiceMode === 'step' || practiceMode === 'pitch'}
 					<div class="practice-options">
 						<select
 							class="practice-part-select"
@@ -1607,7 +1688,7 @@
 								<option value={partKey(part)}>{part.name ?? m.piece_step_part_numbered({ number: index + 1 })}</option>
 							{/each}
 						</select>
-						{#if stepStaves}
+						{#if stepStaves && practiceMode === 'step'}
 							<label class="practice-toggle">
 								<input
 									type="checkbox"
@@ -1803,6 +1884,17 @@
 							{m.piece_step_position({ current: stepState.stepIndex + 1, total: stepState.stepCount })}
 						</span>
 					{/if}
+				{:else if practiceMode === 'pitch' && pitchState && pitchController}
+					<PitchPracticePanel
+						mic={pitchState.mic}
+						session={pitchState.session}
+						stepCount={pitchController.session.steps.length}
+						settings={pitchSettings}
+						onStart={() => void pitchController?.start()}
+						onStop={() => pitchController?.stop()}
+						onRestart={() => pitchController?.goTo(0)}
+						onSettings={setPitchSettings}
+					/>
 				{:else}
 				<button class="play-btn" onclick={togglePlay} aria-label={isPlaying ? m.piece_pause() : m.piece_play()}>
 					{#if isPlaying}
