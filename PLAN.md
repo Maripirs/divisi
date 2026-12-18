@@ -273,6 +273,14 @@ render, MusicXML-DOM as the editable model) was already spiked and proven.
 
 ## Backlog
 
+- Rehearsal / performance view (mainly iPad): an admin-ordered set list
+  ("repertoire") for the group, shown as a distraction-free, full-screen
+  score view that steps piece to piece in that order. Each singer sees
+  their own drawn markup on each piece. Open questions: one repertoire per
+  group or several named ones (e.g. per concert), page-turn gestures or
+  foot pedal, whether audio/play-along is available or score-only, and
+  offline caching for venues with bad wifi.
+
 - Repeats: Listen mode's audio plays measures in written order (no repeat
   or ending expansion), so Step and Pitch mode do too. A later slice should
   expand repeats for all three together (engine `measurePlayOrder`, plus a
