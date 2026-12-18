@@ -43,6 +43,15 @@ branch, not on `main`.
   chord-based divisi auto-split (pitch-rank-per-onset, unison onsets on
   both desks; audio/mixer-only, does not add a staff to the score), and a
   Tracks tab "Generate lyrics from PDF" admin button.
+- **Season reset + piece archive** (0d79763, 2026-12-18): admin-only piece
+  archive (`pieces.archived_at`, migration `a7d3c9e5b1f2`; archived pieces
+  404 for members and guests, admins keep everything) with an Archive
+  action and a collapsed "Archived" section on the Tracks tab, plus a
+  "Start new season" danger-zone card on the About tab
+  (`POST /groups/{id}/season-reset`: typed-name confirm, one transaction,
+  deletes homework, carpool, weekly notes, responsibility dates/signups,
+  team signups; optionally archives every piece; keeps schedules, roles,
+  teams, and the standing carpool board). Not yet deployed.
 - **iOS app**: paused 2026-08-27, code removed from `main` 2026-09-14 (see
   the `pre-cleanup-audit-20260914` tag to recover it). Portability
   constraint (keep pure-algorithm logic free of platform types) stands if
