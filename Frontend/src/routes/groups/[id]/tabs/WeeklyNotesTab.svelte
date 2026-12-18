@@ -184,7 +184,7 @@
 							<span>{m.groups_promote_piece_field()}</span>
 							<select name="pieceId" bind:value={promotingPieceIdDraft} required>
 								<option value="" disabled>{m.groups_promote_choose_piece()}</option>
-								{#each data.tracks as track (track.piece_id)}
+								{#each data.tracks.filter((t) => !t.archived_at) as track (track.piece_id)}
 									<option value={track.piece_id}>{track.title}</option>
 								{/each}
 							</select>

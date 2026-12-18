@@ -28,6 +28,7 @@ from app.api.schemas import (
     KnownNameOut,
     KnownNameRenameIn,
 )
+from app.api.schemas.groups import SeasonResetIn, SeasonResetOut
 from app.core.config import get_settings
 from app.core.join_codes import generate_join_code, normalize_join_code
 from app.core.rate_limit import rate_limit_guest
@@ -39,6 +40,7 @@ from app.services.groups import get_group_or_404
 from app.services.known_names import list_known_names, rename_known_name
 from app.services.pages import require_member_page_access, seed_default_page_settings
 from app.services.participants import merge_participant
+from app.services.season import SeasonResetCategories, reset_season
 
 router = APIRouter(prefix="/groups", tags=["groups"])
 
@@ -260,6 +262,41 @@ def update_rehearsal_schedule(
     db.commit()
     db.refresh(group)
     return _group_out(group, membership.role)
+
+
+@router.post("/{group_id}/season-reset", response_model=SeasonResetOut)
+def season_reset(
+    group_id: str,
+    payload: SeasonResetIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> SeasonResetOut:
+    """The "Start new season" reset: admin-only, permanently deletes the selected
+    categories of season-bound data (see `app/services/season.py` for what
+    each one covers and what's kept) and optionally archives every current
+    piece, all in one transaction. 400 unless `confirm_group_name` matches
+    the group's name exactly."""
+    group = get_group_or_404(group_id, db)
+    _require_admin(group_id, current_user, db)
+    if payload.confirm_group_name != group.name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Confirmation does not match the group name"
+        )
+    categories = SeasonResetCategories(
+        homework=payload.homework,
+        carpool=payload.carpool,
+        weekly_notes=payload.weekly_notes,
+        responsibilities=payload.responsibilities,
+        team_signups=payload.team_signups,
+        archive_pieces=payload.archive_pieces,
+    )
+    try:
+        counts = reset_season(group_id, categories, db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return SeasonResetOut(**counts)
 
 
 @router.get("/{group_id}/page-settings", response_model=list[GroupPageSettingOut])

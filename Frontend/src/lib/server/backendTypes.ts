@@ -442,6 +442,22 @@ export interface LibraryEntryOut {
 	 * false. See `Backend/app/api/schemas/library.py`'s `LibraryEntryOut`. */
 	has_lyrics: boolean;
 	lyrics_pending_review: boolean;
+	/** Admin-only piece archive (`Piece.archived_at`, ISO timestamp), null
+	 * when active. Only ever non-null for a caller who admins the owning
+	 * group: members never receive archived pieces at all. */
+	archived_at: string | null;
+}
+
+/** `POST /groups/{id}/season-reset`'s response: rows deleted (or pieces
+ * archived) per category, `null` for a category that wasn't selected. See
+ * `Backend/app/api/schemas/groups.py`'s `SeasonResetOut`. */
+export interface SeasonResetOut {
+	homework: number | null;
+	carpool: { events: number; posts: number; seat_claims: number; rider_interests: number } | null;
+	weekly_notes: number | null;
+	responsibilities: { dates: number; signups: number } | null;
+	team_signups: number | null;
+	archived_pieces: number | null;
 }
 
 /** One `PieceVersion`, as returned by version-lifecycle routes

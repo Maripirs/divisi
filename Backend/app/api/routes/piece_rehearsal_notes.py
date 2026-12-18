@@ -21,7 +21,7 @@ from app.db.session import get_db
 from app.services.common import get_or_404
 from app.services.groups import get_group_or_404, require_admin, require_member
 from app.services.pages import require_member_page_access
-from app.services.pieces import get_piece_or_404
+from app.services.pieces import get_piece_or_404, require_not_archived_for
 
 router = APIRouter(tags=["piece-rehearsal-notes"])
 
@@ -85,6 +85,7 @@ def list_piece_rehearsal_notes(
 ) -> list[PieceRehearsalNote]:
     _require_group_piece(group_id, piece_id, db)
     require_member(group_id, current_user, db)
+    require_not_archived_for(get_piece_or_404(piece_id, db), current_user.id, db)
     require_member_page_access(group_id, GroupPage.weekly_notes, current_user.id, db)
     return (
         db.query(PieceRehearsalNote)

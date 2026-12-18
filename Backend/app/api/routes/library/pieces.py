@@ -1,6 +1,9 @@
 """Library routes: piece CRUD and the caller's library listing."""
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -81,6 +84,51 @@ def delete_piece_route(
     piece = _get_piece_or_404(piece_id, db)
     _require_review_authority(piece, current_user, db)
     delete_piece(piece, db)
+
+
+def _require_archivable(piece_id: str, user: User, db: Session) -> Piece:
+    """Archive/restore is a group-admin call on a group-owned piece only: a
+    personal piece has nobody to hide it from."""
+    piece = _get_piece_or_404(piece_id, db)
+    if piece.owner_type != OwnerType.group:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only group-owned pieces can be archived"
+        )
+    _require_review_authority(piece, user, db)
+    return piece
+
+
+@router.post("/pieces/{piece_id}/archive", response_model=PieceOut)
+def archive_piece(
+    piece_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Piece:
+    """Hide a group piece from members and guests (see `Piece.archived_at`).
+    Idempotent: archiving an already-archived piece keeps its original
+    timestamp."""
+    piece = _require_archivable(piece_id, current_user, db)
+    if piece.archived_at is None:
+        piece.archived_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(piece)
+    return piece
+
+
+@router.post("/pieces/{piece_id}/restore", response_model=PieceOut)
+def restore_piece(
+    piece_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Piece:
+    """Undo `archive_piece`: the piece is visible to the group again, with
+    everything it had before."""
+    piece = _require_archivable(piece_id, current_user, db)
+    if piece.archived_at is not None:
+        piece.archived_at = None
+        db.commit()
+        db.refresh(piece)
+    return piece
 
 
 @router.put("/pieces/{piece_id}/default-tempo", response_model=PieceOut)
@@ -240,11 +288,20 @@ def list_my_library(
         row[0]
         for row in db.query(GroupMembership.group_id).filter(GroupMembership.user_id == current_user.id).all()
     ]
+    admin_group_ids = {
+        row[0]
+        for row in db.query(GroupMembership.group_id)
+        .filter(GroupMembership.user_id == current_user.id, GroupMembership.role == GroupRole.admin)
+        .all()
+    }
     distributed_rows = (
         db.query(Distribution, PieceVersion, Piece)
         .join(PieceVersion, Distribution.piece_version_id == PieceVersion.id)
         .join(Piece, PieceVersion.piece_id == Piece.id)
         .filter(Distribution.group_id.in_(my_group_ids))
+        # An archived piece only reaches the admins of the group that owns
+        # it; for everyone else it's as if it was never distributed.
+        .filter(or_(Piece.archived_at.is_(None), Piece.owner_id.in_(admin_group_ids)))
         .order_by(Distribution.distributed_at.desc())
         .all()
         if my_group_ids
@@ -260,12 +317,6 @@ def list_my_library(
     # reachable while ambiguous parts are still unresolved. Scoped to
     # groups this user actually admins — a plain member has no business
     # seeing a track before it's been shared with the group.
-    admin_group_ids = {
-        row[0]
-        for row in db.query(GroupMembership.group_id)
-        .filter(GroupMembership.user_id == current_user.id, GroupMembership.role == GroupRole.admin)
-        .all()
-    }
     undistributed_admin_pieces: list[Piece] = []
     if admin_group_ids:
         distributed_piece_ids = {
@@ -315,6 +366,7 @@ def list_my_library(
                 music_file_name=latest.file_name,
                 pdf_file_name=latest.pdf_file_name,
                 has_lyrics=latest.has_lyrics,
+                archived_at=piece.archived_at,
                 **omr_fields_by_piece[piece.id],
             )
         )
@@ -344,6 +396,7 @@ def list_my_library(
                     music_file_name=version.file_name,
                     pdf_file_name=version.pdf_file_name,
                     has_lyrics=version.has_lyrics,
+                    archived_at=piece.archived_at,
                     **omr_fields_by_piece[piece.id],
                 )
             )
@@ -371,6 +424,7 @@ def list_my_library(
                 music_file_name=latest.file_name,
                 pdf_file_name=latest.pdf_file_name,
                 has_lyrics=latest.has_lyrics,
+                archived_at=piece.archived_at,
                 **omr_fields_by_piece[piece.id],
             )
         )

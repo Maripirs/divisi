@@ -1,8 +1,8 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { backendFetch, backendJson } from '$lib/server/backend';
+import { BackendApiError, backendFetch, backendJson } from '$lib/server/backend';
 import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
-import type { GroupPage, PageAudience } from '$lib/server/backendTypes';
+import type { GroupPage, PageAudience, SeasonResetOut } from '$lib/server/backendTypes';
 import type { Actions } from '../$types';
 import { runAction } from './_shared';
 
@@ -87,6 +87,38 @@ export const groupActions = {
 		return runAction('description', () =>
 			backendFetch(locals.token, `/groups/${params.id}/description`, { method: 'PUT', body: JSON.stringify({ description: description || null }) }, fetch)
 		);
+	},
+
+	// Admin-only "Start new season": permanently deletes each checked
+	// category in one Backend transaction (see `app/services/season.py`)
+	// and optionally archives every current piece. Not `runAction`: the
+	// success payload carries the Backend's per-category counts so the
+	// About tab can show what was actually removed. The Backend re-checks
+	// `confirm_group_name` itself; the typed-name gate on the page is
+	// friction, not the safety check.
+	seasonReset: async ({ request, locals, fetch, params }) => {
+		const form = await request.formData();
+		const body = {
+			confirm_group_name: String(form.get('confirmGroupName') ?? ''),
+			homework: form.get('homework') === 'on',
+			carpool: form.get('carpool') === 'on',
+			weekly_notes: form.get('weekly_notes') === 'on',
+			responsibilities: form.get('responsibilities') === 'on',
+			team_signups: form.get('team_signups') === 'on',
+			archive_pieces: form.get('archive_pieces') === 'on'
+		};
+		try {
+			const counts = await backendJson<SeasonResetOut>(
+				locals.token,
+				`/groups/${params.id}/season-reset`,
+				{ method: 'POST', body: JSON.stringify(body) },
+				fetch
+			);
+			return { success: true, form: 'seasonReset', counts };
+		} catch (err) {
+			if (err instanceof BackendApiError) return fail(err.status, { error: err.message, form: 'seasonReset' });
+			throw err;
+		}
 	},
 
 	// Any member (including an admin, as long as they're not the last one

@@ -25,6 +25,7 @@ class PieceOut(BaseModel):
     composer: str | None = None
     youtube_url: str | None = None
     presentation: PiecePresentation | None = None
+    archived_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -169,6 +170,10 @@ class LibraryEntryOut(BaseModel):
     # `app.db.models.DraftKind` / `_omr_fields_batch` below.
     has_lyrics: bool = False
     lyrics_pending_review: bool = False
+    # Admin-only piece archive (`Piece.archived_at`). Only ever non-null on
+    # an entry the caller admins: members never receive archived pieces at
+    # all, so the Tracks tab can split on this without a role check.
+    archived_at: datetime | None = None
 
 
 class GuestPieceOut(BaseModel):

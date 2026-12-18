@@ -61,6 +61,14 @@
 		setTimeout(() => (joinLinkCopied = false), 2000);
 	}
 
+	// Info/About tab (admin): "Start new season". `confirmingSeason` drives
+	// the `ConfirmButton` so a successful reset can close it again;
+	// `seasonConfirmName` is the typed group name that unlocks the submit
+	// (the Backend re-checks it, this is just friction).
+	let confirmingSeason = $state(false);
+	let seasonConfirmName = $state('');
+	let resettingSeason = $state(false);
+
 	let removePassword = $state(false);
 	let savingGuestSettings = $state(false);
 	let savingPageSettings = $state(false);
@@ -404,6 +412,96 @@
 			</button>
 		</form>
 	</section>
+
+	<!-- Danger zone, kept last on purpose. Every category but "archive
+	     pieces" is a permanent delete (see Backend `app/services/season.py`),
+	     so the confirm step spells that out and won't submit until the
+	     group's exact name is typed. -->
+	<section class="card danger-zone">
+		<p class="card-eyebrow danger-eyebrow">{m.groups_season_title()}</p>
+		<p class="card-note">{m.groups_season_note()}</p>
+		{#if form?.form === 'seasonReset' && form && 'counts' in form && form.counts}
+			{@const c = form.counts}
+			<p class="success">{m.groups_season_done()}</p>
+			<ul class="season-counts">
+				{#if c.homework !== null}<li>{m.groups_season_count_homework({ count: c.homework })}</li>{/if}
+				{#if c.carpool !== null}
+					<li>{m.groups_season_count_carpool({ events: c.carpool.events, posts: c.carpool.posts })}</li>
+				{/if}
+				{#if c.weekly_notes !== null}<li>{m.groups_season_count_weekly_notes({ count: c.weekly_notes })}</li>{/if}
+				{#if c.responsibilities !== null}
+					<li>
+						{m.groups_season_count_responsibilities({
+							dates: c.responsibilities.dates,
+							signups: c.responsibilities.signups
+						})}
+					</li>
+				{/if}
+				{#if c.team_signups !== null}<li>{m.groups_season_count_team_signups({ count: c.team_signups })}</li>{/if}
+				{#if c.archived_pieces !== null}<li>{m.groups_season_count_archived({ count: c.archived_pieces })}</li>{/if}
+			</ul>
+		{/if}
+		<ConfirmButton bind:confirming={confirmingSeason}>
+			{#snippet trigger(start)}
+				<button
+					type="button"
+					class="btn btn-danger btn-block"
+					onclick={() => {
+						seasonConfirmName = '';
+						start();
+					}}
+				>
+					{m.groups_season_start()}
+				</button>
+			{/snippet}
+			{#snippet confirm(cancel)}
+				<form
+					method="POST"
+					action="?/seasonReset"
+					use:enhance={() => {
+						resettingSeason = true;
+						return async ({ result, update }) => {
+							resettingSeason = false;
+							// Close the confirm step only on success; a failed
+							// submit stays open with its error, same as
+							// `ConfirmButton`'s own convention.
+							if (result.type === 'success') confirmingSeason = false;
+							await update();
+						};
+					}}
+				>
+					<p class="card-note">{m.groups_season_choose()}</p>
+					<label class="checkline"><input type="checkbox" name="homework" checked /><span>{m.groups_season_homework()}</span></label>
+					<label class="checkline"><input type="checkbox" name="carpool" checked /><span>{m.groups_season_carpool()}</span></label>
+					<label class="checkline"><input type="checkbox" name="weekly_notes" checked /><span>{m.groups_season_weekly_notes()}</span></label>
+					<label class="checkline"><input type="checkbox" name="responsibilities" checked /><span>{m.groups_season_responsibilities()}</span></label>
+					<label class="checkline"><input type="checkbox" name="team_signups" checked /><span>{m.groups_season_team_signups()}</span></label>
+					<label class="checkline"><input type="checkbox" name="archive_pieces" /><span>{m.groups_season_archive_pieces()}</span></label>
+					<p class="card-note">{m.groups_season_keeps()}</p>
+					<p class="error">{m.groups_season_warning()}</p>
+					<label class="field">
+						<span>{m.groups_season_type_name({ name: data.group.name })}</span>
+						<input name="confirmGroupName" bind:value={seasonConfirmName} autocomplete="off" spellcheck="false" />
+					</label>
+					{#if form?.form === 'seasonReset' && form?.error}
+						<p class="error">{form.error}</p>
+					{/if}
+					<div class="btn-row">
+						<button type="button" class="btn btn-outline" onclick={cancel} disabled={resettingSeason}>
+							{m.action_cancel()}
+						</button>
+						<button
+							type="submit"
+							class="btn btn-danger"
+							disabled={resettingSeason || seasonConfirmName !== data.group.name}
+						>
+							{resettingSeason ? m.groups_season_resetting() : m.groups_season_confirm()}
+						</button>
+					</div>
+				</form>
+			{/snippet}
+		</ConfirmButton>
+	</section>
 {:else}
 	<section class="card">
 		<p class="card-eyebrow">{m.groups_about_tab_title()}</p>
@@ -494,5 +592,20 @@
 
 	.page-setting-row select {
 		flex: 0 0 auto;
+	}
+
+	.danger-zone {
+		border-color: color-mix(in srgb, var(--danger) 45%, var(--border) 55%);
+	}
+
+	.danger-eyebrow {
+		color: var(--danger);
+	}
+
+	.season-counts {
+		margin: 0.25rem 0 0.5rem;
+		padding-left: 1.1rem;
+		font-size: 0.8125rem;
+		color: var(--text-muted);
 	}
 </style>

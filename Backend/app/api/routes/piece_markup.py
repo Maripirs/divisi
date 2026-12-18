@@ -18,7 +18,7 @@ from app.api.deps import get_current_user
 from app.api.schemas import MarkupMarkCreate, MarkupMarkOut, MarkupMarkUpdate
 from app.db.models import GroupMembership, GroupRole, OwnerType, Piece, PieceMarkupMark, User
 from app.db.session import get_db
-from app.services.pieces import get_piece_or_404
+from app.services.pieces import get_piece_or_404, require_not_archived_for
 
 router = APIRouter(prefix="/piece-markup", tags=["piece-markup"])
 
@@ -27,7 +27,9 @@ def _can_access_piece(piece: Piece, user: User, db: Session) -> bool:
     """Same access gate as `Annotation` (B5) — owner, or member of the
     owning group. Kept as its own local copy rather than a shared import:
     matches this codebase's existing convention of small, self-contained
-    route modules (see `annotations.py`'s identical helper)."""
+    route modules (see `annotations.py`'s identical helper). An archived
+    group piece 404s for non-admins before this even answers."""
+    require_not_archived_for(piece, user.id, db)
     if piece.owner_type == OwnerType.user:
         return piece.owner_id == user.id
     membership = (

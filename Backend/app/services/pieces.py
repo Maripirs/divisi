@@ -78,8 +78,31 @@ def get_piece_or_404(piece_id: str, db: Session) -> Piece:
     return get_or_404(db, Piece, piece_id, "Piece not found")
 
 
+def is_archived_for(piece: Piece, user_id: str | None, db: Session) -> bool:
+    """True when `piece` is an archived group piece and the caller is not an
+    admin of its owning group (a plain member, a guest, or an outsider).
+    For those callers an archived piece simply doesn't exist: every gate
+    below turns this into the same 404 a missing piece gets, so the archive
+    never leaks through a direct link. Admins always see it."""
+    if piece.owner_type != OwnerType.group or piece.archived_at is None:
+        return False
+    if user_id is None:
+        return True
+    return group_role(piece.owner_id, user_id, db) != GroupRole.admin
+
+
+def require_not_archived_for(piece: Piece, user_id: str | None, db: Session) -> None:
+    """404 (same detail as `get_piece_or_404`) when `is_archived_for`."""
+    if is_archived_for(piece, user_id, db):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Piece not found")
+
+
 def require_piece_access(piece: Piece, user_id: str, db: Session) -> None:
-    """Can this user work on (view / add a version to) this piece?"""
+    """Can this user work on (view / add a version to) this piece? An
+    archived group piece 404s for anyone but the group's admins (see
+    `is_archived_for`), checked first so a non-admin can't tell an archived
+    piece apart from a missing one."""
+    require_not_archived_for(piece, user_id, db)
     if piece.owner_type == OwnerType.user:
         if piece.owner_id != user_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not the owner of this piece")

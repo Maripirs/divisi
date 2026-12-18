@@ -56,6 +56,17 @@
 	// only take effect on Save), deleting a track is its own explicit
 	// click-to-confirm step (see the `ConfirmButton` in the edit panel).
 	let deletingTrack = $state(false);
+	// Admin-only piece archive: in-flight flags for the edit panel's
+	// "Archive track" and the "Archived" section's per-row Restore.
+	let archivingTrack = $state(false);
+	let restoringPieceId = $state<string | null>(null);
+
+	// `archived_at` is only ever set on an entry the caller admins (the
+	// Backend never sends an archived piece to a member), so this split
+	// needs no role check of its own; `mode` below still keeps the
+	// "Archived" section admin-view-only.
+	let activeTracks = $derived(data.tracks.filter((track) => !track.archived_at));
+	let archivedTracks = $derived(data.tracks.filter((track) => !!track.archived_at));
 
 	// Admin sees every distributed track, including ones with no practice
 	// file wired up yet (so they know what still needs fixing) — a member
@@ -120,20 +131,20 @@
 
 	let visibleTracks = $derived(
 		mode === 'admin'
-			? data.tracks
+			? activeTracks
 			: // F43: most-resourced pieces first (player + reference + PDF count,
 				// descending) so a member sees what they can actually do the most
 				// with up top, not raw Backend order. `.sort()` on a copy (never
 				// `data.tracks` itself) with no secondary key: JS's stable sort
 				// keeps ties in their pre-sort relative order on its own.
-				[...data.tracks.filter((track) => getPieceByTitle(track.title) || track.has_music || track.has_pdf)].sort(
+				[...activeTracks.filter((track) => getPieceByTitle(track.title) || track.has_music || track.has_pdf)].sort(
 					(a, b) => trackResourceCount(b) - trackResourceCount(a)
 				)
 	);
 </script>
 
 {#if mode === 'admin'}
-	<p class="tab-meta">{m.groups_shared_count({ count: data.tracks.length })}</p>
+	<p class="tab-meta">{m.groups_shared_count({ count: activeTracks.length })}</p>
 {/if}
 {#if visibleTracks.length === 0}
 	<p class="empty">{m.library_no_tracks()}</p>
@@ -295,6 +306,28 @@
 									</a>
 								</div>
 							{/if}
+						</div>
+					</form>
+
+					<!-- Archive: hides the track from members and guests, nothing
+					     deleted. Its own `<form>` (can't nest inside the edit form
+					     above), and deliberately not behind a confirm step: it's
+					     fully reversible from the "Archived" section below. -->
+					<form
+						method="POST"
+						action="?/archiveTrack"
+						class="edit-section"
+						use:enhance={withSubmitting((v) => (archivingTrack = v), () => (editingDetailsPieceId = null))}
+					>
+						<input type="hidden" name="pieceId" value={track.piece_id} />
+						<p class="card-note">{m.groups_archive_track_note()}</p>
+						{#if form?.form === 'archiveTrack' && form?.error}
+							<p class="error">{form.error}</p>
+						{/if}
+						<div class="btn-row">
+							<button type="submit" class="btn btn-outline" disabled={archivingTrack || savingDetails}>
+								{archivingTrack ? m.groups_archiving() : m.groups_archive_track()}
+							</button>
 						</div>
 					</form>
 
@@ -465,6 +498,41 @@
 		</section>
 	{/each}
 	</div>
+{/if}
+{#if mode === 'admin' && archivedTracks.length > 0}
+	<!-- Admin-only "Archived" section: collapsed by default, so last
+	     season's repertoire stays out of the way until someone wants it
+	     back. Members never get archived entries at all (see
+	     `activeTracks` above). -->
+	<section class="card">
+		<Disclosure variant="inline">
+			{#snippet summary()}{m.groups_archived_section({ count: archivedTracks.length })}{/snippet}
+			{#snippet children()}
+				<p class="card-note">{m.groups_archived_note()}</p>
+				{#if form?.form === 'restoreTrack' && form?.error}
+					<p class="error">{form.error}</p>
+				{/if}
+				{#each archivedTracks as track (track.piece_id)}
+					<div class="list-row">
+						<span>
+							{track.title}
+							{#if track.composer}<span class="dim"> · {track.composer}</span>{/if}
+						</span>
+						<form
+							method="POST"
+							action="?/restoreTrack"
+							use:enhance={withSubmitting((v) => (restoringPieceId = v ? track.piece_id : null))}
+						>
+							<input type="hidden" name="pieceId" value={track.piece_id} />
+							<button type="submit" class="text-link" disabled={restoringPieceId !== null}>
+								{restoringPieceId === track.piece_id ? m.groups_restoring() : m.groups_restore_track()}
+							</button>
+						</form>
+					</div>
+				{/each}
+			{/snippet}
+		</Disclosure>
+	</section>
 {/if}
 {#if mode === 'admin'}
 	{#if showUploadForm}

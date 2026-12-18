@@ -28,6 +28,7 @@ from app.services.pieces import (
     get_or_create_working_draft,
     publish_version,
     replace_version_file as svc_replace_version_file,
+    require_not_archived_for,
     working_draft,
 )
 
@@ -242,6 +243,7 @@ async def replace_version_file(
     creator or the piece's review authority; refuses a non-draft."""
     version = _get_version_or_404(version_id, db)
     piece = _get_piece_or_404(version.piece_id, db)
+    require_not_archived_for(piece, current_user.id, db)
     if version.created_by != current_user.id:
         _require_review_authority(piece, current_user, db)
     if version.status != VersionStatus.draft:

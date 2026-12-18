@@ -128,6 +128,30 @@ export const trackActions = {
 		);
 	},
 
+	// Admin-only piece archive: hides a track from members and guests
+	// without deleting anything (versions, markup, notes all stay). It
+	// moves to the Tracks tab's collapsed "Archived" section, where
+	// `restoreTrack` brings it back.
+	archiveTrack: async ({ request, locals, fetch }) => {
+		const form = await request.formData();
+		const pieceId = String(form.get('pieceId') ?? '');
+		if (!pieceId) return fail(400, { error: m.groups_missing_track(), form: 'archiveTrack' });
+
+		return runAction('archiveTrack', () =>
+			backendFetch(locals.token, `/library/pieces/${pieceId}/archive`, { method: 'POST' }, fetch)
+		);
+	},
+
+	restoreTrack: async ({ request, locals, fetch }) => {
+		const form = await request.formData();
+		const pieceId = String(form.get('pieceId') ?? '');
+		if (!pieceId) return fail(400, { error: m.groups_missing_track(), form: 'restoreTrack' });
+
+		return runAction('restoreTrack', () =>
+			backendFetch(locals.token, `/library/pieces/${pieceId}/restore`, { method: 'POST' }, fetch)
+		);
+	},
+
 	// F5, admin-only: uploads a real track (music file, PDF, or both) and
 	// immediately makes it visible on this group's Tracks tab. Posts
 	// straight to the Backend rather than through `backendFetch` — that

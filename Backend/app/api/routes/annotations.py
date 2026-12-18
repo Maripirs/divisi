@@ -20,13 +20,15 @@ from app.api.schemas import (
 from app.db.models import Annotation, AnnotationShare, GroupMembership, OwnerType, Piece, User
 from app.db.session import get_db
 from app.services.common import get_or_404
-from app.services.pieces import get_piece_or_404
+from app.services.pieces import get_piece_or_404, require_not_archived_for
 
 router = APIRouter(prefix="/annotations", tags=["annotations"])
 
 
 def _can_access_piece(piece: Piece, user: User, db: Session) -> bool:
-    """Can this user see the piece at all (owner, or member of its owning group)?"""
+    """Can this user see the piece at all (owner, or member of its owning group)?
+    An archived group piece 404s for non-admins before this even answers."""
+    require_not_archived_for(piece, user.id, db)
     if piece.owner_type == OwnerType.user:
         return piece.owner_id == user.id
     membership = (
@@ -82,7 +84,7 @@ def list_annotations(
     current_user: User = Depends(get_current_user),
 ) -> list[AnnotationOut]:
     """Annotations on a piece visible to the caller: their own, plus any shared with them."""
-    get_piece_or_404(piece_id, db)
+    require_not_archived_for(get_piece_or_404(piece_id, db), current_user.id, db)
     own = (
         db.query(Annotation)
         .filter(Annotation.piece_id == piece_id, Annotation.user_id == current_user.id)

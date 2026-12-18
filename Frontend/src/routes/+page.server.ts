@@ -57,6 +57,10 @@ async function loadGroupSections(
 
 	return groups.map((group) => ({
 		group,
-		pieces: library.filter((entry) => entry.owner_type === 'group' && entry.owner_id === group.id)
+		// Archived pieces only ever reach an admin, and only belong on the
+		// group's own Tracks tab (its "Archived" section), never on Home.
+		pieces: library.filter(
+			(entry) => entry.owner_type === 'group' && entry.owner_id === group.id && !entry.archived_at
+		)
 	}));
 }

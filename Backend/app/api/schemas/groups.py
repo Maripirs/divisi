@@ -154,3 +154,43 @@ class GroupMemberOut(BaseModel):
     is_anonymous: bool = False
 
     model_config = {"from_attributes": True}
+
+
+class SeasonResetIn(BaseModel):
+    """The "Start new season" request (`POST /groups/{id}/season-reset`). Every category
+    defaults off, so an omitted field never deletes anything. The Frontend
+    pre-checks everything but `archive_pieces`. `confirm_group_name` must
+    equal the group's name exactly, a server-side guard against a stray or
+    scripted call wiping the wrong group."""
+
+    confirm_group_name: str
+    homework: bool = False
+    carpool: bool = False
+    weekly_notes: bool = False
+    responsibilities: bool = False
+    team_signups: bool = False
+    archive_pieces: bool = False
+
+
+class SeasonResetCarpoolCounts(BaseModel):
+    events: int
+    posts: int
+    seat_claims: int
+    rider_interests: int
+
+
+class SeasonResetResponsibilityCounts(BaseModel):
+    dates: int
+    signups: int
+
+
+class SeasonResetOut(BaseModel):
+    """Rows deleted (or pieces archived) per category; `None` for a
+    category that wasn't selected."""
+
+    homework: int | None = None
+    carpool: SeasonResetCarpoolCounts | None = None
+    weekly_notes: int | None = None
+    responsibilities: SeasonResetResponsibilityCounts | None = None
+    team_signups: int | None = None
+    archived_pieces: int | None = None

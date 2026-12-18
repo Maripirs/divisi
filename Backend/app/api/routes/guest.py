@@ -131,10 +131,18 @@ def _authorize_guest(group: Group, password: str | None, token: str | None) -> N
 
 
 def _latest_distributed_version(group_id: str, piece_id: str, db: Session) -> PieceVersion | None:
+    """Every piece-scoped guest route goes through this, so an archived
+    piece (`Piece.archived_at`) reads as "not distributed here" and 404s
+    exactly like a piece that was never pushed to this group."""
     row = (
         db.query(PieceVersion)
         .join(Distribution, Distribution.piece_version_id == PieceVersion.id)
-        .filter(Distribution.group_id == group_id, PieceVersion.piece_id == piece_id)
+        .join(Piece, PieceVersion.piece_id == Piece.id)
+        .filter(
+            Distribution.group_id == group_id,
+            PieceVersion.piece_id == piece_id,
+            Piece.archived_at.is_(None),
+        )
         .order_by(Distribution.distributed_at.desc())
         .first()
     )
@@ -173,7 +181,9 @@ def get_guest_piece_owner(piece_id: str, db: Session = Depends(get_db)) -> Guest
     latest = (
         db.query(Distribution)
         .join(PieceVersion, Distribution.piece_version_id == PieceVersion.id)
-        .filter(PieceVersion.piece_id == piece_id)
+        .join(Piece, PieceVersion.piece_id == Piece.id)
+        # An archived piece is as private as an undistributed one.
+        .filter(PieceVersion.piece_id == piece_id, Piece.archived_at.is_(None))
         .order_by(Distribution.distributed_at.desc())
         .first()
     )
@@ -327,7 +337,7 @@ def resolve_join_code(
         db.query(Distribution, PieceVersion, Piece)
         .join(PieceVersion, Distribution.piece_version_id == PieceVersion.id)
         .join(Piece, PieceVersion.piece_id == Piece.id)
-        .filter(Distribution.group_id == group.id)
+        .filter(Distribution.group_id == group.id, Piece.archived_at.is_(None))
         .order_by(Distribution.distributed_at.desc())
         .all()
     )

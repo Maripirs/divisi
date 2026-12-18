@@ -278,6 +278,13 @@ class Piece(Base):
     # `"play_along"` seeds it onto the play-along synth mix. First-open seed
     # only: a viewer's saved per-piece view/audio always wins over this.
     presentation: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Admin-only archive for a group-owned piece (e.g. last season's
+    # repertoire). `None` = active. A set value hides the piece from members
+    # and guests everywhere (library list, guest routes, direct access 404s,
+    # see `app.services.pieces.require_piece_access`), while the group's
+    # admins still see it with every version, mark, and note intact.
+    # Nothing is deleted; restoring just clears this back to `None`.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

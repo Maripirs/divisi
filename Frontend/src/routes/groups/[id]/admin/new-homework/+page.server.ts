@@ -15,7 +15,10 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, params }) =>
 	if (group.role !== 'admin') throw error(403, m.errors_admin_required());
 
 	const library = await backendJson<LibraryEntryOut[]>(locals.token, '/library/pieces', undefined, fetch);
-	const tracks = library.filter((entry) => entry.owner_type === 'group' && entry.owner_id === group.id);
+	// An archived piece is hidden from members, so it's no homework target.
+	const tracks = library.filter(
+		(entry) => entry.owner_type === 'group' && entry.owner_id === group.id && !entry.archived_at
+	);
 
 	return { group, tracks };
 };

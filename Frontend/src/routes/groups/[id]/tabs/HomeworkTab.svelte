@@ -99,7 +99,9 @@
 						<span>{m.new_homework_piece()}</span>
 						<select name="pieceId" bind:value={hwPieceIdDraft}>
 							<option value="">{m.new_homework_no_piece()}</option>
-							{#each data.tracks as track (track.piece_id)}
+							<!-- Archived pieces are hidden from members, so they're not
+							     offered, unless this assignment already points at one. -->
+							{#each data.tracks.filter((t) => !t.archived_at || t.piece_id === hwPieceIdDraft) as track (track.piece_id)}
 								<option value={track.piece_id}>{track.title}</option>
 							{/each}
 						</select>
