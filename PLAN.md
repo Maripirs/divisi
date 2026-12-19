@@ -202,7 +202,7 @@ Listen mode already drives the engine cursor from the app's own player.
       confirm the browser's mic indicator goes off.
 - [ ] Sing-test Step and Pitch mode on a laptop, a phone, and iOS Safari.
 
-### Sing-along scoring [ ] (designed 2026-12-18, not started)
+### Sing-along scoring [ ] (designed 2026-12-18; S1-S3 done)
 
 Pitch mode becomes "sing along at tempo and get scored": playback runs, the
 mic listens the whole time, and each of the singer's notes turns green,
@@ -260,12 +260,25 @@ tracker, YIN, step sequence, engine score view).
       verdict per note (green/amber/red, median cents, coverage). Unit
       tests on synthetic frame streams: in tune, flat, late start, silent,
       vibrato, very short notes, rests.
-- [ ] **S2: Live run.** Sing-along run controller over the mic tracker and
-      the player clock: start (mic + playback together, own part muted),
-      verdicts emitted as notes pass, stop/pause/seek handling. Unit tests
-      with a fake clock and fake frames.
-- [ ] **S3: Colour the score.** Wire verdicts into `setNoteColors`; clear on
-      a new run; colours readable in light and dark themes.
+- [x] **S2: Live run.** Done f270072 + cf46231 (`practice/singAlong.ts`,
+      `SingAlongController`; `MicListener` in `pitchMode.ts` shared with Wait
+      for note). Pitch mode has Sing along (default) / Wait for note. Start
+      mutes the chosen staves (`ConvertResult.staffMixParts`), unlocks audio
+      in the tap, gets the mic, then plays. Frames are stamped with the
+      player's audio-clock position (one run timeline, real ms at the run's
+      tempo); latency is `estimateLatencyMs` (context base + output latency,
+      plus mic track latency and half the YIN window, else 60 + 40 ms),
+      applied only in the scorer. Ends on Stop, pause, seek (position vs
+      frame time drift > 250 ms, plus the page's own `seek`), tempo change,
+      part change, leaving the mode, or all notes judged / piece end;
+      verdicts kept, mic released each run. Playwright `e2e/sing-along.spec.ts`
+      (fake mic, `--no-deps`). Left: tied notes are judged on the struck
+      head's own length only; `echoCancellation` stays off (MicTracker).
+- [x] **S3: Colour the score.** Done cf46231. `EngineScoreView` `noteColors`
+      prop -> `renderer.setNoteColors`, redrawing only changed measures;
+      `VERDICT_INKS` per theme in `theme.ts`; unscored keeps default ink;
+      cursor/selection win over verdict ink. Cleared on a new run, a new
+      score, Wait for note, leaving Pitch mode; kept after a run.
 - [ ] **S4: Pitch line overlay.** Geometry done 9e7d627 (`practice/pitchLine.ts`,
       clamp band 3 staff spaces so an octave error clamps; points in layout
       space, map with `layoutToContainer`). Left: the canvas overlay and wiring. Canvas overlay following the rule above;
@@ -298,6 +311,10 @@ tracker, YIN, step sequence, engine score view).
 **Tasks (Human):**
 - [ ] Sing-test a scored run on laptop speakers, headphones, phone speaker
       and AirPods; judge whether verdicts feel fair.
+- [ ] iOS Safari device check of Sing along: playback starts after the mic
+      prompt (via `MidiPlayer.unlock`), playback volume/route while the mic
+      is open, own part really muted, verdict colours readable in all three
+      themes.
 - [ ] Decide whether amber notes also go into "Practice missed notes".
 
 ### Custom lines [ ] (design not started)
