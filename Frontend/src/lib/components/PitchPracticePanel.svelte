@@ -1,30 +1,49 @@
 <script lang="ts">
-	// Pitch mode's bottom-bar panel: the mic permission flow, a tuner-style
-	// cents needle, and the session settings. Holds no session logic: the
-	// page owns a `PitchModeController` and passes its snapshot in.
+	// Pitch mode's bottom-bar panel, for both sub-modes: the mic permission
+	// flow, a tuner-style cents needle and the settings are shared. In
+	// wait-for-note it adds the hold bar, Hear note and Start over; in
+	// sing-along, Start / Stop of a scored run and a running count. Holds no
+	// session logic: the page owns a `PitchModeController` or a
+	// `SingAlongController` and passes its snapshot in.
 	import { m } from '$lib/paraglide/messages';
 	import { matchedStepIndex, needlePosition, type MicStatus } from '$lib/practice/pitchMode';
 	import type { PitchSessionSettings, PitchSessionState } from '$lib/practice/pitchSession';
+	import type { SingAlongState } from '$lib/practice/singAlong';
 
 	interface Props {
 		mic: MicStatus;
-		session: PitchSessionState;
-		stepCount: number;
+		/** Wait-for-note's session. Exactly one of `session` and `sing` is
+		 * given, and it picks the sub-mode. */
+		session?: PitchSessionState | null;
+		/** Sing-along's run state. */
+		sing?: SingAlongState<unknown> | null;
+		stepCount?: number;
 		settings: PitchSessionSettings;
 		onStart: () => void;
 		onStop: () => void;
-		onRestart: () => void;
+		onRestart?: () => void;
 		/** Sounds the current target step without moving. Works with or
-		 * without the mic listening. */
-		onHear: () => void;
+		 * without the mic listening. Wait-for-note only. */
+		onHear?: () => void;
 		onSettings: (settings: Partial<PitchSessionSettings>) => void;
 	}
 
-	let { mic, session, stepCount, settings, onStart, onStop, onRestart, onHear, onSettings }: Props = $props();
+	let {
+		mic,
+		session = null,
+		sing = null,
+		stepCount = 0,
+		settings,
+		onStart,
+		onStop,
+		onRestart,
+		onHear,
+		onSettings
+	}: Props = $props();
 
 	// The session never rests on a rest step, so only 'finished' has no
 	// target to hear.
-	let canHear = $derived(session.status !== 'finished');
+	let canHear = $derived(!!session && session.status !== 'finished');
 
 	// 'matched' lasts a single frame, far too short to see, so the green
 	// "in tune" flash is held for a moment after any match.
@@ -32,18 +51,23 @@
 	let flashing = $state(false);
 	let flashTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
-		if (matchedStepIndex(session) === null) return;
+		if (!session || matchedStepIndex(session) === null) return;
 		flashing = true;
 		clearTimeout(flashTimer);
 		flashTimer = setTimeout(() => (flashing = false), MATCH_FLASH_MS);
 	});
 	$effect(() => () => clearTimeout(flashTimer));
-	let finished = $derived(session.status === 'finished' && matchedStepIndex(session) !== null);
+	let finished = $derived(!!session && session.status === 'finished' && matchedStepIndex(session) !== null);
 	let matched = $derived(finished || flashing);
-	let position = $derived(needlePosition(session.centsOff));
-	let inTune = $derived(session.centsOff !== null && Math.abs(session.centsOff) <= settings.toleranceCents);
+	let centsOff = $derived(sing ? sing.centsOff : (session?.centsOff ?? null));
+	let position = $derived(needlePosition(centsOff));
+	let inTune = $derived(centsOff !== null && Math.abs(centsOff) <= settings.toleranceCents);
 	// The in-tune band on the dial, as a share of either half.
 	let bandPct = $derived(Math.min(100, (settings.toleranceCents / 50) * 100));
+	// Sing-along's count: in-tune notes out of the notes judged so far
+	// ('unscored' ones were too short to judge, so they count for nothing).
+	let judged = $derived(sing ? sing.tally.green + sing.tally.amber + sing.tally.red : 0);
+	let lastRun = $derived(sing?.status === 'ended' && judged > 0);
 
 	function numberInput(e: Event): number | null {
 		const value = Number((e.target as HTMLInputElement).value);
@@ -52,17 +76,30 @@
 </script>
 
 {#snippet hearButton()}
-	<button type="button" class="pitch-btn" disabled={!canHear} onclick={onHear} data-testid="pitch-hear">
-		{m.piece_pitch_hear()}
-	</button>
+	{#if session && onHear}
+		<button type="button" class="pitch-btn" disabled={!canHear} onclick={onHear} data-testid="pitch-hear">
+			{m.piece_pitch_hear()}
+		</button>
+	{/if}
 {/snippet}
 
-<div class="pitch-panel" data-testid="pitch-panel" data-mic={mic}>
+<div class="pitch-panel" data-testid="pitch-panel" data-mic={mic} data-submode={sing ? 'sing' : 'wait'}>
 	{#if mic === 'prompt' || mic === 'requesting'}
-		<p class="pitch-msg">{mic === 'prompt' ? m.piece_pitch_mic_intro() : m.piece_pitch_mic_requesting()}</p>
+		{#if mic === 'requesting'}
+			<p class="pitch-msg">{m.piece_pitch_mic_requesting()}</p>
+		{:else if sing}
+			{#if lastRun && sing}
+				<p class="pitch-msg" data-testid="sing-last-run">{m.piece_sing_last_run({ good: sing.tally.green, judged })}</p>
+			{:else}
+				<p class="pitch-msg">{m.piece_sing_intro()}</p>
+			{/if}
+			<p class="pitch-hint">{m.piece_sing_headphones()}</p>
+		{:else}
+			<p class="pitch-msg">{m.piece_pitch_mic_intro()}</p>
+		{/if}
 		<div class="pitch-actions">
 			<button type="button" class="pitch-btn pitch-btn--primary" disabled={mic === 'requesting'} onclick={onStart}>
-				{m.piece_pitch_mic_start()}
+				{sing ? m.piece_sing_start() : m.piece_pitch_mic_start()}
 			</button>
 			{@render hearButton()}
 		</div>
@@ -85,12 +122,14 @@
 			aria-label={m.piece_pitch_tuner()}
 			aria-valuemin={-50}
 			aria-valuemax={50}
-			aria-valuenow={session.centsOff === null ? 0 : Math.round(session.centsOff)}
+			aria-valuenow={centsOff === null ? 0 : Math.round(centsOff)}
 			data-testid="pitch-tuner"
 		>
 			<div class="dial">
 				<div class="band" style:left="{50 - bandPct / 2}%" style:width="{bandPct}%"></div>
-				<div class="hold" style:width="{session.holdProgress * 100}%"></div>
+				{#if session}
+					<div class="hold" style:width="{session.holdProgress * 100}%"></div>
+				{/if}
 				<div
 					class="needle"
 					class:needle--idle={position === null}
@@ -106,19 +145,26 @@
 					<span class="status status--ok" data-testid="pitch-status">{m.piece_pitch_matched()}</span>
 				{:else}
 					<span class="status" data-testid="pitch-status">
-						{session.centsOff === null ? '' : `${session.centsOff > 0 ? '+' : ''}${Math.round(session.centsOff)}`}
+						{centsOff === null ? '' : `${centsOff > 0 ? '+' : ''}${Math.round(centsOff)}`}
 					</span>
 				{/if}
 				<span>{m.piece_pitch_sharp()}</span>
 			</div>
 		</div>
 		<div class="pitch-actions">
-			{@render hearButton()}
-			<button type="button" class="pitch-btn" onclick={onRestart}>{m.piece_pitch_restart()}</button>
-			<button type="button" class="pitch-btn" onclick={onStop}>{m.piece_pitch_stop()}</button>
-			<span class="pitch-count" data-testid="step-count">
-				{m.piece_step_position({ current: Math.min(session.stepIndex + 1, stepCount), total: stepCount })}
-			</span>
+			{#if sing}
+				<button type="button" class="pitch-btn" onclick={onStop}>{m.piece_sing_stop()}</button>
+				<span class="pitch-count" data-testid="sing-count">
+					{m.piece_sing_so_far({ good: sing.tally.green, judged })}
+				</span>
+			{:else if session}
+				{@render hearButton()}
+				<button type="button" class="pitch-btn" onclick={onRestart}>{m.piece_pitch_restart()}</button>
+				<button type="button" class="pitch-btn" onclick={onStop}>{m.piece_pitch_stop()}</button>
+				<span class="pitch-count" data-testid="step-count">
+					{m.piece_step_position({ current: Math.min(session.stepIndex + 1, stepCount), total: stepCount })}
+				</span>
+			{/if}
 		</div>
 	{/if}
 
@@ -138,20 +184,22 @@
 				}}
 			/>
 		</label>
-		<label>
-			{m.piece_pitch_hold()}
-			<input
-				type="number"
-				min="50"
-				max="3000"
-				step="50"
-				value={settings.holdMs}
-				onchange={(e) => {
-					const v = numberInput(e);
-					if (v !== null) onSettings({ holdMs: v });
-				}}
-			/>
-		</label>
+		{#if session}
+			<label>
+				{m.piece_pitch_hold()}
+				<input
+					type="number"
+					min="50"
+					max="3000"
+					step="50"
+					value={settings.holdMs}
+					onchange={(e) => {
+						const v = numberInput(e);
+						if (v !== null) onSettings({ holdMs: v });
+					}}
+				/>
+			</label>
+		{/if}
 		<label class="pitch-check">
 			<input
 				type="checkbox"
@@ -179,6 +227,13 @@
 		font-size: 0.875rem;
 		text-align: center;
 		color: var(--text);
+	}
+
+	.pitch-hint {
+		margin: 0;
+		font-size: 0.75rem;
+		text-align: center;
+		color: var(--text-muted);
 	}
 
 	.pitch-msg--error {

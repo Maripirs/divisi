@@ -62,6 +62,10 @@ export interface ConvertResult {
 	/** Each emitted `<part>`'s base voice, same order (merged desks share
 	 * their base), so a caller can find the singer's own staff. */
 	staffBases: MixBase[];
+	/** Each emitted `<part>`'s mixer ids, same order: one id, or both desks
+	 * of an auto-split divisi merged back onto one staff, so a caller can
+	 * mute exactly what a staff shows. */
+	staffMixParts: MixPart[][];
 }
 
 /** Fallback color applied to non-selected notes in highlighted mode
@@ -82,7 +86,7 @@ export function convert(parsed: ParsedMIDI, partId: MixPart): ConvertResult {
 
 	const body = bodyXML(measureUnitSpans.map((pieces) => [pieces]), grid, useFlats, attributes);
 	const xml = scoreXML([{ id: 'P1', name: info.label, body }]);
-	return { xml, msPerWholeNote: unitMs * UNITS_PER_WHOLE_NOTE, staffVisualStates: ['active'], staffBases: [info.base] };
+	return { xml, msPerWholeNote: unitMs * UNITS_PER_WHOLE_NOTE, staffVisualStates: ['active'], staffBases: [info.base], staffMixParts: [[info.id]] };
 }
 
 /**
@@ -158,7 +162,13 @@ export function convertVisualParts(
 		xml: scoreXML(parts),
 		msPerWholeNote: unitMs * UNITS_PER_WHOLE_NOTE,
 		staffVisualStates: visibleParts.map((part) => displayVisualStates[part.id]),
-		staffBases: visibleParts.map((part) => part.base)
+		staffBases: visibleParts.map((part) => part.base),
+		// A merged staff's id is its base voice, which no mixer part has.
+		staffMixParts: visibleParts.map((part) =>
+			parsed.parts.some((mix) => mix.id === part.id)
+				? [part.id]
+				: parsed.parts.filter((mix) => mix.autoSplit && mix.base === part.id).map((mix) => mix.id)
+		)
 	};
 }
 

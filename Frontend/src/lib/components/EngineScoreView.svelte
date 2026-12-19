@@ -54,6 +54,9 @@
 	 *   `highlightedMutedInk` ScoreView paints them with.
 	 * - Annotation markers: DOM buttons over the score, moved on every
 	 *   `layout` event.
+	 * - Note colours: `noteColors` (sing-along verdicts) through
+	 *   `renderer.setNoteColors`. The playback cursor and the selection win
+	 *   over them, so the note being sung keeps the cursor colour.
 	 * - Step mode: `practiceNoteIds` replaces the position-driven cursor
 	 *   with the host's practice step (painted the same way, scrolled to
 	 *   with the engine's `scrollToNote`), and `onScore` hands the host the
@@ -80,6 +83,7 @@
 		showBadge = true,
 		showZoomControls = true,
 		practiceNoteIds = null,
+		noteColors = null,
 		onScore
 	}: {
 		xml: string;
@@ -108,6 +112,8 @@
 		 * sits on these instead of following `positionWholeNotes`, and a tap
 		 * only reports the note (no selection). `null` outside Step mode. */
 		practiceNoteIds?: readonly NoteId[] | null;
+		/** Per-note ink (sing-along verdicts), or null for none. */
+		noteColors?: ReadonlyMap<NoteId, string> | null;
 		/** Called with every score the view shows (and its onset index), so
 		 * Step mode can walk the same note ids the view paints. */
 		onScore?: (score: Score, onsets: OnsetIndex) => void;
@@ -359,6 +365,17 @@
 		if (!current) return;
 		const map = staffInkMap(current.score.staves.length, states, colors.ink, colors.muted);
 		if (current.renderer.setStaffColors(map).length > 0) current.renderer.drawAll();
+	});
+
+	// Per-note ink. The renderer keys it by note id and keeps it across
+	// relayouts, so only a new map or a new view (a theme remount) repaints,
+	// and only the measures whose notes changed colour.
+	$effect(() => {
+		const current = view;
+		const colors = noteColors;
+		if (!current) return;
+		const changed = current.renderer.setNoteColors(colors && colors.size > 0 ? colors : null);
+		for (const { staffIndex, index } of changed) current.renderer.redrawMeasure(index, staffIndex);
 	});
 
 	// Layout -> container coordinates, re-derived per layout (see

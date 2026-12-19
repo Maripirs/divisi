@@ -38,7 +38,7 @@
 	import { getPiece } from '$lib/pieces/registry';
 	import { buildRemotePiece, type RemotePieceMeta } from '$lib/pieces/remotePiece';
 	import type { Piece } from '$lib/pieces/types';
-	import { highlightedMutedInk, resolvedTheme } from '$lib/theme';
+	import { highlightedMutedInk, resolvedTheme, VERDICT_INKS } from '$lib/theme';
 	import { getLogoArtworkDataUrl } from '$lib/media/nowPlayingArtwork';
 	import PdfView from '$lib/components/PdfView.svelte';
 	import ScoreView from '$lib/components/ScoreView.svelte';
@@ -57,8 +57,9 @@
 	import { DEFAULT_PITCH_SESSION_SETTINGS, PitchSession, type PitchSessionSettings } from '$lib/practice/pitchSession';
 	import { PitchModeController, REFERENCE_TAIL_MS, type PitchModeState } from '$lib/practice/pitchMode';
 	import { createPitchTracker } from '$lib/practice/pitchTracker';
+	import { SingAlongController, type SingAlongState } from '$lib/practice/singAlong';
 	import PitchPracticePanel from '$lib/components/PitchPracticePanel.svelte';
-	import type { OnsetIndex, Score as EngineScore } from 'notation-engine';
+	import type { NoteId, OnsetIndex, Score as EngineScore } from 'notation-engine';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
 	import { listGuestGroupNotes, type PieceNote } from '$lib/api/pieceNotes';
@@ -347,6 +348,9 @@
 	let visibleStaffStates = $state<VisualState[]>([]);
 	// Each staff's base voice, same order (see `ConvertResult.staffBases`).
 	let visibleStaffBases = $state<MixBase[]>([]);
+	// Each staff's mixer ids, same order (see `ConvertResult.staffMixParts`):
+	// what sing-along mutes for the singer's own part.
+	let visibleStaffMixParts = $state<MixPart[][]>([]);
 	let positionMs = $state(0);
 	let durationMs = $state(0);
 	let isPlaying = $state(false);
@@ -457,6 +461,29 @@
 	let pitchController = $state.raw<PitchModeController<PracticeStep> | null>(null);
 	let pitchState = $state.raw<PitchModeState | null>(null);
 	let pitchSettings = $state.raw<PitchSessionSettings>({ ...DEFAULT_PITCH_SESSION_SETTINGS });
+	// Pitch mode's two ways to practise: sing along at tempo and get each
+	// note scored (`$lib/practice/singAlong`, the default), or wait on each
+	// note until it is sung in tune (`pitchController` above). Only one of
+	// the two controllers exists at a time.
+	type PitchSubMode = 'sing' | 'wait';
+	let pitchSubMode = $state<PitchSubMode>('sing');
+	let singAlong = $state.raw<SingAlongController<NoteId> | null>(null);
+	let singState = $state.raw<SingAlongState<NoteId> | null>(null);
+	// The score the current verdicts were scored on: a re-imported score
+	// (a display change) may reuse note ids for other notes, so its arrival
+	// clears them.
+	let singScore: EngineScore | null = null;
+	// Sing-along verdicts as score ink, in the theme's verdict colours.
+	// 'unscored' keeps the default ink. Kept after a run ends so the singer
+	// can look; cleared by a new run, leaving Pitch mode or switching to
+	// Wait for note (all of which drop or reset `singState`).
+	let noteColors = $derived.by((): ReadonlyMap<NoteId, string> | null => {
+		if (practiceMode !== 'pitch' || !singState || singState.verdicts.size === 0) return null;
+		const inks = VERDICT_INKS[$resolvedTheme];
+		const colors = new Map<NoteId, string>();
+		for (const [id, verdict] of singState.verdicts) if (verdict !== 'unscored') colors.set(id, inks[verdict]);
+		return colors;
+	});
 	// Until the engine can colour notes (`setNoteColors`), the current pitch
 	// step is marked with the selection colour like Step mode's; the panel
 	// shows the green "in tune" for a match, and for the last step from
@@ -676,6 +703,7 @@
 
 	onDestroy(() => {
 		pitchController?.stop();
+		singAlong?.end();
 		destroyed = true;
 		cancelAnimationFrame(rafHandle);
 		clearTimeout(wakeRetryTimer);
@@ -811,6 +839,7 @@
 			adaptiveSections = null;
 			visibleStaffStates = [];
 			visibleStaffBases = [];
+			visibleStaffMixParts = [];
 			loadState = { kind: 'noVisibleTracks' };
 			return;
 		}
@@ -819,6 +848,7 @@
 			adaptiveSections = null;
 			visibleStaffStates = [];
 			visibleStaffBases = [];
+			visibleStaffMixParts = [];
 			loadState = { kind: 'noNotesForVoicePart', part: visibleMixParts[0] };
 			return;
 		}
@@ -836,12 +866,14 @@
 			msPerWholeNote = result.msPerWholeNote;
 			visibleStaffStates = result.staffVisualStates;
 			visibleStaffBases = result.staffBases;
+			visibleStaffMixParts = result.staffMixParts;
 			loadState = { kind: 'ready' };
 		} catch {
 			xml = '';
 			adaptiveSections = null;
 			visibleStaffStates = [];
 			visibleStaffBases = [];
+			visibleStaffMixParts = [];
 			loadState = { kind: 'noNotesForVoicePart', part: voicePart };
 		}
 	}
@@ -915,6 +947,7 @@
 	}
 
 	function seek(ms: number) {
+		singAlong?.end('seeked');
 		if (audioSource === 'reference') referencePlayer?.seek(ms);
 		else player?.seek(ms);
 	}
@@ -934,6 +967,14 @@
 		if (practiceMode === 'step' && stepSession) {
 			stepState = stepSession.goToOnset(wholeNotes);
 			soundStep();
+			return;
+		}
+		// Sing along: a tap stops a run there; Start then sings on from the
+		// tapped note. The note sounds, as in Listen mode, for a starting pitch.
+		if (practiceMode === 'pitch' && singAlong) {
+			singAlong.stop();
+			seek(wholeNotes * msPerWholeNote);
+			if (midiPitch !== null) player?.previewNote(midiPitch);
 			return;
 		}
 		if (practiceMode === 'pitch' && pitchController) {
@@ -980,6 +1021,7 @@
 	}
 
 	function setTempo(bpm: number, persist = true) {
+		if (bpm !== tempoBpm) singAlong?.end('tempo');
 		tempoBpm = bpm;
 		player?.setTempo(bpm);
 		if (persist) persistSettings();
@@ -1149,9 +1191,7 @@
 		if (mode === 'pitch' && !createPitchTracker) return;
 		const wholes = practiceWholes();
 		// Leaving Pitch mode always releases the mic.
-		pitchController?.stop();
-		pitchController = null;
-		pitchState = null;
+		leavePitchSubMode();
 		if (mode === 'step') {
 			// Stepping and playback would talk over each other.
 			player?.pause();
@@ -1165,14 +1205,7 @@
 		stepState = null;
 		if (mode === 'pitch' && createPitchTracker) {
 			player?.pause();
-			// The mic is only asked for when the singer presses start (a user
-			// gesture, which iOS Safari needs), never on entering the mode.
-			pitchController = new PitchModeController(
-				newPitchSession(stepSteps, wholes),
-				createPitchTracker,
-				(state) => (pitchState = state)
-			);
-			pitchState = pitchController.state;
+			enterPitchSubMode(pitchSubMode, wholes);
 			practiceMode = 'pitch';
 			return;
 		}
@@ -1181,9 +1214,86 @@
 		practiceMode = mode;
 	}
 
+	/** Sets up Pitch mode's `sub` mode at `wholes`. The mic is only asked
+	 * for when the singer presses start (a user gesture, which iOS Safari
+	 * needs), never on entering the mode. */
+	function enterPitchSubMode(sub: PitchSubMode, wholes: number) {
+		if (!createPitchTracker) return;
+		if (sub === 'wait') {
+			pitchController = new PitchModeController(
+				newPitchSession(stepSteps, wholes),
+				createPitchTracker,
+				(state) => (pitchState = state)
+			);
+			pitchState = pitchController.state;
+			return;
+		}
+		if (!player) return;
+		const controller = new SingAlongController<NoteId>({
+			player,
+			createTracker: createPitchTracker,
+			onChange: (state) => (singState = state),
+			muteOwnPart: muteSingerPart
+		});
+		controller.setSteps(stepSteps, msPerWholeNote);
+		controller.setSettings({ toleranceCents: pitchSettings.toleranceCents, anyOctave: pitchSettings.anyOctave });
+		singAlong = controller;
+		singState = controller.state;
+		singScore = engineScore?.score ?? null;
+		// A run starts from the playback position: put it where practising
+		// left off (a Step or Wait for note step).
+		if (msPerWholeNote > 0) seek(wholes * msPerWholeNote);
+	}
+
+	/** Drops whichever Pitch sub-mode is set up, releasing the mic and its
+	 * verdicts (the score colours go with them). */
+	function leavePitchSubMode() {
+		pitchController?.stop();
+		pitchController = null;
+		pitchState = null;
+		singAlong?.end();
+		singAlong = null;
+		singState = null;
+		singScore = null;
+	}
+
+	function setPitchSubMode(sub: PitchSubMode) {
+		if (sub === pitchSubMode) return;
+		pitchSubMode = sub;
+		if (practiceMode !== 'pitch') return;
+		const wholes = practiceWholes();
+		player?.pause();
+		leavePitchSubMode();
+		enterPitchSubMode(sub, wholes);
+	}
+
+	/** Starts a sing-along run from the playback position, or from the top
+	 * when playback sits at the end (a finished run plays on to the end). */
+	function startSingAlong() {
+		if (!singAlong || !player) return;
+		if (player.duration > 0 && player.positionMs >= player.duration) seek(0);
+		void singAlong.start();
+	}
+
+	/** Mutes the singer's chosen part in the mix for a sing-along run, so
+	 * the mic hears them rather than the synth singing their notes. Returns
+	 * the undo, which puts back the mixer's current levels. Mutes nothing
+	 * when the staves cannot be matched to mixer parts. */
+	function muteSingerPart(): () => void {
+		const target = player;
+		const staffCount = engineScore?.score.staves.length ?? 0;
+		if (!target || !stepStaves || visibleStaffMixParts.length !== staffCount) return () => {};
+		const ids = [...new Set(stepStaves.flatMap((staff) => visibleStaffMixParts[staff] ?? []))];
+		for (const id of ids) target.setPartVolume(id, 0);
+		return () => {
+			for (const id of ids) target.setPartVolume(id, balance[id]);
+		};
+	}
+
 	function setPitchSettings(settings: Partial<PitchSessionSettings>) {
 		pitchSettings = { ...pitchSettings, ...settings };
 		pitchController?.setSettings(settings);
+		singAlong?.setSettings({ toleranceCents: pitchSettings.toleranceCents, anyOctave: pitchSettings.anyOctave });
 	}
 
 	// The piece reloaded its score (a display change): keep the step session
@@ -1191,10 +1301,20 @@
 	$effect(() => {
 		const steps = stepSteps;
 		if (practiceMode !== 'step' && practiceMode !== 'pitch') return;
+		const mpw = msPerWholeNote;
 		untrack(() => {
 			if (stepSession && stepSession.steps !== steps) stepState = stepSession.setSteps(steps);
 			if (pitchController && pitchController.session.steps !== steps) {
 				pitchController.setSession(newPitchSession(steps, practiceWholes()));
+			}
+			if (singAlong) {
+				// A new score: the verdicts were for the old one's note ids.
+				const score = engineScore?.score ?? null;
+				if (score !== singScore) {
+					singScore = score;
+					singAlong.clearVerdicts();
+				}
+				singAlong.setSteps(steps, mpw);
 			}
 		});
 	});
@@ -1214,6 +1334,8 @@
 
 	function setStepPart(key: string) {
 		stepPartKey = key;
+		// A run on the old part ends; its verdicts stay on the score.
+		singAlong?.end();
 		if (!stepSession) return;
 		stepState = stepSession.setSteps(stepSteps);
 		soundStep();
@@ -1708,6 +1830,26 @@
 								<option value={partKey(part)}>{part.name ?? m.piece_step_part_numbered({ number: index + 1 })}</option>
 							{/each}
 						</select>
+						{#if practiceMode === 'pitch'}
+							<div class="segmented pitch-submodes" role="group" aria-label={m.piece_pitch_submode()}>
+								<button
+									type="button"
+									class:active={pitchSubMode === 'sing'}
+									aria-pressed={pitchSubMode === 'sing'}
+									onclick={() => setPitchSubMode('sing')}
+								>
+									{m.piece_pitch_sing_along()}
+								</button>
+								<button
+									type="button"
+									class:active={pitchSubMode === 'wait'}
+									aria-pressed={pitchSubMode === 'wait'}
+									onclick={() => setPitchSubMode('wait')}
+								>
+									{m.piece_pitch_wait()}
+								</button>
+							</div>
+						{/if}
 						{#if stepStaves && practiceMode === 'step'}
 							<label class="practice-toggle">
 								<input
@@ -1800,6 +1942,7 @@
 								onAnnotationPlace={ann.openCreate}
 								onAnnotationMarkerClick={ann.openMarker}
 								practiceNoteIds={currentStepNoteIds}
+								{noteColors}
 								onScore={(score, onsets) => (engineScore = { score, onsets })}
 							/>
 						{:else}
@@ -1904,6 +2047,15 @@
 							{m.piece_step_position({ current: stepState.stepIndex + 1, total: stepState.stepCount })}
 						</span>
 					{/if}
+				{:else if practiceMode === 'pitch' && singState && singAlong}
+					<PitchPracticePanel
+						mic={singState.mic}
+						sing={singState}
+						settings={pitchSettings}
+						onStart={startSingAlong}
+						onStop={() => singAlong?.stop()}
+						onSettings={setPitchSettings}
+					/>
 				{:else if practiceMode === 'pitch' && pitchState && pitchController}
 					<PitchPracticePanel
 						mic={pitchState.mic}
@@ -2671,6 +2823,11 @@
 
 	.practice-modes {
 		flex: 0 1 18rem;
+	}
+
+	.pitch-submodes button {
+		padding-inline: 0.75rem;
+		white-space: nowrap;
 	}
 
 	.practice-options {

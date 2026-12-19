@@ -60,6 +60,12 @@ describe('convertVisualParts', () => {
 		expect(sopranoPart).toContain('<chord/>');
 	});
 
+	it('names the mixer parts behind each staff, both desks for a merged one', () => {
+		const parsed = splitPiece();
+		const result = convertVisualParts(parsed, activeStates(parsed));
+		expect(result.staffMixParts).toEqual([['soprano-1', 'soprano-2'], ['alto'], ['tenor'], ['bass'], ['accompaniment']]);
+	});
+
 	it('does not mutate the parsed.parts/notes/lyrics the mixer reads', () => {
 		const parsed = splitPiece();
 		const partsBefore = JSON.parse(JSON.stringify(parsed.parts));

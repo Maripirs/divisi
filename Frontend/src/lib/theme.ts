@@ -44,6 +44,22 @@ export const THEME_PALETTES: Record<ResolvedTheme, ThemePalette> = {
 	}
 };
 
+/** Sing-along verdict inks for notes on the score (green / amber / red),
+ * per theme: dark enough to read on the light and paper surfaces, light
+ * enough on the dark one, and all clear of each theme's indigo or rust
+ * `accent`, which the playback cursor uses. */
+export interface VerdictInks {
+	green: string;
+	amber: string;
+	red: string;
+}
+
+export const VERDICT_INKS: Record<ResolvedTheme, VerdictInks> = {
+	light: { green: '#15803d', amber: '#b45309', red: '#dc2626' },
+	dark: { green: '#4ade80', amber: '#fbbf24', red: '#f87171' },
+	classic: { green: '#2f6f2f', amber: '#a15c07', red: '#b3261e' }
+};
+
 export function highlightedMutedInk(theme: ResolvedTheme): string {
 	const palette = THEME_PALETTES[theme];
 	return mixHex(palette.surface, palette.ink, theme === 'dark' ? 0.38 : 0.3);
