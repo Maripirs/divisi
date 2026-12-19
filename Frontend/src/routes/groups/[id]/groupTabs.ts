@@ -130,3 +130,19 @@ export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin'): 
 
 	return [...builtins.filter((b) => b.visible).map(({ key, label }) => ({ key, label })), about];
 }
+
+/** The tab the group page opens on. A requested tab (`?tab=`, or the clean
+ * URL's `/sfcc/<segment>`) wins only when it's actually in `visible` for
+ * this viewer; anything else (hidden by page settings, disabled, a typo)
+ * quietly falls back to the default landing tab instead of erroring:
+ * Homework while there's active homework to do, otherwise Rehearsal
+ * Tracks (also when Homework itself is hidden). */
+export function pickInitialTab(
+	requested: string | null,
+	visible: readonly BuiltinTabKey[],
+	hasActiveHomework: boolean
+): BuiltinTabKey {
+	const match = visible.find((key) => key === requested);
+	if (match) return match;
+	return hasActiveHomework && visible.includes('primary') ? 'primary' : 'tracks';
+}

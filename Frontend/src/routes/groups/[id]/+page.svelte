@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import AppHeader from '$lib/components/AppHeader.svelte';
 	import RoleSwitch from '$lib/components/RoleSwitch.svelte';
 	import GroupGuestGate from '$lib/components/GroupGuestGate.svelte';
@@ -12,10 +12,12 @@
 	import CarpoolTab from './tabs/CarpoolTab.svelte';
 	import TeamsTab from './tabs/TeamsTab.svelte';
 	import AboutTab from './tabs/AboutTab.svelte';
-	import { computeGroupTabs, type BuiltinTabKey } from './groupTabs';
+	import { computeGroupTabs, pickInitialTab, type BuiltinTabKey } from './groupTabs';
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { deLocalizeHref } from '$lib/paraglide/runtime';
+	import { cleanTabUrl, memberTabFromPath } from '$lib/cleanUrls';
 	import { isPastDueDate } from '$lib/utils/dates';
 	import type { ActionData, PageData } from './$types';
 
@@ -47,7 +49,10 @@
 	function switchMode() {
 		const next = mode === 'admin' ? 'member' : 'admin';
 		mode = next;
-		const url = new URL(page.url);
+		// `window.location`, not `page.url`: a tab switch on a nicknamed
+		// group rewrites the address bar (`selectTab` below) without a
+		// navigation, which `page.url` never sees.
+		const url = new URL(window.location.href);
 		url.searchParams.set('view', next);
 		goto(`${url.pathname}${url.search}`, { replaceState: true, keepFocus: true, noScroll: true });
 	}
@@ -68,9 +73,6 @@
 	// F31/B31: the ordered, filtered, labeled built-in tab list. See
 	// `groupTabs.ts`.
 	let tabs = $derived(data.gate ? [] : computeGroupTabs(data, mode));
-	function builtinVisible(key: Tab): boolean {
-		return tabs.some((t) => t.key === key);
-	}
 
 	// Homework (the "primary" tab) is the default landing tab only while
 	// there's active homework (no due date, or due today or later: the same
@@ -81,16 +83,21 @@
 	// used by Home's "Upcoming responsibilities" list, and by a custom
 	// page's own tab strip linking back here) overrides that default when
 	// the requested tab is actually reachable.
-	const requestedTab = page.url.searchParams.get('tab') as Tab | null;
+	// Clean URLs: `/sfcc/carpool` renders this route (see `src/hooks.ts`'s
+	// `reroute`) with the address bar left on the clean URL, so the tab
+	// segment is read back from it. An explicit `?tab=` still wins.
+	const requestedTab =
+		(page.url.searchParams.get('tab') as Tab | null) ?? memberTabFromPath(deLocalizeHref(page.url.pathname));
+	// The initial tab only: later tab changes are the strip's own clicks.
+	// svelte-ignore state_referenced_locally
 	let tab = $state<Tab>(
 		data.gate
 			? 'tracks'
-			: requestedTab && builtinVisible(requestedTab)
-				? requestedTab
-				: !data.homework.some((hw) => hw.due_date === null || !isPastDueDate(hw.due_date)) ||
-					  !builtinVisible('primary')
-					? 'tracks'
-					: 'primary'
+			: pickInitialTab(
+					requestedTab,
+					tabs.map((t) => t.key),
+					data.homework.some((hw) => hw.due_date === null || !isPastDueDate(hw.due_date))
+				)
 	);
 
 	// One-time confirmation right after `/groups/new` creates this group —
@@ -99,6 +106,16 @@
 	// rather than a separate route, since a brand-new group is otherwise
 	// just this same admin view.
 	let showCreatedBanner = $state(page.url.searchParams.get('created') === '1');
+
+	/** Tab strip click. On a nicknamed group this also rewrites the address
+	 * bar to that tab's clean URL (`/sfcc/carpool`), shallow, no navigation
+	 * or reload, so a member can copy and share exactly what they're
+	 * looking at. A group without a nickname keeps today's static URL. */
+	function selectTab(key: Tab) {
+		tab = key;
+		const next = cleanTabUrl(new URL(window.location.href), data.group?.nickname, key);
+		if (next) replaceState(lh(next), page.state);
+	}
 </script>
 
 {#if data.gate}
@@ -155,7 +172,7 @@
 	     variable amount as tabs toggled on/off. -->
 	<div class="tabs tab-strip" role="tablist">
 		{#each tabs as t (t.key)}
-			<button class="tab" class:active={tab === t.key} onclick={() => (tab = t.key)}>{t.label}</button>
+			<button class="tab" class:active={tab === t.key} onclick={() => selectTab(t.key)}>{t.label}</button>
 		{/each}
 	</div>
 

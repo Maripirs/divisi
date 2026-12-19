@@ -91,7 +91,7 @@
 			<!-- Sits just left of the chevron below so the two trailing
 			     controls read as one cluster, consistent with Home's own
 			     homework rows. -->
-			<a class="hw-play-btn" href={lh(`/piece/${item.pieceId}`)} aria-label={m.home_start()}>
+			<a class="hw-play-btn" href={lh(item.pieceHref ?? `/piece/${item.pieceId}`)} aria-label={m.home_start()}>
 				<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
 					<path d="M8 5v14l11-7z" />
 				</svg>

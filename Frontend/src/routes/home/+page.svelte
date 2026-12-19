@@ -7,6 +7,7 @@
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { groupHref, groupTabHref } from '$lib/cleanUrls';
 	import { groupByLabel } from '$lib/components/groupCards';
 	import { formatCalendarDate, formatEventDate } from '$lib/utils/dates';
 	import type { PageData } from './$types';
@@ -130,7 +131,7 @@
 			<p class="card-eyebrow">{m.home_upcoming_responsibilities()}</p>
 			{#each visibleResponsibilities as r (r.id)}
 				<div class="resp-row">
-					<a class="resp-link" href={lh(`/groups/${r.groupId}?tab=responsibilities`)}>
+					<a class="resp-link" href={lh(groupTabHref({ id: r.groupId, nickname: r.groupNickname }, 'responsibilities'))}>
 						<span class="resp-info">
 							<span>{r.roleSetNames} · {r.groupName}</span>
 							<!-- The reason this showed up at all — see
@@ -166,7 +167,7 @@
 			<p class="empty">{m.home_no_groups()}</p>
 		{:else}
 			{#each home.groups as group (group.id)}
-				<a class="list-row-link" href={lh(`/groups/${group.id}`)}>
+				<a class="list-row-link" href={lh(groupHref(group))}>
 					<span>{group.name}</span>
 				</a>
 			{/each}

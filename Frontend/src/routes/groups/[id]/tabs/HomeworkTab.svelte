@@ -3,6 +3,7 @@
 	import HomeworkCard from '$lib/components/HomeworkCard.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { pieceHref } from '$lib/cleanUrls';
 	import { groupHomeworkByDueDate } from '$lib/components/groupCards';
 	import { assertUngated } from '../groupTabs';
 	import type { PageData, ActionData } from '../$types';
@@ -78,7 +79,8 @@
 		instructions: hw.instructions,
 		dueDate: hw.due_date,
 		pieceId: hw.piece_id,
-		pieceTitle: hw.pieceTitle
+		pieceTitle: hw.pieceTitle,
+		pieceHref: hw.piece_id ? pieceHref({ piece_id: hw.piece_id, slug: hw.pieceSlug }, data.group) : null
 	}}
 	<HomeworkCard item={hwItem} collapsible bare showDate={false}>
 		{#if mode === 'admin' && editingHomeworkId === hw.id}

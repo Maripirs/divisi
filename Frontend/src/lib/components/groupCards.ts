@@ -18,6 +18,10 @@ export interface HomeworkCardItem {
 	pieceId?: string | null;
 	/** Member side only — the linked track's title. */
 	pieceTitle?: string | null;
+	/** Unlocalized Play link when the caller has a better one than
+	 * `/piece/{pieceId}`: the clean `/<nickname>/<slug>` URL, see
+	 * `$lib/cleanUrls.ts`'s `pieceHref`. */
+	pieceHref?: string | null;
 }
 
 export interface WeeklyNoteCardItem {

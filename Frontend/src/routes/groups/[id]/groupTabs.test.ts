@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computeGroupTabs, type GroupTabData } from './groupTabs';
+import { memberTabFromPath } from '$lib/cleanUrls';
+import { computeGroupTabs, pickInitialTab, type GroupTabData } from './groupTabs';
 
 const allEnabled: GroupTabData = {
 	homeworkEnabled: true,
@@ -141,5 +142,30 @@ describe('computeGroupTabs', () => {
 			'carpool',
 			'about'
 		]);
+	});
+});
+
+describe('pickInitialTab', () => {
+	const visible = computeGroupTabs(allEnabled, 'member').map((t) => t.key);
+
+	it('opens a requested tab the viewer can see', () => {
+		expect(pickInitialTab('carpool', visible, true)).toBe('carpool');
+		expect(pickInitialTab(memberTabFromPath('/sfcc/weekly-notes'), visible, false)).toBe('weeklyNotes');
+	});
+
+	it('falls back to the landing tab for a hidden, unknown, or missing request', () => {
+		const hidden = computeGroupTabs({ ...allEnabled, membersEnabled: false, carpoolEnabled: false }, 'member').map(
+			(t) => t.key
+		);
+		expect(pickInitialTab('members', hidden, true)).toBe('primary');
+		expect(pickInitialTab('carpool', hidden, false)).toBe('tracks');
+		expect(pickInitialTab('nonsense', visible, true)).toBe('primary');
+		expect(pickInitialTab(null, visible, false)).toBe('tracks');
+	});
+
+	it('lands on tracks when homework itself is hidden, even with active homework', () => {
+		const noHomework = computeGroupTabs({ ...allEnabled, homeworkEnabled: false }, 'member').map((t) => t.key);
+		expect(pickInitialTab(null, noHomework, true)).toBe('tracks');
+		expect(pickInitialTab(memberTabFromPath('/sfcc/homework'), noHomework, true)).toBe('tracks');
 	});
 });

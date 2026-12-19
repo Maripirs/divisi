@@ -106,12 +106,14 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 
 		const tracks = library.filter((entry) => entry.owner_type === 'group' && entry.owner_id === group.id);
 		const trackTitleById = new Map(tracks.map((t) => [t.piece_id, t.title]));
+		const trackSlugById = new Map(tracks.map((t) => [t.piece_id, t.slug ?? null]));
 
 		return {
 			gate: undefined,
 			homework: homework.map((hw) => ({
 				...hw,
-				pieceTitle: hw.piece_id ? (trackTitleById.get(hw.piece_id) ?? null) : null
+				pieceTitle: hw.piece_id ? (trackTitleById.get(hw.piece_id) ?? null) : null,
+				pieceSlug: hw.piece_id ? (trackSlugById.get(hw.piece_id) ?? null) : null
 			})),
 			tracks,
 			schedules,

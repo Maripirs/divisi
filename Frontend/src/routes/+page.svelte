@@ -7,6 +7,7 @@
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { groupHref } from '$lib/cleanUrls';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -67,7 +68,7 @@
 			<section class="library-section">
 				<div class="library-section-head">
 					<h2>{group.name}</h2>
-					<a class="section-link" href={lh(`/groups/${group.id}`)}>{m.library_open_group()}</a>
+					<a class="section-link" href={lh(groupHref(group))}>{m.library_open_group()}</a>
 				</div>
 				{#if playable.length > 0}
 					<PieceLibrary pieces={playable} />

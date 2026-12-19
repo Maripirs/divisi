@@ -28,6 +28,35 @@ export const groupActions = {
 		);
 	},
 
+	// Admin-only clean URL nickname (`/sfcc`). The Backend owns every rule
+	// (format, reserved names, uniqueness) and its `detail` is shown as-is.
+	// Success redirects to the group's (new) address on this same About tab
+	// instead of returning `success`: the page may be open *at* the old
+	// clean URL (`/old-name/about`), which stops resolving the moment the
+	// nickname changes, so the post-action reload has to happen somewhere
+	// that still exists. Always back in admin view: only an admin's save can
+	// succeed, the form only renders there, and `action="?/updateNickname"`
+	// drops the page's own `?view=admin` from the posted URL. A blank field
+	// clears the nickname.
+	updateNickname: async ({ request, locals, fetch, params }) => {
+		const form = await request.formData();
+		const raw = String(form.get('nickname') ?? '').trim();
+		let nickname: string | null = null;
+		try {
+			const group = await backendJson<{ nickname: string | null }>(
+				locals.token,
+				`/groups/${params.id}/nickname`,
+				{ method: 'PUT', body: JSON.stringify({ nickname: raw || null }) },
+				fetch
+			);
+			nickname = group.nickname;
+		} catch (err) {
+			if (err instanceof BackendApiError) return fail(err.status, { error: err.message, form: 'nickname', nickname: raw });
+			throw err;
+		}
+		throw redirect(303, lh(nickname ? `/${nickname}/about?view=admin` : `/groups/${params.id}?tab=about&view=admin`));
+	},
+
 	// B12: admin-only replace of every page's enabled/audience in one go —
 	// the form always submits every page's current state (checkboxes for
 	// unchecked/disabled pages just don't appear in the FormData, but each
