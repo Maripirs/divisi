@@ -16,6 +16,7 @@
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { isPastDueDate } from '$lib/utils/dates';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -71,10 +72,12 @@
 		return tabs.some((t) => t.key === key);
 	}
 
-	// Homework (the "primary" tab) is the default landing tab, but it's a
-	// dead end with nothing to show when the group has none yet (or isn't
-	// even visible to this member) — Rehearsal Tracks is the one that's
-	// actually useful to land on then. A deep link (`?tab=responsibilities`,
+	// Homework (the "primary" tab) is the default landing tab only while
+	// there's active homework (no due date, or due today or later: the same
+	// "current" rule the Homework tab's own active/past split uses, see
+	// `groupHomeworkByDueDate`). With none, or only past-due entries, or the
+	// tab hidden from this member, it's a dead end, so Rehearsal Tracks is
+	// the one that's actually useful to land on then. A deep link (`?tab=responsibilities`,
 	// used by Home's "Upcoming responsibilities" list, and by a custom
 	// page's own tab strip linking back here) overrides that default when
 	// the requested tab is actually reachable.
@@ -84,7 +87,8 @@
 			? 'tracks'
 			: requestedTab && builtinVisible(requestedTab)
 				? requestedTab
-				: data.homework.length === 0 || !builtinVisible('primary')
+				: !data.homework.some((hw) => hw.due_date === null || !isPastDueDate(hw.due_date)) ||
+					  !builtinVisible('primary')
 					? 'tracks'
 					: 'primary'
 	);
