@@ -176,6 +176,10 @@ Listen mode already drives the engine cursor from the app's own player.
       Tracker wired (92ef17a): `practice/pitchTracker.ts` adapts `MicTracker`
       (NotAllowedError to denied, NotFoundError or no mediaDevices to
       unavailable, unit-tested), so the Pitch button is live.
+      Tap to hear (a2d2e95): tapping a note in Pitch mode jumps and plays
+      that step's target (chosen part only), plus a "Hear note" panel
+      button; mic frames are ignored for the tone plus 250 ms
+      (`suppressFor`, `REFERENCE_TAIL_MS`) and the hold restarts after.
       Left: (1) the Playwright fake-mic pass; (2) score note colouring via
       the engine's `setNoteColors`; (3) human sing-test.
 
