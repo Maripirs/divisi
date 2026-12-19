@@ -5,6 +5,7 @@
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import Disclosure from '$lib/components/Disclosure.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
+	import { PIECE_NOTES_VISIBLE } from '$lib/features';
 	import { getPieceByTitle } from '$lib/pieces/registry';
 	import { pieceAvailability, resourceCount } from '$lib/pieces/availability';
 	import { parseMusicBytes } from '$lib/pieces/parseMusicBytes';
@@ -476,6 +477,7 @@
 			</div>
 			<!-- F20: expand a track to read/manage this piece's notes without
 			     opening the player. -->
+			{#if PIECE_NOTES_VISIBLE}
 			<Disclosure
 				variant="inline"
 				bind:open={
@@ -495,6 +497,7 @@
 					{/if}
 				{/snippet}
 			</Disclosure>
+			{/if}
 		</section>
 	{/each}
 	</div>

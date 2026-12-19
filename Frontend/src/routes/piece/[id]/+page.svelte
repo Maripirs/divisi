@@ -62,6 +62,7 @@
 	import type { NoteId, OnsetIndex, Score as EngineScore } from 'notation-engine';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
+	import { PIECE_NOTES_VISIBLE } from '$lib/features';
 	import { listGuestGroupNotes, type PieceNote } from '$lib/api/pieceNotes';
 	import { listGroupCues } from '$lib/api/pieceMarkup';
 	import { createAnnotationController } from '$lib/player/annotations.svelte';
@@ -1723,7 +1724,7 @@
 			</button>
 		</header>
 
-		{#if remoteMeta?.groupId && !actsAsGuest}
+		{#if PIECE_NOTES_VISIBLE && remoteMeta?.groupId && !actsAsGuest}
 			<!-- F20: short text notes pinned to this piece (Backend B16 group
 			     notes; personal notes pending). Read-only for members; group
 			     admins get authoring controls. The panel hides itself when
@@ -1734,7 +1735,7 @@
 				groupId={remoteMeta.groupId}
 				canManage={canManagePieceNotes}
 			/>
-		{:else if guestJoinCode && remoteMeta && !page.data.user}
+		{:else if PIECE_NOTES_VISIBLE && guestJoinCode && remoteMeta && !page.data.user}
 			<!-- F20 guest expansion: a guest viewing this piece via a join
 			     code sees the "From the director" notes read-only (Backend
 			     B16 guest route, gated on the group's Tracks page being

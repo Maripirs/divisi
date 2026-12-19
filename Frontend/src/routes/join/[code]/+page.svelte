@@ -10,6 +10,7 @@
 	import ResponsibilityDateCard from '$lib/components/ResponsibilityDateCard.svelte';
 	import Disclosure from '$lib/components/Disclosure.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
+	import { PIECE_NOTES_VISIBLE } from '$lib/features';
 	import CarpoolBoard from '$lib/components/CarpoolBoard.svelte';
 	import { listGuestGroupNotes } from '$lib/api/pieceNotes';
 	import { getPieceByTitle } from '$lib/pieces/registry';
@@ -705,6 +706,7 @@
 							<!-- F20 guest expansion: read-only "From the director" notes,
 							     same disclosure the member Rehearsal Tracks cards have.
 							     Lazy — nothing fetches until expanded. -->
+							{#if PIECE_NOTES_VISIBLE}
 							<Disclosure
 								variant="inline"
 								bind:open={
@@ -723,6 +725,7 @@
 									{/if}
 								{/snippet}
 							</Disclosure>
+							{/if}
 						</section>
 					{/each}
 					</div>
