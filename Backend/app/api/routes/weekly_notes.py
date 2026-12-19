@@ -102,6 +102,12 @@ def delete_weekly_note(
 ) -> None:
     note = _get_note_or_404(note_id, db)
     require_admin(note.group_id, current_user, db)
+    # A rehearsal note promoted from this one outlives it by design, but its
+    # `source_weekly_note_id` is a real FK, so unlink it first or Postgres
+    # refuses the delete (same as the season reset's weekly-notes step).
+    db.query(PieceRehearsalNote).filter(PieceRehearsalNote.source_weekly_note_id == note.id).update(
+        {PieceRehearsalNote.source_weekly_note_id: None}, synchronize_session=False
+    )
     db.delete(note)
     db.commit()
 

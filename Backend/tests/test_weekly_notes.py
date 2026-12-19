@@ -236,6 +236,26 @@ def test_promoted_note_appears_in_piece_rehearsal_notes_list(client):
     assert listing[0]["source_weekly_note_id"] == note["id"]
 
 
+def test_deleting_promoted_weekly_note_keeps_rehearsal_note_unlinked(client):
+    admin_headers = _register_and_login(client, "wn-promote-del@example.com")
+    group_id = _make_group(client, admin_headers)
+    piece_id = _upload_piece(client, admin_headers, group_id=group_id)
+    note = client.post(
+        "/groups/" + group_id + "/weekly-notes",
+        json={"title": "X", "note_date": "2026-09-01T00:00:00Z"},
+        headers=admin_headers,
+    ).json()
+    client.post("/weekly-notes/" + note["id"] + "/promote", json={"piece_id": piece_id}, headers=admin_headers)
+
+    assert client.delete("/weekly-notes/" + note["id"], headers=admin_headers).status_code == 204
+
+    listing = client.get(
+        "/groups/" + group_id + "/pieces/" + piece_id + "/rehearsal-notes", headers=admin_headers
+    ).json()
+    assert len(listing) == 1
+    assert listing[0]["source_weekly_note_id"] is None
+
+
 def test_member_cannot_promote_weekly_note(client):
     admin_headers = _register_and_login(client, "wn-promote4@example.com")
     member_headers = _register_and_login(client, "wn-promote4-member@example.com")
