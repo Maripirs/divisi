@@ -15,6 +15,11 @@ import { PitchSession, type PitchFrame, type PitchSessionSettings, type PitchSes
 export interface PitchTracker {
 	start(onFrame: (frame: PitchFrame) => void): Promise<void>;
 	stop(): void;
+	/** How late a frame reports the sound it heard, in ms, as far as the
+	 * tracker can tell (the mic track's reported latency plus half the
+	 * detection window), or null when it cannot tell. Optional: sing-along
+	 * falls back to a constant (see `estimateLatencyMs`). */
+	inputLatencyMs?(): number | null;
 }
 
 export type PitchTrackerFactory = () => PitchTracker;
@@ -56,16 +61,87 @@ export interface PitchModeState {
 	readonly session: PitchSessionState;
 }
 
-export class PitchModeController<S extends PitchStep = PitchStep> {
+/**
+ * The mic permission flow on its own: asks a tracker for the mic, reports
+ * prompt / requesting / listening / denied / unavailable, and forwards frames
+ * only from the current start (a late resolve or frame from an abandoned
+ * start is dropped). Shared by Pitch mode's two sub-modes, wait-for-note
+ * (`PitchModeController`) and sing-along (`SingAlongController`), so both
+ * show the same mic states.
+ */
+export class MicListener {
 	readonly #createTracker: PitchTrackerFactory;
-	readonly #onChange: (state: PitchModeState) => void;
-	#session: PitchSession<S>;
+	readonly #onStatus: (mic: MicStatus) => void;
 	#tracker: PitchTracker | null = null;
-	#mic: MicStatus = 'prompt';
-	#state: PitchModeState;
+	#status: MicStatus = 'prompt';
 	/** Bumped on every start / stop so a late resolve from an abandoned start
 	 * is ignored. */
 	#generation = 0;
+
+	constructor(createTracker: PitchTrackerFactory, onStatus: (mic: MicStatus) => void = () => {}) {
+		this.#createTracker = createTracker;
+		this.#onStatus = onStatus;
+	}
+
+	get status(): MicStatus {
+		return this.#status;
+	}
+
+	/** The running tracker's own input latency estimate (see
+	 * `PitchTracker.inputLatencyMs`), or null when it has none. */
+	get inputLatencyMs(): number | null {
+		return this.#tracker?.inputLatencyMs?.() ?? null;
+	}
+
+	/** Asks for the mic and starts forwarding frames. Resolves true once
+	 * listening, false when refused, missing, or stopped meanwhile. A second
+	 * call while requesting or listening resolves false and changes nothing.
+	 * Safe to call again after a denial (the singer may have changed the
+	 * browser setting). */
+	async start(onFrame: (frame: PitchFrame) => void): Promise<boolean> {
+		if (this.#status === 'requesting' || this.#status === 'listening') return false;
+		const generation = ++this.#generation;
+		const tracker = this.#createTracker();
+		this.#tracker = tracker;
+		this.#setStatus('requesting');
+		try {
+			await tracker.start((frame) => {
+				if (generation === this.#generation) onFrame(frame);
+			});
+		} catch (error) {
+			if (generation !== this.#generation) return false;
+			this.#tracker = null;
+			this.#setStatus(micErrorKind(error));
+			return false;
+		}
+		if (generation !== this.#generation) {
+			tracker.stop();
+			return false;
+		}
+		this.#setStatus('listening');
+		return true;
+	}
+
+	/** Stops the tracker and releases the mic. Back to 'prompt' unless the
+	 * mic was refused, which stays visible. */
+	stop(): void {
+		this.#generation++;
+		this.#tracker?.stop();
+		this.#tracker = null;
+		if (this.#status === 'requesting' || this.#status === 'listening') this.#setStatus('prompt');
+	}
+
+	#setStatus(mic: MicStatus): void {
+		this.#status = mic;
+		this.#onStatus(mic);
+	}
+}
+
+export class PitchModeController<S extends PitchStep = PitchStep> {
+	readonly #onChange: (state: PitchModeState) => void;
+	#session: PitchSession<S>;
+	readonly #mic: MicListener;
+	#state: PitchModeState;
 	readonly #now: () => number;
 	/** Clock time (`#now`) until which mic frames are dropped. */
 	#suppressedUntil = -Infinity;
@@ -77,10 +153,10 @@ export class PitchModeController<S extends PitchStep = PitchStep> {
 		now: () => number = () => performance.now()
 	) {
 		this.#session = session;
-		this.#createTracker = createTracker;
 		this.#onChange = onChange;
 		this.#now = now;
-		this.#state = { mic: this.#mic, session: session.state };
+		this.#mic = new MicListener(createTracker, () => this.#emit(this.#session.state));
+		this.#state = { mic: this.#mic.status, session: session.state };
 	}
 
 	get state(): PitchModeState {
@@ -94,37 +170,16 @@ export class PitchModeController<S extends PitchStep = PitchStep> {
 	/** Asks for the mic and starts listening. Safe to call again after a
 	 * denial (the singer may have changed the browser setting). */
 	async start(): Promise<void> {
-		if (this.#mic === 'requesting' || this.#mic === 'listening') return;
-		const generation = ++this.#generation;
-		const tracker = this.#createTracker();
-		this.#tracker = tracker;
-		this.#setMic('requesting');
-		try {
-			await tracker.start((frame) => {
-				if (generation !== this.#generation) return;
-				if (this.suppressed) return;
-				this.#emit(this.#session.update(frame));
-			});
-		} catch (error) {
-			if (generation !== this.#generation) return;
-			this.#tracker = null;
-			this.#setMic(micErrorKind(error));
-			return;
-		}
-		if (generation !== this.#generation) {
-			tracker.stop();
-			return;
-		}
-		this.#setMic('listening');
+		await this.#mic.start((frame) => {
+			if (this.suppressed) return;
+			this.#emit(this.#session.update(frame));
+		});
 	}
 
 	/** Stops the tracker and releases the mic. Back to 'prompt' unless the
 	 * mic was refused, which stays visible. */
 	stop(): void {
-		this.#generation++;
-		this.#tracker?.stop();
-		this.#tracker = null;
-		if (this.#mic === 'requesting' || this.#mic === 'listening') this.#setMic('prompt');
+		this.#mic.stop();
 	}
 
 	setSettings(settings: Partial<PitchSessionSettings>): void {
@@ -157,14 +212,10 @@ export class PitchModeController<S extends PitchStep = PitchStep> {
 		this.#emit(session.state);
 	}
 
-	#setMic(mic: MicStatus): void {
-		this.#mic = mic;
-		this.#emit(this.#session.state);
-	}
-
 	#emit(session: PitchSessionState): void {
-		if (session === this.#state.session && this.#mic === this.#state.mic) return;
-		this.#state = { mic: this.#mic, session };
+		const mic = this.#mic.status;
+		if (session === this.#state.session && mic === this.#state.mic) return;
+		this.#state = { mic, session };
 		this.#onChange(this.#state);
 	}
 }

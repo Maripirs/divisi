@@ -65,6 +65,9 @@ const PREVIEW_VELOCITY = 100;
 // How long after the preview's note-off to keep the `<audio>` element
 // running, so FluidSynth's release tail isn't cut off mid-decay.
 const PREVIEW_RELEASE_TAIL_MS = 400;
+// How long `unlock()` keeps the `<audio>` element running while waiting for
+// the `play()` it was unlocked for (a mic permission prompt can take a while).
+const UNLOCK_GRACE_MS = 15_000;
 
 export const MIN_TEMPO_BPM = 40;
 export const MAX_TEMPO_BPM = 240;
@@ -389,6 +392,22 @@ export class MidiPlayer {
 		}, durationMs);
 	}
 
+	/** Resumes the `<audio>` element and `AudioContext` synchronously, without
+	 * starting playback, for a caller that must await something else (the mic
+	 * permission prompt) between the tap and `play()`: the output is unlocked
+	 * inside the tap's user gesture, as iOS Safari requires. If `play()` never
+	 * follows, the element is paused again after `UNLOCK_GRACE_MS`. */
+	unlock(): void {
+		if (this.destroyed || this.playing) return;
+		if (this.audioEl?.paused) void this.audioEl.play().catch(() => {});
+		if (this.context.state === 'suspended') void this.context.resume().catch(() => {});
+		this.cancelPreviewPause();
+		this.previewPauseTimeout = setTimeout(() => {
+			this.previewPauseTimeout = undefined;
+			if (!this.destroyed && !this.playing && this.previewKeys.length === 0) this.audioEl?.pause();
+		}, UNLOCK_GRACE_MS);
+	}
+
 	/** Releases whichever preview notes are sounding, if any. */
 	private endPreviewNote(): void {
 		if (this.previewNoteOffTimeout !== undefined) {
@@ -477,6 +496,18 @@ export class MidiPlayer {
 
 	get duration(): number {
 		return this.durationMs;
+	}
+
+	/** How long after `positionMs` the sound reaches the speaker, in ms, as
+	 * the `AudioContext` reports it (`baseLatency + outputLatency`), or null
+	 * when it reports neither (`outputLatency` is missing on some Safari
+	 * versions, and both can read 0 until the context runs). The `<audio>`
+	 * bridge adds its own buffering on top, which no API reports. */
+	get outputLatencyMs(): number | null {
+		const parts = [this.context.baseLatency, this.context.outputLatency].filter(
+			(value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
+		);
+		return parts.length > 0 ? parts.reduce((sum, value) => sum + value, 0) * 1000 : null;
 	}
 
 	private msToTick(ms: number): number {

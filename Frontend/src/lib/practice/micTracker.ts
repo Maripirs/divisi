@@ -35,6 +35,9 @@ export interface MicReading {
 
 export interface MicTrack {
 	stop(): void;
+	/** A real `MediaStreamTrack` reports its input latency (seconds) as
+	 * `latency` here on some browsers; optional so fakes can leave it out. */
+	getSettings?(): object;
 }
 export interface MicStream {
 	getTracks(): MicTrack[];
@@ -122,6 +125,22 @@ export class MicTracker {
 
 	get running(): boolean {
 		return this.frameId !== null;
+	}
+
+	/** How late a reading reports the sound it heard, in ms: the mic track's
+	 * own `latency` setting where the browser reports one, plus half a
+	 * detection frame (the detector sees the last `frameSize` samples, so a
+	 * reading describes, on average, the sound from half a frame ago). Null
+	 * while not running. */
+	get inputLatencyMs(): number | null {
+		if (!this.stream || !this.context) return null;
+		const windowMs = (this.frameSize / this.context.sampleRate / 2) * 1000;
+		let trackMs = 0;
+		for (const track of this.stream.getTracks()) {
+			const latency = (track.getSettings?.() as { latency?: unknown } | undefined)?.latency;
+			if (typeof latency === 'number' && Number.isFinite(latency) && latency > 0) trackMs = Math.max(trackMs, latency * 1000);
+		}
+		return trackMs + windowMs;
 	}
 
 	/** Opens the mic and starts reporting. Call from a user gesture. Rejects

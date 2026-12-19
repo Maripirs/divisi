@@ -45,6 +45,9 @@ export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}): PitchTracke
 		stop() {
 			tracker?.stop();
 			tracker = null;
+		},
+		inputLatencyMs() {
+			return tracker?.inputLatencyMs ?? null;
 		}
 	};
 }

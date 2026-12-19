@@ -87,6 +87,19 @@ describe('MicTracker', () => {
 		expect(mic.deps.requestFrame).not.toHaveBeenCalled();
 	});
 
+	it('reports its input latency: the track latency plus half a frame', async () => {
+		const mic = fakeMic();
+		const { tracker } = track(mic);
+		expect(tracker.inputLatencyMs).toBeNull();
+		await tracker.start();
+		// 2048 samples at 48 kHz, halved.
+		expect(tracker.inputLatencyMs).toBeCloseTo((1024 / SAMPLE_RATE) * 1000, 6);
+		(mic.tracks[0] as { getSettings?: () => { latency?: number } }).getSettings = () => ({ latency: 0.01 });
+		expect(tracker.inputLatencyMs).toBeCloseTo(10 + (1024 / SAMPLE_RATE) * 1000, 6);
+		tracker.stop();
+		expect(tracker.inputLatencyMs).toBeNull();
+	});
+
 	it('reports A4 at about 0 cents for a 440 Hz sine', async () => {
 		const mic = fakeMic();
 		mic.setFrequency(440);
