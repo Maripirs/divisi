@@ -222,8 +222,9 @@ tracker, YIN, step sequence, engine score view).
 - Three colours: green (in tune for most of the note), amber (close, e.g.
   within 50 cents, or in tune for only part of it), red (off or silent).
   Tolerance reuses Pitch mode's setting (default 30 cents).
-- The singer's own part is muted during a scored run, the other parts
-  accompany; headphones recommended.
+- ~~The singer's own part is muted during a scored run~~ Changed
+  2026-12-18 on user feedback ("I should be able to hear it playing"): a run
+  plays the drawer's normal mix, own part included; headphones recommended.
 - End-of-run summary ("34 / 41 notes"), tap a red note to jump there.
 
 **Feasibility notes:**
@@ -274,6 +275,22 @@ tracker, YIN, step sequence, engine score view).
       verdicts kept, mic released each run. Playwright `e2e/sing-along.spec.ts`
       (fake mic, `--no-deps`). Left: tied notes are judged on the struck
       head's own length only; `echoCancellation` stays off (MicTracker).
+- [x] **UI rework from user feedback (2026-12-18).** Done 2bef0b3.
+      - Own part audible: Sing along no longer mutes it (mute hook removed
+        from `SingAlongController`). Because the mic now hears the guide
+        part on a speaker, Sing along's tracker asks for `echoCancellation:
+        true` (`createSingAlongTracker`, a `MicTrackerOptions` flag);
+        noiseSuppression / autoGainControl stay off (they wreck pitch) and
+        Wait for note keeps the raw mic. The headphones hint says why.
+      - Part picker removed: Step and Pitch follow the drawer's voice
+        (`voicePart`, narrowed to the `subPart` desk). A voice with no
+        staff falls back to the first part with a one-line notice that
+        opens Practice Setup.
+      - One slim bottom dock for mode switch + transport (one row on iPad,
+        two short rows on phone portrait); Pitch settings and the Sing
+        along / Wait for note choice sit behind a popover. Score area share
+        in Sing along went from 65/46/79/70% to 80/77/90/85% (phone
+        portrait / phone landscape / iPad portrait / iPad landscape).
 - [x] **S3: Colour the score.** Done cf46231. `EngineScoreView` `noteColors`
       prop -> `renderer.setNoteColors`, redrawing only changed measures;
       `VERDICT_INKS` per theme in `theme.ts`; unscored keeps default ink;
@@ -313,8 +330,9 @@ tracker, YIN, step sequence, engine score view).
       and AirPods; judge whether verdicts feel fair.
 - [ ] iOS Safari device check of Sing along: playback starts after the mic
       prompt (via `MidiPlayer.unlock`), playback volume/route while the mic
-      is open, own part really muted, verdict colours readable in all three
-      themes.
+      is open, own part audible and not scored as sung with echo
+      cancellation on (speaker vs headphones), verdict colours readable in
+      all three themes.
 - [ ] Decide whether amber notes also go into "Practice missed notes".
 
 ### Custom lines [ ] (design not started)
