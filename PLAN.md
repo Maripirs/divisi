@@ -214,6 +214,9 @@ tracker, YIN, step sequence, engine score view).
 - Sing-along is the main Pitch mode. Today's wait-for-the-note mode stays,
   as "Practice missed notes": it walks only the notes that were red (and
   amber?) in the last run.
+- Each missed note is drilled with context: play a one or two measure
+  lead-in before it, then stop on the missed note and wait for the singer
+  to sing it in tune (today's wait-for-pitch, with Hear note available).
 
 **Defaults chosen (change if wrong):**
 - Three colours: green (in tune for most of the note), amber (close, e.g.
@@ -264,7 +267,26 @@ tracker, YIN, step sequence, engine score view).
       trims to the current system; hides on silence/low confidence. Pure
       geometry function unit-tested; visual check by human.
 - [ ] **S5: Summary + Practice missed notes.** End-of-run score, tap to jump,
-      and the existing wait-for-pitch mode restricted to last run's misses.
+      then a drill over last run's misses, in order. Per miss: seek to one
+      or two measures before it (setting, default 1), play the lead-in with
+      the singer's own part audible, stop at the missed note, then wait for
+      pitch exactly like today's mode. On a match, go to the next miss
+      (option: keep singing from here, scored). Edge cases:
+      - Miss in the first measure or after a pickup: lead-in starts at the
+        piece's start; if there is nothing before it, a one-measure
+        count-in click instead.
+      - Misses close together (within the lead-in of the next one): merge
+        into one drill segment that waits at each missed note in turn,
+        instead of replaying the same bars repeatedly.
+      - Missed note is tied or very long: wait only for the struck head.
+      - Missed note is a chord tone (divisi): the singer's chosen desk.
+      - The mic must not score or match the lead-in playback: suppress for
+        the lead-in plus the existing `REFERENCE_TAIL_MS`, like Hear note.
+      - Lead-in tempo: the current tempo slider; offer "slower lead-in".
+      - Lead-in crosses a repeat: written order, like everything else.
+      - The singer taps elsewhere mid-drill: leaves the drill at that spot.
+      Pure "drill plan" function (misses + measure starts -> segments with
+      lead-in start and wait points), unit-tested.
 - [ ] **S6: Latency calibration.** Click-track calibration flow, stored per
       device, applied in S1/S2.
 
