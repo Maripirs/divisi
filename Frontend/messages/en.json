@@ -622,6 +622,7 @@
 	"piece_pitch_mic_retry": "Try again",
 	"piece_pitch_stop": "Stop listening",
 	"piece_pitch_restart": "Start over",
+	"piece_pitch_hear": "Hear note",
 	"piece_pitch_tuner": "Tuner",
 	"piece_pitch_flat": "Flat",
 	"piece_pitch_sharp": "Sharp",

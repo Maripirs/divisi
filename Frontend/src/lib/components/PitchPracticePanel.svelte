@@ -14,10 +14,17 @@
 		onStart: () => void;
 		onStop: () => void;
 		onRestart: () => void;
+		/** Sounds the current target step without moving. Works with or
+		 * without the mic listening. */
+		onHear: () => void;
 		onSettings: (settings: Partial<PitchSessionSettings>) => void;
 	}
 
-	let { mic, session, stepCount, settings, onStart, onStop, onRestart, onSettings }: Props = $props();
+	let { mic, session, stepCount, settings, onStart, onStop, onRestart, onHear, onSettings }: Props = $props();
+
+	// The session never rests on a rest step, so only 'finished' has no
+	// target to hear.
+	let canHear = $derived(session.status !== 'finished');
 
 	// 'matched' lasts a single frame, far too short to see, so the green
 	// "in tune" flash is held for a moment after any match.
@@ -44,19 +51,31 @@
 	}
 </script>
 
+{#snippet hearButton()}
+	<button type="button" class="pitch-btn" disabled={!canHear} onclick={onHear} data-testid="pitch-hear">
+		{m.piece_pitch_hear()}
+	</button>
+{/snippet}
+
 <div class="pitch-panel" data-testid="pitch-panel" data-mic={mic}>
 	{#if mic === 'prompt' || mic === 'requesting'}
 		<p class="pitch-msg">{mic === 'prompt' ? m.piece_pitch_mic_intro() : m.piece_pitch_mic_requesting()}</p>
-		<button type="button" class="pitch-btn pitch-btn--primary" disabled={mic === 'requesting'} onclick={onStart}>
-			{m.piece_pitch_mic_start()}
-		</button>
+		<div class="pitch-actions">
+			<button type="button" class="pitch-btn pitch-btn--primary" disabled={mic === 'requesting'} onclick={onStart}>
+				{m.piece_pitch_mic_start()}
+			</button>
+			{@render hearButton()}
+		</div>
 	{:else if mic === 'denied' || mic === 'unavailable'}
 		<p class="pitch-msg pitch-msg--error" role="alert">
 			{mic === 'denied' ? m.piece_pitch_mic_denied() : m.piece_pitch_mic_unavailable()}
 		</p>
-		{#if mic === 'denied'}
-			<button type="button" class="pitch-btn" onclick={onStart}>{m.piece_pitch_mic_retry()}</button>
-		{/if}
+		<div class="pitch-actions">
+			{#if mic === 'denied'}
+				<button type="button" class="pitch-btn" onclick={onStart}>{m.piece_pitch_mic_retry()}</button>
+			{/if}
+			{@render hearButton()}
+		</div>
 	{:else}
 		<div
 			class="tuner"
@@ -94,6 +113,7 @@
 			</div>
 		</div>
 		<div class="pitch-actions">
+			{@render hearButton()}
 			<button type="button" class="pitch-btn" onclick={onRestart}>{m.piece_pitch_restart()}</button>
 			<button type="button" class="pitch-btn" onclick={onStop}>{m.piece_pitch_stop()}</button>
 			<span class="pitch-count" data-testid="step-count">
@@ -251,6 +271,8 @@
 
 	.pitch-actions {
 		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
 		align-items: center;
 		gap: 0.75rem;
 	}

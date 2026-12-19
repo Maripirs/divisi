@@ -55,7 +55,7 @@
 	} from '$lib/practice/stepSequence';
 	import { StepSession, stepSoundMs, stepSounds, type StepSessionState } from '$lib/practice/stepSession';
 	import { DEFAULT_PITCH_SESSION_SETTINGS, PitchSession, type PitchSessionSettings } from '$lib/practice/pitchSession';
-	import { PitchModeController, type PitchModeState } from '$lib/practice/pitchMode';
+	import { PitchModeController, REFERENCE_TAIL_MS, type PitchModeState } from '$lib/practice/pitchMode';
 	import { createPitchTracker } from '$lib/practice/pitchTracker';
 	import PitchPracticePanel from '$lib/components/PitchPracticePanel.svelte';
 	import type { OnsetIndex, Score as EngineScore } from 'notation-engine';
@@ -938,6 +938,7 @@
 		}
 		if (practiceMode === 'pitch' && pitchController) {
 			pitchController.goTo(stepIndexAt(pitchController.session.steps, wholeNotes));
+			hearPitchStep();
 			return;
 		}
 		seek(wholeNotes * msPerWholeNote);
@@ -1223,20 +1224,34 @@
 		soundStep();
 	}
 
-	/** Sounds the current step: its own notes, plus the other parts quieter
-	 * when asked. Through `previewChord`, so the mixer's muting does not
-	 * silence the part being practised. */
-	function soundStep() {
-		const step = stepSession?.currentStep;
-		if (!step || !engineScore) return;
-		const others = stepPlayOthers
+	/** Sounds one practice step for its written length at the current tempo:
+	 * its own notes, plus the other parts quieter when `withOthers`. Through
+	 * `previewChord`, so the mixer's muting does not silence the part being
+	 * practised. Returns how long it sounds, or null when nothing played (no
+	 * synth, no score, or a rest). */
+	function playPracticeStep(step: PracticeStep | null | undefined, withOthers: boolean): number | null {
+		if (!step || !engineScore || !player || step.midiPitches.length === 0) return null;
+		const others = withOthers
 			? otherStavesSounding(engineScore.score, engineScore.onsets, step.wholes, stepStaves)
 			: [];
-		const rate = player && player.baseBPM > 0 ? player.tempoBPM / player.baseBPM : 1;
-		player?.previewChord(
-			stepSounds(step.midiPitches, others, STEP_OTHERS_VOLUME),
-			stepSoundMs(step.durationWholes, msPerWholeNote, rate)
-		);
+		const rate = player.baseBPM > 0 ? player.tempoBPM / player.baseBPM : 1;
+		const ms = stepSoundMs(step.durationWholes, msPerWholeNote, rate);
+		player.previewChord(stepSounds(step.midiPitches, others, STEP_OTHERS_VOLUME), ms);
+		return ms;
+	}
+
+	/** Sounds the current step, with the other parts when asked. */
+	function soundStep() {
+		playPracticeStep(stepSession?.currentStep, stepPlayOthers);
+	}
+
+	/** Pitch mode's "hear the note": sounds the current target, the chosen
+	 * part only, and has the controller ignore the mic until the tone and
+	 * its tail are over, so the mic hearing the speaker cannot match it. */
+	function hearPitchStep() {
+		if (!pitchController) return;
+		const ms = playPracticeStep(pitchController.session.currentStep, false);
+		if (ms !== null) pitchController.suppressFor(ms + REFERENCE_TAIL_MS);
 	}
 
 	function handleGlobalKeydown(event: KeyboardEvent) {
@@ -1898,6 +1913,7 @@
 						onStart={() => void pitchController?.start()}
 						onStop={() => pitchController?.stop()}
 						onRestart={() => pitchController?.goTo(0)}
+						onHear={hearPitchStep}
 						onSettings={setPitchSettings}
 					/>
 				{:else}

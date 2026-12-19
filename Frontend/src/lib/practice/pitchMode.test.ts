@@ -4,6 +4,7 @@ import { PitchSession, type PitchFrame } from './pitchSession';
 import {
 	MicError,
 	PitchModeController,
+	REFERENCE_TAIL_MS,
 	matchedStepIndex,
 	micErrorKind,
 	needlePosition,
@@ -135,6 +136,82 @@ describe('PitchModeController frames', () => {
 		controller.goTo(5);
 		expect(controller.state.session.status).toBe('finished');
 		expect(matchedStepIndex(controller.state.session)).toBeNull();
+	});
+});
+
+describe('PitchModeController reference suppression', () => {
+	/** A controller on a hand-driven clock; `at` moves the clock and sends a
+	 * frame stamped with the same time. */
+	async function setupClock() {
+		const fake = fakeTracker();
+		let clock = 0;
+		const controller = new PitchModeController(
+			new PitchSession([{ midiPitches: [60] }, { midiPitches: [62] }]),
+			() => fake.tracker,
+			() => {},
+			() => clock
+		);
+		await controller.start();
+		const at = (t: number, midi: number) => {
+			clock = t;
+			fake.emit(sung(t, midi));
+		};
+		return { controller, at };
+	}
+
+	it('ignores frames during the window, so a matching tone does not advance', async () => {
+		const { controller, at } = await setupClock();
+		controller.suppressFor(1000);
+		expect(controller.suppressed).toBe(true);
+		for (let t = 0; t < 1000; t += 50) at(t, 60);
+		expect(controller.state.session).toMatchObject({
+			stepIndex: 0,
+			status: 'listening',
+			holdProgress: 0,
+			centsOff: null
+		});
+	});
+
+	it('drops the hold in progress, which restarts from scratch after the window', async () => {
+		const { controller, at } = await setupClock();
+		for (let t = 0; t <= 300; t += 50) at(t, 60);
+		expect(controller.state.session.status).toBe('holding');
+		controller.suppressFor(200);
+		// The needle rests idle with no reading.
+		expect(controller.state.session).toMatchObject({ status: 'listening', holdProgress: 0, centsOff: null });
+		at(350, 60);
+		at(450, 60);
+		expect(controller.state.session.status).toBe('listening');
+		expect(controller.suppressed).toBe(true);
+		// The window ran from 300 to 500. The full 400 ms hold again, from the first frame after the window.
+		for (let t = 550; t < 950; t += 50) at(t, 60);
+		expect(controller.state.session.status).toBe('holding');
+		at(950, 60);
+		expect(controller.state.session).toMatchObject({ stepIndex: 0, status: 'matched' });
+		at(1000, 62);
+		expect(controller.state.session.stepIndex).toBe(1);
+	});
+
+	it('keeps the longer of two overlapping windows', async () => {
+		const { controller } = await setupClock();
+		controller.suppressFor(1000);
+		controller.suppressFor(100);
+		expect(controller.suppressed).toBe(true);
+	});
+
+	it('works before the mic is started', () => {
+		let clock = 0;
+		const controller = new PitchModeController(
+			new PitchSession([{ midiPitches: [60] }]),
+			() => fakeTracker().tracker,
+			() => {},
+			() => clock
+		);
+		controller.suppressFor(REFERENCE_TAIL_MS);
+		expect(controller.state.mic).toBe('prompt');
+		expect(controller.suppressed).toBe(true);
+		clock = REFERENCE_TAIL_MS;
+		expect(controller.suppressed).toBe(false);
 	});
 });
 

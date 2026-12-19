@@ -277,3 +277,25 @@ describe('PitchSession: navigation and settings', () => {
 		expect(step?.noteIds).toEqual(['n1']);
 	});
 });
+
+describe('PitchSession: interrupt', () => {
+	it('drops the hold without changing the step', () => {
+		const session = new PitchSession(steps([C4], [D4]));
+		feed(session, 0, 300, 50, (t) => sung(t, C4));
+		expect(session.state.status).toBe('holding');
+		expect(session.interrupt()).toEqual({ stepIndex: 0, status: 'listening', holdProgress: 0, centsOff: null, targetMidi: C4 });
+		// A fresh hold: 400 ms from the next in-tune frame, not from 0.
+		expect(feed(session, 320, 700, 20, (t) => sung(t, C4)).at(-1)?.status).toBe('holding');
+		expect(session.update(sung(720, C4)).status).toBe('matched');
+	});
+
+	it('leaves matched and finished alone', () => {
+		const session = new PitchSession(steps([C4], [D4]), { holdMs: 0 });
+		const matched = session.update(sung(0, C4));
+		expect(matched.status).toBe('matched');
+		expect(session.interrupt()).toBe(matched);
+		session.goTo(5);
+		const finished = session.state;
+		expect(session.interrupt()).toBe(finished);
+	});
+});

@@ -19,6 +19,10 @@ export interface PitchTracker {
 
 export type PitchTrackerFactory = () => PitchTracker;
 
+/** How long mic frames stay ignored after a reference tone ends, for the
+ * speaker's ring and room echo to die away. */
+export const REFERENCE_TAIL_MS = 250;
+
 /** 'denied': the singer (or the browser's settings) refused the mic, so
  * asking again will not help until they change it. 'unavailable': no mic,
  * no getUserMedia (an insecure page, an old browser), or the device is busy. */
@@ -62,15 +66,20 @@ export class PitchModeController<S extends PitchStep = PitchStep> {
 	/** Bumped on every start / stop so a late resolve from an abandoned start
 	 * is ignored. */
 	#generation = 0;
+	readonly #now: () => number;
+	/** Clock time (`#now`) until which mic frames are dropped. */
+	#suppressedUntil = -Infinity;
 
 	constructor(
 		session: PitchSession<S>,
 		createTracker: PitchTrackerFactory,
-		onChange: (state: PitchModeState) => void = () => {}
+		onChange: (state: PitchModeState) => void = () => {},
+		now: () => number = () => performance.now()
 	) {
 		this.#session = session;
 		this.#createTracker = createTracker;
 		this.#onChange = onChange;
+		this.#now = now;
 		this.#state = { mic: this.#mic, session: session.state };
 	}
 
@@ -93,6 +102,7 @@ export class PitchModeController<S extends PitchStep = PitchStep> {
 		try {
 			await tracker.start((frame) => {
 				if (generation !== this.#generation) return;
+				if (this.suppressed) return;
 				this.#emit(this.#session.update(frame));
 			});
 		} catch (error) {
@@ -119,6 +129,22 @@ export class PitchModeController<S extends PitchStep = PitchStep> {
 
 	setSettings(settings: Partial<PitchSessionSettings>): void {
 		this.#session.setSettings(settings);
+	}
+
+	/** Ignores mic frames for the next `ms` (on the injected clock), for a
+	 * reference tone the mic would otherwise hear and match: on a phone
+	 * speaker the singer would advance without singing. The hold in progress
+	 * is dropped too, so after the window the singer holds the full `holdMs`
+	 * from scratch. Meanwhile the needle rests idle (no reading). A longer
+	 * window already running is kept. */
+	suppressFor(ms: number): void {
+		this.#suppressedUntil = Math.max(this.#suppressedUntil, this.#now() + Math.max(0, ms));
+		this.#emit(this.#session.interrupt());
+	}
+
+	/** True while mic frames are being ignored (see `suppressFor`). */
+	get suppressed(): boolean {
+		return this.#now() < this.#suppressedUntil;
 	}
 
 	goTo(stepIndex: number): void {

@@ -149,6 +149,18 @@ export class PitchSession<S extends PitchStep = PitchStep> {
 		return this.#state;
 	}
 
+	/** Drops the hold in progress without changing the step: back to a fresh
+	 * listening state with no reading, so the next in-tune frame starts a
+	 * full `holdMs` from scratch. For a gap where frames cannot be trusted
+	 * (a reference tone the mic would hear). A 'matched' or 'finished' state
+	 * is left as it is. */
+	interrupt(): PitchSessionState {
+		if (this.#state.status === 'matched' || this.#state.status === 'finished') return this.#state;
+		if (this.#state.status === 'listening' && this.#state.centsOff === null) return this.#state;
+		this.#state = this.#landOn(this.#state.stepIndex);
+		return this.#state;
+	}
+
 	/** Feeds one detector frame and returns the new state. */
 	update(frame: PitchFrame): PitchSessionState {
 		if (this.#state.status === 'finished') return this.#state;

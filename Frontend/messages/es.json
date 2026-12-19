@@ -622,6 +622,7 @@
 	"piece_pitch_mic_retry": "Reintentar",
 	"piece_pitch_stop": "Dejar de escuchar",
 	"piece_pitch_restart": "Empezar de nuevo",
+	"piece_pitch_hear": "Escuchar nota",
 	"piece_pitch_tuner": "Afinador",
 	"piece_pitch_flat": "Bajo",
 	"piece_pitch_sharp": "Alto",
