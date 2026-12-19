@@ -12,12 +12,13 @@ function fixture(relative: string): Score {
 }
 
 // Public-domain demo piece: SATB on one staff each, then a two-staff piano
-// part (chords, two voices). Real ties, no grace notes.
+// part (chords, two voices). Real ties, but no grace notes, no chords in
+// the choir staves, and no onset where every part rests.
 const LACRYMOSA = fixture('../../../static/fixtures/demo/Mozart_Lacrymosa_from_Requiem_SATB_with_piano.musicxml');
-// Real SFCC pieces, read only. The Fay's Song: chords inside the choir
-// staves, and onsets where every part rests. Der Abend: grace notes.
-const FAYS_SONG = fixture('../../../../Backend/fixtures/SFCC/The_Fay_s_Song_Massi.musicxml');
-const DER_ABEND = fixture('../../../../Backend/fixtures/SFCC/Brahms_Der_Abend.musicxml');
+// Hand-written, a few bars of made-up notes for what Lacrymosa lacks: a
+// grace note, a divisi chord inside a choir staff, and an onset where every
+// part rests. Its file comment lists the bars.
+const CASES = fixture('./fixtures/step-sequence-cases.musicxml');
 
 function staffNotes(score: Score, staffIndex: number): Note[] {
 	return score.staves[staffIndex].measures.flatMap((measure) => measure.notes);
@@ -71,13 +72,13 @@ describe('buildStepSequence on a single-voice part', () => {
 });
 
 describe('buildStepSequence with chords and several parts', () => {
-	const index = createOnsetIndex(FAYS_SONG);
+	const index = createOnsetIndex(LACRYMOSA);
 
 	it('makes a chord one step', () => {
-		// Staff 1 (the alto line) has divisi chords: every chord head shares
-		// its anchor's step.
-		const steps = buildStepSequence(FAYS_SONG, index, { staves: [1] });
-		const notes = staffNotes(FAYS_SONG, 1);
+		// Staff 4 (the piano's right hand) has chords: every chord head
+		// shares its anchor's step.
+		const steps = buildStepSequence(LACRYMOSA, index, { staves: [4] });
+		const notes = staffNotes(LACRYMOSA, 4);
 		const stepOf = new Map(steps.flatMap((step) => step.noteIds.map((id) => [id, step] as const)));
 		let chords = 0;
 		for (const [i, note] of notes.entries()) {
@@ -90,18 +91,24 @@ describe('buildStepSequence with chords and several parts', () => {
 			chords++;
 		}
 		expect(chords).toBeGreaterThan(0);
-		expect(steps[0]).toMatchObject({ wholes: 0.125, midiPitches: [62, 67] });
+		// The piece opens on a D4 + F4 chord in the right hand.
+		expect(steps[0]).toMatchObject({ wholes: 0, midiPitches: [62, 65] });
+		expect(steps[0].noteIds).toHaveLength(2);
 		expect(strictlyIncreasing(steps)).toBe(true);
 	});
 
 	it('merges every chosen staff into one walk', () => {
-		const one = buildStepSequence(FAYS_SONG, index, { staves: [0] });
-		const two = buildStepSequence(FAYS_SONG, index, { staves: [2] });
-		const both = buildStepSequence(FAYS_SONG, index, { staves: [0, 2] });
+		// The soprano and the piano's left hand: different rhythms that
+		// still meet on many onsets.
+		const one = buildStepSequence(LACRYMOSA, index, { staves: [0] });
+		const two = buildStepSequence(LACRYMOSA, index, { staves: [5] });
+		const both = buildStepSequence(LACRYMOSA, index, { staves: [0, 5] });
 		const union = [...new Set([...one, ...two].map((step) => step.wholes))].sort((a, b) => a - b);
+		expect(union.length).toBeGreaterThan(Math.max(one.length, two.length));
 		expect(both.map((step) => step.wholes)).toEqual(union);
 		// A shared onset carries both parts' notes and pitches.
 		const shared = both.find((step) => one.some((s) => s.wholes === step.wholes) && two.some((s) => s.wholes === step.wholes))!;
+		expect(shared).toBeDefined();
 		const fromOne = one.find((s) => s.wholes === shared.wholes)!;
 		const fromTwo = two.find((s) => s.wholes === shared.wholes)!;
 		expect(new Set(shared.noteIds)).toEqual(new Set([...fromOne.noteIds, ...fromTwo.noteIds]));
@@ -109,17 +116,36 @@ describe('buildStepSequence with chords and several parts', () => {
 	});
 
 	it('walks every staff with no filter', () => {
-		const all = buildStepSequence(FAYS_SONG, index);
-		const filtered = buildStepSequence(FAYS_SONG, index, { staves: [0, 1, 2, 3] });
+		const all = buildStepSequence(LACRYMOSA, index);
+		const filtered = buildStepSequence(LACRYMOSA, index, { staves: LACRYMOSA.staves.map((_, i) => i) });
+		expect(LACRYMOSA.staves).toHaveLength(6);
 		expect(all).toEqual(filtered);
-		expect(buildStepSequence(FAYS_SONG, index, { staves: null })).toEqual(all);
+		expect(buildStepSequence(LACRYMOSA, index, { staves: null })).toEqual(all);
+	});
+});
+
+describe('buildStepSequence on the hand-written cases', () => {
+	const index = createOnsetIndex(CASES);
+
+	it('makes a divisi chord inside a choir staff one step', () => {
+		// Staff 1 is the alto, which opens on an E4 + G4 `<chord/>`.
+		expect(practiceParts(CASES)[1]).toEqual({ name: 'Alto', staves: [1] });
+		const notes = staffNotes(CASES, 1);
+		const head = notes.find((note) => note.chordWithPrevious && !note.isRest)!;
+		expect(head).toBeDefined();
+		const anchor = notes[notes.indexOf(head) - 1];
+		const steps = buildStepSequence(CASES, index, { staves: [1] });
+		expect(steps[0]).toMatchObject({ wholes: 0, noteIds: [anchor.id, head.id], midiPitches: [64, 67] });
+		expect(steps.map((step) => step.wholes)).toEqual([0, 0.25, 0.5, 2.5]);
 	});
 
 	it('keeps all-rest onsets only when asked', () => {
-		const sung = buildStepSequence(FAYS_SONG, index);
-		const withRests = buildStepSequence(FAYS_SONG, index, { includeRests: true });
+		const sung = buildStepSequence(CASES, index);
+		const withRests = buildStepSequence(CASES, index, { includeRests: true });
 		const rests = withRests.filter((step) => step.midiPitches.length === 0);
 		expect(rests.length).toBeGreaterThan(0);
+		// Only bar 2's downbeat: in bar 3 one part always sings.
+		expect(rests.map((step) => step.wholes)).toEqual([1]);
 		expect(withRests).toHaveLength(sung.length + rests.length);
 		expect(strictlyIncreasing(withRests)).toBe(true);
 		for (const rest of rests) {
@@ -133,11 +159,14 @@ describe('buildStepSequence with chords and several parts', () => {
 describe('buildStepSequence with grace notes', () => {
 	it('skips them', () => {
 		const graces = new Set(
-			DER_ABEND.staves.flatMap((staff) => staff.measures.flatMap((m) => m.notes.filter((n) => n.isGrace).map((n) => n.id)))
+			CASES.staves.flatMap((staff) => staff.measures.flatMap((m) => m.notes.filter((n) => n.isGrace).map((n) => n.id)))
 		);
 		expect(graces.size).toBeGreaterThan(0);
-		const steps = buildStepSequence(DER_ABEND, createOnsetIndex(DER_ABEND));
+		const steps = buildStepSequence(CASES, createOnsetIndex(CASES));
 		for (const step of steps) for (const id of step.noteIds) expect(graces.has(id)).toBe(false);
+		// The first step is the soprano's A4 over the alto chord, not the G4
+		// grace before it.
+		expect(steps[0]).toMatchObject({ wholes: 0, midiPitches: [64, 67, 69] });
 		expect(strictlyIncreasing(steps)).toBe(true);
 	});
 });
