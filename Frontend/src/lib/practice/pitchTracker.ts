@@ -4,7 +4,7 @@
 // missing; any other getUserMedia error passes through unchanged for
 // `micErrorKind` to classify.
 
-import { MicTracker, type MicTrackerDeps } from './micTracker';
+import { MicTracker, type MicTrackerDeps, type MicTrackerOptions } from './micTracker';
 import { MicError, type PitchTracker, type PitchTrackerFactory } from './pitchMode';
 
 /** Maps a getUserMedia rejection to a `MicError` where the kind is clear. */
@@ -22,8 +22,9 @@ function hasMediaDevices(): boolean {
 
 /** Builds a `PitchTracker` over `MicTracker`. `deps` is for tests; with no
  * `getUserMedia` given, a browser without `navigator.mediaDevices` (an
- * insecure page, an old browser) rejects with `MicError('unavailable')`. */
-export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}): PitchTracker {
+ * insecure page, an old browser) rejects with `MicError('unavailable')`.
+ * `options` go to the `MicTracker` as they are (echo cancellation, ...). */
+export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}, options: MicTrackerOptions = {}): PitchTracker {
 	let tracker: MicTracker | null = null;
 	return {
 		async start(onFrame) {
@@ -31,7 +32,8 @@ export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}): PitchTracke
 			if (!deps.getUserMedia && !hasMediaDevices()) throw new MicError('unavailable');
 			const mic = new MicTracker(
 				({ timeMs, frequency, confidence }) => onFrame({ timeMs, frequency, confidence }),
-				deps
+				deps,
+				options
 			);
 			tracker = mic;
 			try {
@@ -52,4 +54,11 @@ export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}): PitchTracke
 	};
 }
 
+/** Wait for note's tracker: the mic as it is, no echo cancellation (the
+ * reference tone and the mic never overlap there, see `suppressFor`). */
 export const createPitchTracker: PitchTrackerFactory | null = () => micPitchTracker();
+
+/** Sing-along's tracker: the singer's own part plays while the mic listens,
+ * so echo cancellation keeps a speaker's guide part from being scored as
+ * sung. Headphones still give the fairest score. */
+export const createSingAlongTracker: PitchTrackerFactory = () => micPitchTracker({}, { echoCancellation: true });

@@ -40,10 +40,10 @@ test('steps a real piece forward and back in Step mode', async ({ page }) => {
 	const next = page.getByRole('button', { name: 'Next note' });
 	await expect(page.getByRole('button', { name: 'Play this note again' })).toBeEnabled();
 
-	// One part at a time, starting on the singer's own (Soprano by default).
-	const partPicker = page.getByRole('combobox', { name: 'Part to step through' });
-	await expect(partPicker.locator('option:checked')).toHaveText('Soprano');
-	await expect(page.getByRole('checkbox', { name: 'Also play the other parts' })).toBeVisible();
+	// One part at a time: the singer's own from the Practice Setup drawer
+	// (Soprano by default), with no picker of its own.
+	await expect(page.getByRole('combobox', { name: 'Part to step through' })).toHaveCount(0);
+	await expect(page.getByRole('checkbox', { name: 'Hear others' })).toBeVisible();
 
 	const [first, total] = await stepCount(page);
 	expect(first).toBe(1);
@@ -77,14 +77,15 @@ test('steps a real piece forward and back in Step mode', async ({ page }) => {
 	expect([backBox.x, backBox.y]).toEqual([startBox.x, startBox.y]);
 
 	// Hearing the other parts still walks the singer's own steps.
-	await page.getByRole('checkbox', { name: 'Also play the other parts' }).check();
+	await page.getByRole('checkbox', { name: 'Hear others' }).check();
 	await next.click();
 	expect(await stepCount(page)).toEqual([2, total]);
 
-	// Another part is its own walk.
-	await partPicker.selectOption({ label: 'Alto' });
-	const [, altoTotal] = await stepCount(page);
-	expect(altoTotal).not.toBe(total);
+	// Changing the voice in the drawer walks that part instead.
+	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
+	await page.getByRole('combobox', { name: 'Your Part' }).selectOption('alto');
+	await page.keyboard.press('Escape');
+	await expect.poll(async () => (await stepCount(page))[1]).not.toBe(total);
 
 	// Back to Listen: the transport returns.
 	await modes.getByRole('button', { name: 'Listen' }).click();

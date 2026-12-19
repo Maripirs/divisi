@@ -1,10 +1,12 @@
 <script lang="ts">
-	// Pitch mode's bottom-bar panel, for both sub-modes: the mic permission
-	// flow, a tuner-style cents needle and the settings are shared. In
-	// wait-for-note it adds the hold bar, Hear note and Start over; in
-	// sing-along, Start / Stop of a scored run and a running count. Holds no
-	// session logic: the page owns a `PitchModeController` or a
-	// `SingAlongController` and passes its snapshot in.
+	// Pitch mode's transport in the bottom dock, for both sub-modes, kept to
+	// one slim row so the score gets the screen: Start / Stop, a thin cents
+	// bar, and a count. Wait for note adds Hear note and Start over; sing
+	// along shows its running count, then the last run's result as a chip.
+	// The settings live behind the dock's settings button
+	// (`PitchSettingsPopover`). Holds no session logic: the page owns a
+	// `PitchModeController` or a `SingAlongController` and passes its
+	// snapshot in.
 	import { m } from '$lib/paraglide/messages';
 	import { matchedStepIndex, needlePosition, type MicStatus } from '$lib/practice/pitchMode';
 	import type { PitchSessionSettings, PitchSessionState } from '$lib/practice/pitchSession';
@@ -18,6 +20,7 @@
 		/** Sing-along's run state. */
 		sing?: SingAlongState<unknown> | null;
 		stepCount?: number;
+		/** Read for the tolerance band only. */
 		settings: PitchSessionSettings;
 		onStart: () => void;
 		onStop: () => void;
@@ -25,21 +28,9 @@
 		/** Sounds the current target step without moving. Works with or
 		 * without the mic listening. Wait-for-note only. */
 		onHear?: () => void;
-		onSettings: (settings: Partial<PitchSessionSettings>) => void;
 	}
 
-	let {
-		mic,
-		session = null,
-		sing = null,
-		stepCount = 0,
-		settings,
-		onStart,
-		onStop,
-		onRestart,
-		onHear,
-		onSettings
-	}: Props = $props();
+	let { mic, session = null, sing = null, stepCount = 0, settings, onStart, onStop, onRestart, onHear }: Props = $props();
 
 	// The session never rests on a rest step, so only 'finished' has no
 	// target to hear.
@@ -59,163 +50,170 @@
 	$effect(() => () => clearTimeout(flashTimer));
 	let finished = $derived(!!session && session.status === 'finished' && matchedStepIndex(session) !== null);
 	let matched = $derived(finished || flashing);
+	let listening = $derived(mic === 'listening');
 	let centsOff = $derived(sing ? sing.centsOff : (session?.centsOff ?? null));
 	let position = $derived(needlePosition(centsOff));
 	let inTune = $derived(centsOff !== null && Math.abs(centsOff) <= settings.toleranceCents);
-	// The in-tune band on the dial, as a share of either half.
+	// The in-tune band on the bar, as a share of either half.
 	let bandPct = $derived(Math.min(100, (settings.toleranceCents / 50) * 100));
 	// Sing-along's count: in-tune notes out of the notes judged so far
 	// ('unscored' ones were too short to judge, so they count for nothing).
 	let judged = $derived(sing ? sing.tally.green + sing.tally.amber + sing.tally.red : 0);
 	let lastRun = $derived(sing?.status === 'ended' && judged > 0);
 
-	function numberInput(e: Event): number | null {
-		const value = Number((e.target as HTMLInputElement).value);
-		return Number.isFinite(value) && value > 0 ? value : null;
+	// The headphones hint: shown in sing-along until the singer dismisses it
+	// or presses Start for the first time, then never again on this device.
+	// Storage can be missing or throw (private windows, blocked site data);
+	// the hint then just shows each visit.
+	const HINT_KEY = 'divisi.singHeadphonesHintSeen';
+	let hintSeen = $state(readHintSeen());
+	function readHintSeen(): boolean {
+		try {
+			return localStorage.getItem(HINT_KEY) === '1';
+		} catch {
+			return false;
+		}
+	}
+	function dismissHint() {
+		hintSeen = true;
+		try {
+			localStorage.setItem(HINT_KEY, '1');
+		} catch {
+			// Remembered for this view only.
+		}
+	}
+	let showHint = $derived(!!sing && !hintSeen && sing.status === 'idle' && !listening);
+
+	function start() {
+		if (sing) dismissHint();
+		onStart();
 	}
 </script>
 
 {#snippet hearButton()}
 	{#if session && onHear}
-		<button type="button" class="pitch-btn" disabled={!canHear} onclick={onHear} data-testid="pitch-hear">
-			{m.piece_pitch_hear()}
+		<button
+			type="button"
+			class="pitch-icon-btn"
+			disabled={!canHear}
+			onclick={onHear}
+			aria-label={m.piece_pitch_hear()}
+			title={m.piece_pitch_hear()}
+			data-testid="pitch-hear"
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<path d="M11 5 6 9H3v6h3l5 4z" />
+				<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+			</svg>
 		</button>
 	{/if}
 {/snippet}
 
 <div class="pitch-panel" data-testid="pitch-panel" data-mic={mic} data-submode={sing ? 'sing' : 'wait'}>
-	{#if mic === 'prompt' || mic === 'requesting'}
-		{#if mic === 'requesting'}
-			<p class="pitch-msg">{m.piece_pitch_mic_requesting()}</p>
-		{:else if sing}
-			{#if lastRun && sing}
-				<p class="pitch-msg" data-testid="sing-last-run">{m.piece_sing_last_run({ good: sing.tally.green, judged })}</p>
-			{:else}
-				<p class="pitch-msg">{m.piece_sing_intro()}</p>
-			{/if}
-			<p class="pitch-hint">{m.piece_sing_headphones()}</p>
-		{:else}
-			<p class="pitch-msg">{m.piece_pitch_mic_intro()}</p>
+	{#if mic === 'denied' || mic === 'unavailable'}
+		{#if mic === 'denied'}
+			<button type="button" class="pitch-btn" onclick={start}>{m.piece_pitch_mic_retry()}</button>
 		{/if}
-		<div class="pitch-actions">
-			<button type="button" class="pitch-btn pitch-btn--primary" disabled={mic === 'requesting'} onclick={onStart}>
-				{sing ? m.piece_sing_start() : m.piece_pitch_mic_start()}
-			</button>
-			{@render hearButton()}
-		</div>
-	{:else if mic === 'denied' || mic === 'unavailable'}
 		<p class="pitch-msg pitch-msg--error" role="alert">
 			{mic === 'denied' ? m.piece_pitch_mic_denied() : m.piece_pitch_mic_unavailable()}
 		</p>
-		<div class="pitch-actions">
-			{#if mic === 'denied'}
-				<button type="button" class="pitch-btn" onclick={onStart}>{m.piece_pitch_mic_retry()}</button>
-			{/if}
-			{@render hearButton()}
-		</div>
+		{@render hearButton()}
 	{:else}
-		<div
-			class="tuner"
-			class:tuner--in-tune={inTune}
-			class:tuner--matched={matched}
-			role="meter"
-			aria-label={m.piece_pitch_tuner()}
-			aria-valuemin={-50}
-			aria-valuemax={50}
-			aria-valuenow={centsOff === null ? 0 : Math.round(centsOff)}
-			data-testid="pitch-tuner"
-		>
-			<div class="dial">
-				<div class="band" style:left="{50 - bandPct / 2}%" style:width="{bandPct}%"></div>
-				{#if session}
-					<div class="hold" style:width="{session.holdProgress * 100}%"></div>
-				{/if}
-				<div
-					class="needle"
-					class:needle--idle={position === null}
-					style:left="{50 + (position ?? 0) * 50}%"
-					data-testid="pitch-needle"
-				></div>
-			</div>
-			<div class="dial-labels">
-				<span>{m.piece_pitch_flat()}</span>
-				{#if finished}
-					<span class="status status--ok" data-testid="pitch-status">{m.piece_pitch_finished()}</span>
-				{:else if matched}
-					<span class="status status--ok" data-testid="pitch-status">{m.piece_pitch_matched()}</span>
-				{:else}
-					<span class="status" data-testid="pitch-status">
-						{centsOff === null ? '' : `${centsOff > 0 ? '+' : ''}${Math.round(centsOff)}`}
+		{#if listening}
+			<button type="button" class="pitch-btn" onclick={onStop}>{m.piece_sing_stop()}</button>
+		{:else}
+			<button type="button" class="pitch-btn pitch-btn--primary" disabled={mic === 'requesting'} onclick={start}>
+				{sing ? m.piece_sing_start() : m.piece_pitch_mic_start()}
+			</button>
+		{/if}
+
+		{#if mic === 'requesting'}
+			<p class="pitch-msg">{m.piece_pitch_mic_requesting()}</p>
+		{:else if !listening && lastRun && sing}
+			<p class="pitch-msg">
+				<span class="pitch-chip" data-testid="sing-last-run">
+					{m.piece_sing_last_run({ good: sing.tally.green, judged })}
+				</span>
+			</p>
+		{:else if finished}
+			<p class="pitch-msg pitch-msg--ok" data-testid="pitch-status">{m.piece_pitch_finished()}</p>
+		{:else}
+			<div
+				class="tuner"
+				class:tuner--idle={!listening}
+				class:tuner--in-tune={inTune}
+				class:tuner--matched={matched}
+				role="meter"
+				aria-label={m.piece_pitch_tuner()}
+				aria-valuemin={-50}
+				aria-valuemax={50}
+				aria-valuenow={centsOff === null ? 0 : Math.round(centsOff)}
+				data-testid={listening ? 'pitch-tuner' : undefined}
+			>
+				<span class="tuner-end" aria-hidden="true">&#9837;</span>
+				<div class="dial">
+					<div class="band" style:left="{50 - bandPct / 2}%" style:width="{bandPct}%"></div>
+					{#if session}
+						<div class="hold" style:width="{session.holdProgress * 100}%"></div>
+					{/if}
+					<div
+						class="needle"
+						class:needle--idle={position === null}
+						style:left="{50 + (position ?? 0) * 50}%"
+						data-testid="pitch-needle"
+					></div>
+				</div>
+				<span class="tuner-end" aria-hidden="true">&#9839;</span>
+				{#if listening}
+					<span class="status" class:status--ok={matched} data-testid="pitch-status">
+						{matched ? m.piece_pitch_matched() : centsOff === null ? '' : `${centsOff > 0 ? '+' : ''}${Math.round(centsOff)}`}
 					</span>
 				{/if}
-				<span>{m.piece_pitch_sharp()}</span>
 			</div>
-		</div>
-		<div class="pitch-actions">
-			{#if sing}
-				<button type="button" class="pitch-btn" onclick={onStop}>{m.piece_sing_stop()}</button>
-				<span class="pitch-count" data-testid="sing-count">
-					{m.piece_sing_so_far({ good: sing.tally.green, judged })}
-				</span>
-			{:else if session}
-				{@render hearButton()}
-				<button type="button" class="pitch-btn" onclick={onRestart}>{m.piece_pitch_restart()}</button>
-				<button type="button" class="pitch-btn" onclick={onStop}>{m.piece_pitch_stop()}</button>
+		{/if}
+
+		{#if sing && listening}
+			<span class="pitch-chip" data-testid="sing-count">{m.piece_sing_so_far({ good: sing.tally.green, judged })}</span>
+		{:else if session}
+			{@render hearButton()}
+			{#if listening}
+				<button
+					type="button"
+					class="pitch-icon-btn"
+					onclick={onRestart}
+					aria-label={m.piece_pitch_restart()}
+					title={m.piece_pitch_restart()}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M3 12a9 9 0 1 0 3-6.7" />
+						<path d="M3 4v5h5" />
+					</svg>
+				</button>
 				<span class="pitch-count" data-testid="step-count">
 					{m.piece_step_position({ current: Math.min(session.stepIndex + 1, stepCount), total: stepCount })}
 				</span>
 			{/if}
-		</div>
+		{/if}
 	{/if}
 
-	<details class="pitch-settings">
-		<summary>{m.piece_pitch_settings()}</summary>
-		<label>
-			{m.piece_pitch_tolerance()}
-			<input
-				type="number"
-				min="5"
-				max="100"
-				step="5"
-				value={settings.toleranceCents}
-				onchange={(e) => {
-					const v = numberInput(e);
-					if (v !== null) onSettings({ toleranceCents: v });
-				}}
-			/>
-		</label>
-		{#if session}
-			<label>
-				{m.piece_pitch_hold()}
-				<input
-					type="number"
-					min="50"
-					max="3000"
-					step="50"
-					value={settings.holdMs}
-					onchange={(e) => {
-						const v = numberInput(e);
-						if (v !== null) onSettings({ holdMs: v });
-					}}
-				/>
-			</label>
-		{/if}
-		<label class="pitch-check">
-			<input
-				type="checkbox"
-				checked={settings.anyOctave}
-				onchange={(e) => onSettings({ anyOctave: (e.target as HTMLInputElement).checked })}
-			/>
-			{m.piece_pitch_any_octave()}
-		</label>
-	</details>
+	{#if showHint}
+		<div class="pitch-toast" role="note">
+			<p>{m.piece_sing_headphones()}</p>
+			<button type="button" class="pitch-toast-close" onclick={dismissHint} aria-label={m.piece_sing_hint_dismiss()}>
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<path d="M18 6 6 18M6 6l12 12" />
+				</svg>
+			</button>
+		</div>
+	{/if}
 </div>
 
 <style>
+	/* One row, inside the page's bottom dock. Deliberately not positioned:
+	   the hint toast places itself against the dock itself. */
 	.pitch-panel {
 		flex: 1;
 		display: flex;
-		flex-direction: column;
 		align-items: center;
 		gap: 0.5rem;
 		min-width: 0;
@@ -223,24 +221,26 @@
 	}
 
 	.pitch-msg {
+		flex: 1;
+		min-width: 0;
 		margin: 0;
-		font-size: 0.875rem;
-		text-align: center;
-		color: var(--text);
-	}
-
-	.pitch-hint {
-		margin: 0;
-		font-size: 0.75rem;
-		text-align: center;
+		font-size: 0.8125rem;
+		line-height: 1.25;
 		color: var(--text-muted);
 	}
 
 	.pitch-msg--error {
 		color: var(--danger);
+		font-size: 0.75rem;
+	}
+
+	.pitch-msg--ok {
+		color: var(--ok);
+		font-weight: 700;
 	}
 
 	.pitch-btn {
+		flex-shrink: 0;
 		font: inherit;
 		font-size: 0.875rem;
 		font-weight: 600;
@@ -251,6 +251,7 @@
 		background: var(--surface-2);
 		color: var(--text);
 		cursor: pointer;
+		white-space: nowrap;
 	}
 
 	.pitch-btn--primary {
@@ -259,18 +260,65 @@
 		color: var(--accent-contrast);
 	}
 
-	.pitch-btn:disabled {
+	.pitch-btn:disabled,
+	.pitch-icon-btn:disabled {
 		opacity: 0.5;
 		cursor: default;
 	}
 
+	.pitch-icon-btn {
+		flex-shrink: 0;
+		width: 40px;
+		height: 40px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-full);
+		background: var(--surface-2);
+		color: var(--text);
+		cursor: pointer;
+	}
+
+	.pitch-icon-btn svg,
+	.pitch-toast-close svg {
+		width: 20px;
+		height: 20px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	/* The cents bar: a thin track with the in-tune band, flat and sharp
+	   marks at the ends, and the reading beside it. */
 	.tuner {
-		width: min(100%, 24rem);
+		flex: 1;
+		min-width: 4.5rem;
+		max-width: 24rem;
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		margin-inline: auto;
+	}
+
+	.tuner--idle {
+		opacity: 0.45;
+	}
+
+	.tuner-end {
+		flex-shrink: 0;
+		font-size: 0.875rem;
+		line-height: 1;
+		color: var(--text-muted);
 	}
 
 	.dial {
 		position: relative;
-		height: 28px;
+		flex: 1;
+		min-width: 0;
+		height: 12px;
 		border-radius: var(--radius-full);
 		background: var(--surface-2);
 		overflow: hidden;
@@ -280,7 +328,7 @@
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		background: color-mix(in srgb, var(--ok) 20%, transparent);
+		background: color-mix(in srgb, var(--ok) 25%, transparent);
 	}
 
 	.hold {
@@ -293,8 +341,8 @@
 
 	.needle {
 		position: absolute;
-		top: 2px;
-		bottom: 2px;
+		top: 0;
+		bottom: 0;
 		width: 4px;
 		margin-left: -2px;
 		border-radius: 2px;
@@ -311,12 +359,13 @@
 		background: var(--ok);
 	}
 
-	.dial-labels {
-		display: flex;
-		justify-content: space-between;
+	.status {
+		flex: 0 0 auto;
+		min-width: 2.25rem;
 		font-size: 0.75rem;
-		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
+		color: var(--text-muted);
+		text-align: right;
 	}
 
 	.status--ok {
@@ -324,50 +373,63 @@
 		font-weight: 700;
 	}
 
-	.pitch-actions {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: center;
-		align-items: center;
-		gap: 0.75rem;
+	.pitch-chip {
+		flex-shrink: 0;
+		display: inline-block;
+		padding: 0.2rem 0.6rem;
+		border-radius: var(--radius-full);
+		background: var(--surface-2);
+		color: var(--text);
+		font-size: 0.75rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 
 	.pitch-count {
+		flex-shrink: 0;
 		font-size: 0.75rem;
 		font-variant-numeric: tabular-nums;
 		color: var(--text-muted);
 	}
 
-	.pitch-settings {
-		font-size: 0.8125rem;
-		color: var(--text);
-	}
-
-	.pitch-settings summary {
-		cursor: pointer;
-		color: var(--text-muted);
-		text-align: center;
-	}
-
-	.pitch-settings label {
+	/* Floats over the bottom of the score, so it costs the score no room. */
+	.pitch-toast {
+		position: absolute;
+		left: 50%;
+		bottom: calc(100% + 0.5rem);
+		transform: translateX(-50%);
+		width: max-content;
+		max-width: min(26rem, calc(100% - 1.5rem));
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 0.5rem;
-		margin-top: 0.4rem;
+		gap: 0.25rem;
+		padding: 0.25rem 0.25rem 0.25rem 0.85rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--shadow);
+		z-index: 2;
 	}
 
-	.pitch-settings input[type='number'] {
-		width: 5rem;
-		font: inherit;
-		padding: 0.25rem 0.4rem;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
+	.pitch-toast p {
+		margin: 0;
+		font-size: 0.8125rem;
+		line-height: 1.3;
 		color: var(--text);
 	}
 
-	.pitch-check {
-		justify-content: flex-start;
+	.pitch-toast-close {
+		flex-shrink: 0;
+		width: 40px;
+		height: 40px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border: none;
+		border-radius: var(--radius-full);
+		background: transparent;
+		color: var(--text-muted);
+		cursor: pointer;
 	}
 </style>

@@ -1,5 +1,7 @@
 // Sing-along: Pitch mode's main sub-mode. Playback runs from the current
-// position with the singer's own part muted, the mic listens the whole time,
+// position in the singer's own mix (their part included, so they can sing
+// along with it; the page's tracker uses echo cancellation so a speaker's
+// guide part is not scored as sung), the mic listens the whole time,
 // and each of the singer's notes gets a verdict (S1's `NoteScorer`) once it
 // has passed. This file is the run controller: start, the one clock, how a
 // run ends. The page wires it to the real `MidiPlayer` and mic tracker and
@@ -26,7 +28,7 @@
 //
 // A run ends on Stop, pause, seek, tempo change, part change (the page calls
 // `end`), leaving the mode, or once every note has a verdict / playback
-// reaches the end. Ending releases the mic, unmutes the singer's part, keeps
+// reaches the end. Ending releases the mic, keeps
 // every verdict so far, and leaves notes not yet passed without one. A new
 // `start` clears the previous run's verdicts. The scorer cannot be reset, so
 // every run builds a new one.
@@ -136,9 +138,6 @@ export interface SingAlongOptions<Id> {
 	player: SingAlongPlayer;
 	createTracker: PitchTrackerFactory;
 	onChange?: (state: SingAlongState<Id>) => void;
-	/** Mutes the singer's own part for the run; returns the undo. Called at
-	 * every start, undone at every end. */
-	muteOwnPart?: () => () => void;
 	/** Defaults to `estimateLatencyMs`. */
 	estimateLatency?: (sources: LatencySources) => number;
 }
@@ -157,7 +156,6 @@ export class SingAlongController<Id = string> {
 	readonly #player: SingAlongPlayer;
 	readonly #mic: MicListener;
 	readonly #onChange: (state: SingAlongState<Id>) => void;
-	readonly #muteOwnPart: (() => () => void) | undefined;
 	readonly #estimateLatency: (sources: LatencySources) => number;
 
 	#steps: readonly SingAlongStep<Id>[] = [];
@@ -183,13 +181,11 @@ export class SingAlongController<Id = string> {
 	#last: { runMs: number; frameMs: number } | null = null;
 	/** Index into `#notes` of the note the needle compares against. */
 	#needleIndex = 0;
-	#unmute: (() => void) | null = null;
 	#state: SingAlongState<Id>;
 
 	constructor(options: SingAlongOptions<Id>) {
 		this.#player = options.player;
 		this.#onChange = options.onChange ?? (() => {});
-		this.#muteOwnPart = options.muteOwnPart;
 		this.#estimateLatency = options.estimateLatency ?? estimateLatencyMs;
 		this.#mic = new MicListener(options.createTracker, () => this.#emit());
 		this.#state = this.#snapshot();
@@ -220,8 +216,8 @@ export class SingAlongController<Id = string> {
 	}
 
 	/**
-	 * Starts a run from the player's current position: mutes the singer's
-	 * part, unlocks audio (synchronously, inside the tap), asks for the mic,
+	 * Starts a run from the player's current position: unlocks audio
+	 * (synchronously, inside the tap), asks for the mic,
 	 * then starts playback and scoring. Clears the last run's verdicts. When
 	 * the mic is refused or missing the run never starts (`mic` shows why)
 	 * and playback stays where it was.
@@ -240,14 +236,12 @@ export class SingAlongController<Id = string> {
 		this.#clock = null;
 		this.#last = null;
 		this.#status = 'starting';
-		this.#unmute = this.#muteOwnPart?.() ?? null;
 		this.#player.unlock?.();
 		this.#emit();
 
 		const listening = await this.#mic.start((frame) => this.#onFrame(generation, frame));
 		if (generation !== this.#generation) return;
 		if (!listening) {
-			this.#restoreVolume();
 			this.#player.pause();
 			this.#status = 'idle';
 			this.#emit();
@@ -395,15 +389,8 @@ export class SingAlongController<Id = string> {
 		this.#scorer = null;
 		this.#clock = null;
 		this.#last = null;
-		this.#restoreVolume();
 		this.#mic.stop();
 		this.#emit();
-	}
-
-	#restoreVolume(): void {
-		const unmute = this.#unmute;
-		this.#unmute = null;
-		unmute?.();
 	}
 
 	#snapshot(): SingAlongState<Id> {

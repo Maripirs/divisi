@@ -87,6 +87,26 @@ describe('MicTracker', () => {
 		expect(mic.deps.requestFrame).not.toHaveBeenCalled();
 	});
 
+	it('asks for the raw mic by default: no echo cancellation, noise suppression or auto gain', async () => {
+		const mic = fakeMic();
+		const { tracker } = track(mic);
+		await tracker.start();
+		expect(mic.deps.getUserMedia).toHaveBeenCalledWith({
+			audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+		});
+		tracker.stop();
+	});
+
+	it('turns on echo cancellation only when asked, keeping the rest off', async () => {
+		const mic = fakeMic();
+		const tracker = new MicTracker(() => {}, mic.deps, { echoCancellation: true });
+		await tracker.start();
+		expect(mic.deps.getUserMedia).toHaveBeenCalledWith({
+			audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+		});
+		tracker.stop();
+	});
+
 	it('reports its input latency: the track latency plus half a frame', async () => {
 		const mic = fakeMic();
 		const { tracker } = track(mic);

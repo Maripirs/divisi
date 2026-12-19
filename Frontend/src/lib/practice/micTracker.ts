@@ -75,6 +75,11 @@ export interface MicTrackerOptions {
 	frameSize?: number;
 	a4?: number;
 	yin?: Omit<YinOptions, 'buffer'>;
+	/** The browser's echo cancellation, off by default: it can bend a sung
+	 * pitch. Sing-along turns it on, since its playback runs while the mic
+	 * listens and a speaker would otherwise be scored as the singer. Noise
+	 * suppression and auto gain stay off either way: both wreck pitch. */
+	echoCancellation?: boolean;
 }
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -98,6 +103,7 @@ export class MicTracker {
 	private readonly frameSize: number;
 	private readonly a4: number;
 	private readonly yin: Omit<YinOptions, 'buffer'>;
+	private readonly echoCancellation: boolean;
 
 	private stream: MicStream | null = null;
 	private context: MicAudioContext | null = null;
@@ -121,6 +127,7 @@ export class MicTracker {
 		this.frameSize = options.frameSize ?? 2048;
 		this.a4 = options.a4 ?? DEFAULT_A4_HZ;
 		this.yin = options.yin ?? {};
+		this.echoCancellation = options.echoCancellation ?? false;
 	}
 
 	get running(): boolean {
@@ -150,7 +157,7 @@ export class MicTracker {
 		if (this.stream) return;
 		const generation = ++this.generation;
 		const stream = await this.deps.getUserMedia({
-			audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+			audio: { echoCancellation: this.echoCancellation, noiseSuppression: false, autoGainControl: false }
 		});
 		if (generation !== this.generation) {
 			for (const track of stream.getTracks()) track.stop();

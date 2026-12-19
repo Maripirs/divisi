@@ -81,16 +81,10 @@ function setup(
 	const player = new FakePlayer();
 	const mic = fakeTracker(options.fail);
 	const seen: SingAlongState<string>[] = [];
-	let mutes = 0;
-	let unmutes = 0;
 	const controller = new SingAlongController<string>({
 		player,
 		createTracker: () => mic.tracker,
 		onChange: (state) => seen.push(state),
-		muteOwnPart: () => {
-			mutes++;
-			return () => unmutes++;
-		},
 		estimateLatency: () => options.latency ?? 0
 	});
 	const steps = options.steps ?? quarters(PITCHES);
@@ -120,13 +114,7 @@ function setup(
 		seen,
 		controller,
 		run,
-		gap,
-		get mutes() {
-			return mutes;
-		},
-		get unmutes() {
-			return unmutes;
-		}
+		gap
 	};
 }
 
@@ -151,7 +139,7 @@ describe('estimateLatencyMs', () => {
 });
 
 describe('SingAlongController', () => {
-	it('starts mic and playback together with the part muted', async () => {
+	it('starts mic and playback together', async () => {
 		const t = setup();
 		expect(t.controller.state.status).toBe('idle');
 		await t.controller.start();
@@ -160,8 +148,6 @@ describe('SingAlongController', () => {
 		expect(t.controller.state.total).toBe(PITCHES.length);
 		expect(t.player.isPlaying).toBe(true);
 		expect(t.player.unlocks).toBe(1);
-		expect(t.mutes).toBe(1);
-		expect(t.unmutes).toBe(0);
 	});
 
 	it('reports verdicts as notes pass', async () => {
@@ -208,7 +194,6 @@ describe('SingAlongController', () => {
 		expect(t.controller.state.verdicts.size).toBe(PITCHES.length);
 		expect(t.mic.stops).toBe(1);
 		expect(t.controller.state.mic).toBe('prompt');
-		expect(t.unmutes).toBe(1);
 		// Playback carries on: the other parts may still be singing.
 		expect(t.player.isPlaying).toBe(true);
 	});
@@ -235,7 +220,6 @@ describe('SingAlongController', () => {
 		expect(state.endReason).toBe('paused');
 		expect([...state.verdicts.entries()]).toEqual([['n0', 'green']]);
 		expect(t.mic.listening).toBe(false);
-		expect(t.unmutes).toBe(1);
 	});
 
 	it('ends on a seek either way', async () => {
@@ -312,7 +296,6 @@ describe('SingAlongController', () => {
 		expect(t.controller.state.verdicts.size).toBe(0);
 		expect(t.controller.state.tally.red).toBe(0);
 		expect(t.controller.state.endReason).toBeNull();
-		expect(t.mutes).toBe(2);
 	});
 
 	it('clearVerdicts forgets the last run', async () => {
@@ -389,7 +372,6 @@ describe('SingAlongController', () => {
 		expect(t.controller.state.status).toBe('idle');
 		expect(t.controller.state.mic).toBe('denied');
 		expect(t.player.isPlaying).toBe(false);
-		expect(t.unmutes).toBe(1);
 	});
 
 	it('stop while asking for the mic cancels the start', async () => {
@@ -400,6 +382,5 @@ describe('SingAlongController', () => {
 		await starting;
 		expect(t.controller.state.status).toBe('ended');
 		expect(t.player.isPlaying).toBe(false);
-		expect(t.unmutes).toBe(1);
 	});
 });

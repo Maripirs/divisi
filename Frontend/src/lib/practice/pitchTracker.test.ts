@@ -55,6 +55,16 @@ describe('micPitchTracker', () => {
 		expect(mic.track.stop).toHaveBeenCalled();
 	});
 
+	it('passes tracker options through, so sing-along can ask for echo cancellation', async () => {
+		const mic = fakeDeps();
+		const tracker = micPitchTracker(mic.deps, { echoCancellation: true });
+		await tracker.start(() => {});
+		expect(mic.deps.getUserMedia).toHaveBeenCalledWith({
+			audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+		});
+		tracker.stop();
+	});
+
 	it('rejects with MicError denied when permission is refused', async () => {
 		const err = Object.assign(new Error('no'), { name: 'NotAllowedError' });
 		const tracker = micPitchTracker(fakeDeps(() => Promise.reject(err)).deps);
