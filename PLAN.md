@@ -252,7 +252,10 @@ tracker, YIN, step sequence, engine score view).
 - Score not visible (scrolled away, phone rotated): scoring keeps going.
 
 **Slices (Claude), each check/test/build green:**
-- [ ] **S1: Note scorer (pure).** Frames (time, Hz, confidence) + the
+- [x] **S1: Note scorer (pure).** Done ca0b0e1 (`practice/noteScorer.ts`:
+      `NoteScorer` incremental + `scoreNotes` batch; 'unscored' for notes too
+      short to judge; keep pushing null frames in silence or notes read
+      'unscored' instead of red). Frames (time, Hz, confidence) + the
       part's notes (onset/length in ms) + latency offset + tolerance ->
       verdict per note (green/amber/red, median cents, coverage). Unit
       tests on synthetic frame streams: in tune, flat, late start, silent,
@@ -263,7 +266,9 @@ tracker, YIN, step sequence, engine score view).
       with a fake clock and fake frames.
 - [ ] **S3: Colour the score.** Wire verdicts into `setNoteColors`; clear on
       a new run; colours readable in light and dark themes.
-- [ ] **S4: Pitch line overlay.** Canvas overlay following the rule above;
+- [ ] **S4: Pitch line overlay.** Geometry done 9e7d627 (`practice/pitchLine.ts`,
+      clamp band 3 staff spaces so an octave error clamps; points in layout
+      space, map with `layoutToContainer`). Left: the canvas overlay and wiring. Canvas overlay following the rule above;
       trims to the current system; hides on silence/low confidence. Pure
       geometry function unit-tested; visual check by human.
 - [ ] **S5: Summary + Practice missed notes.** End-of-run score, tap to jump,
