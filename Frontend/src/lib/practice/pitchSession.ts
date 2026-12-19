@@ -82,7 +82,7 @@ export interface PitchSessionState {
 
 /** Cents from `sungMidi` to `targetMidi`; folded into [-600, 600) when any
  * octave is accepted, so a note sung an octave down reads as 0. */
-function centsFrom(sungMidi: number, targetMidi: number, anyOctave: boolean): number {
+export function centsFrom(sungMidi: number, targetMidi: number, anyOctave: boolean): number {
 	const cents = (sungMidi - targetMidi) * 100;
 	if (!anyOctave) return cents;
 	const folded = (((cents + 600) % 1200) + 1200) % 1200;
