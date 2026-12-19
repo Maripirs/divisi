@@ -189,8 +189,9 @@ Listen mode already drives the engine cursor from the app's own player.
 - [ ] Before Slice 2: the M8 renderer checks on the engine view (dark
       theme, touch pinch, iOS Safari, long scores like der_abend), then
       decide to flip the default.
-- [ ] notation-engine: add `renderer.setNoteColors` (per-note ink), then
-      `npm run sync:engine` in Divisi.
+- [x] notation-engine: add `renderer.setNoteColors` (per-note ink), then
+      `npm run sync:engine` in Divisi. Already in the vendored 0.3.0
+      (`render/renderer.d.ts`); found 2026-12-18. Divisi doesn't call it yet.
 - [ ] notation-engine, after Slice 8: adopt the step-sequence builder as a
       public engine helper.
 - [ ] Step mode device check (`?renderer=engine`): iOS Safari audio on
@@ -200,6 +201,77 @@ Listen mode already drives the engine cursor from the app's own player.
       tap, sing or play A4 and confirm the note and cents, then stop and
       confirm the browser's mic indicator goes off.
 - [ ] Sing-test Step and Pitch mode on a laptop, a phone, and iOS Safari.
+
+### Sing-along scoring [ ] (designed 2026-12-18, not started)
+
+Pitch mode becomes "sing along at tempo and get scored": playback runs, the
+mic listens the whole time, and each of the singer's notes turns green,
+amber or red on the score once it has passed, with the sung pitch drawn as
+a line over the staff. Builds on the Practice modes milestone above (mic
+tracker, YIN, step sequence, engine score view).
+
+**Decisions (human, 2026-12-18):**
+- Sing-along is the main Pitch mode. Today's wait-for-the-note mode stays,
+  as "Practice missed notes": it walks only the notes that were red (and
+  amber?) in the last run.
+
+**Defaults chosen (change if wrong):**
+- Three colours: green (in tune for most of the note), amber (close, e.g.
+  within 50 cents, or in tune for only part of it), red (off or silent).
+  Tolerance reuses Pitch mode's setting (default 30 cents).
+- The singer's own part is muted during a scored run, the other parts
+  accompany; headphones recommended.
+- End-of-run summary ("34 / 41 notes"), tap a red note to jump there.
+
+**Feasibility notes:**
+- Note colouring: `renderer.setNoteColors` already exists in the vendored
+  engine.
+- Pitch line: no engine change needed. `LaidOutScore` gives each note's
+  head `bounds`, `staffSpacePx` and system positions. x interpolates by
+  time between the part's neighbouring note heads; y is the current
+  target's head offset by cents off (semitones x 7/12 x half a staff
+  space), so no clef or key logic, and line breaks follow real systems.
+  Drawn on a canvas overlay above the score.
+
+**Risks / edge cases to design for:**
+- Latency (output + mic, 200 ms+ on Bluetooth): a forgiving attack window
+  at each note start, plus a one-time per-device calibration ("sing or tap
+  along to clicks"), stored locally.
+- Mic hearing the playback: own part muted; test `echoCancellation` on vs
+  off for pitch accuracy; warn when no headphones.
+- Very short or fast notes: too few frames to judge, so lenient rule (no
+  verdict below N frames, or median-based).
+- Rests and breaths: silence in a rest is correct; silence inside a note is
+  a miss.
+- Tempo changes mid-run, pausing, seeking: scoring follows the playback
+  clock; a seek or pause ends or splits the run.
+- Repeats: written order, like the other modes.
+- Score not visible (scrolled away, phone rotated): scoring keeps going.
+
+**Slices (Claude), each check/test/build green:**
+- [ ] **S1: Note scorer (pure).** Frames (time, Hz, confidence) + the
+      part's notes (onset/length in ms) + latency offset + tolerance ->
+      verdict per note (green/amber/red, median cents, coverage). Unit
+      tests on synthetic frame streams: in tune, flat, late start, silent,
+      vibrato, very short notes, rests.
+- [ ] **S2: Live run.** Sing-along run controller over the mic tracker and
+      the player clock: start (mic + playback together, own part muted),
+      verdicts emitted as notes pass, stop/pause/seek handling. Unit tests
+      with a fake clock and fake frames.
+- [ ] **S3: Colour the score.** Wire verdicts into `setNoteColors`; clear on
+      a new run; colours readable in light and dark themes.
+- [ ] **S4: Pitch line overlay.** Canvas overlay following the rule above;
+      trims to the current system; hides on silence/low confidence. Pure
+      geometry function unit-tested; visual check by human.
+- [ ] **S5: Summary + Practice missed notes.** End-of-run score, tap to jump,
+      and the existing wait-for-pitch mode restricted to last run's misses.
+- [ ] **S6: Latency calibration.** Click-track calibration flow, stored per
+      device, applied in S1/S2.
+
+**Tasks (Human):**
+- [ ] Sing-test a scored run on laptop speakers, headphones, phone speaker
+      and AirPods; judge whether verdicts feel fair.
+- [ ] Decide whether amber notes also go into "Practice missed notes".
 
 ### Custom lines [ ] (design not started)
 
