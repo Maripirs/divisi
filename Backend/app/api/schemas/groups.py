@@ -32,6 +32,8 @@ class GroupOut(BaseModel):
     # timezone is stored. Both `None` means unset.
     rehearsal_weekday: int | None = None
     rehearsal_time: str | None = None
+    # Optional clean URL handle (`/sfcc`), already lowercase. `None` = unset.
+    nickname: str | None = None
 
     model_config = {"from_attributes": True}
 

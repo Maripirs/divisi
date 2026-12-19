@@ -21,6 +21,7 @@ from app.api.schemas import (
     GroupMemberOut,
     GroupMemberRoleUpdate,
     GroupMemberTitleUpdate,
+    GroupNicknameUpdate,
     GroupOut,
     GroupPageSettingOut,
     GroupPageSettingsUpdate,
@@ -36,6 +37,7 @@ from app.core.security import hash_password
 from app.db.models import Group, GroupMembership, GroupPage, GroupPageSettings, GroupRole, User
 from app.db.session import get_db
 from app.services.actors import is_group_admin
+from app.services.clean_urls import NicknameError, validate_nickname
 from app.services.groups import get_group_or_404
 from app.services.known_names import list_known_names, rename_known_name
 from app.services.pages import require_member_page_access, seed_default_page_settings
@@ -123,6 +125,7 @@ def _group_out(group: Group, role: GroupRole) -> GroupOut:
         description=group.description,
         rehearsal_weekday=group.rehearsal_weekday,
         rehearsal_time=group.rehearsal_time,
+        nickname=group.nickname,
     )
 
 
@@ -206,6 +209,45 @@ def update_guest_settings(
     if "guest_password" in fields_sent:
         group.guest_password_hash = hash_password(payload.guest_password) if payload.guest_password else None
     db.commit()
+    db.refresh(group)
+    return _group_out(group, membership.role)
+
+
+@router.put("/{group_id}/nickname", response_model=GroupOut)
+def update_nickname(
+    group_id: str,
+    payload: GroupNicknameUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> GroupOut:
+    """Admin-only, full replace of the group's clean URL nickname
+    (`divisi.maripi.net/sfcc`). `None`/blank clears it. Normalized to
+    lowercase before validation, so "SFCC" and "sfcc" are the same nickname
+    and the unique index alone catches a case-only clash. 400 with the
+    failing rule as `detail` for a bad format or reserved name (see
+    `app.services.clean_urls.validate_nickname`), 409 when another group
+    already has it. Setting the group's own current nickname again is a
+    no-op 200, not a 409."""
+    group = get_group_or_404(group_id, db)
+    membership = _require_admin(group_id, current_user, db)
+    try:
+        nickname = validate_nickname(payload.nickname)
+    except NicknameError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    taken = (
+        nickname is not None
+        and db.query(Group.id).filter(Group.nickname == nickname, Group.id != group.id).first() is not None
+    )
+    if taken:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That nickname is taken")
+    group.nickname = nickname
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # Lost a race with another group claiming the same nickname between
+        # the check above and this commit: same answer as the check.
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That nickname is taken") from exc
     db.refresh(group)
     return _group_out(group, membership.role)
 
