@@ -57,6 +57,18 @@ branch, not on `main`.
   constraint (keep pure-algorithm logic free of platform types) stands if
   it's ever resumed.
 
+- Group nicknames and clean URLs (2026-12-18, 8009fc3 + 38982d8): admin-set
+  unique nickname in the About tab; `/<nickname>`, `/<nickname>/<tab>` and
+  `/<nickname>/<piece-slug>` via a `reroute` hook and `/api/clean-url`.
+  Guests need the group's guest password at the clean URL (no password: "ask
+  your director", join code never revealed). Piece slugs set once at
+  creation, stable on rename, tab names reserved. Old `/groups`, `/join`,
+  `/piece` links unchanged. Migration `b8e4d2a6c1f3`. Links still on old
+  URLs: Home homework play links, `PieceLibrary`, the piece page back link,
+  guest piece links (need `?code=`).
+- Piece Notes hidden from the UI (2026-12-18, b8204c5) behind
+  `PIECE_NOTES_VISIBLE` in `Frontend/src/lib/features.ts`; code kept.
+
 ## Open work
 
 ### Practice modes [ ]
