@@ -26,6 +26,8 @@
 	} from '$lib/utils/responsibilitySignupOwnership';
 	import { clearDemoPreviewGuest, setDemoPreviewGuest } from '$lib/demoPreview';
 	import { computeGuestTabs, type GuestBuiltinTabKey } from './joinTabs';
+	import { guestTabFromPath } from '$lib/cleanUrls';
+	import { deLocalizeHref } from '$lib/paraglide/runtime';
 	import { formatRehearsalSchedule } from '../../groups/[id]/rehearsalSchedule';
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
@@ -82,8 +84,12 @@
 	// `Tab` just cycles through the five of them, no separate slug-addressed
 	// state to carry. A stale/missing `?tab=` (or one not actually visible
 	// once `result` resolves) falls through to the tracks content below, the
-	// same safe default a fresh visit gets.
-	let tab = $state<Tab>((page.url.searchParams.get('tab') as Tab | null) ?? 'tracks');
+	// same safe default a fresh visit gets. A returning guest on a group's
+	// clean URL (`/sfcc/carpool`, rerouted here by `src/hooks.ts`) gets
+	// that tab from the address bar the same way.
+	let tab = $state<Tab>(
+		(page.url.searchParams.get('tab') as Tab | null) ?? guestTabFromPath(deLocalizeHref(page.url.pathname)) ?? 'tracks'
+	);
 
 	// F23: local-only responsibility self-signup. A visitor with no account
 	// signs themselves up straight from this read-only guest view; the

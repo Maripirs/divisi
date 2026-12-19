@@ -5,6 +5,7 @@
 	import EditableCard from '$lib/components/EditableCard.svelte';
 	import { withSubmitting } from '$lib/utils/enhance';
 	import { m } from '$lib/paraglide/messages';
+	import { lh } from '$lib/i18n';
 	import type { GroupPage, PageAudience } from '$lib/server/backendTypes';
 	import { WEEKDAY_LABELS, formatRehearsalSchedule } from '../rehearsalSchedule';
 	import { assertUngated } from '../groupTabs';
@@ -71,6 +72,7 @@
 
 	let removePassword = $state(false);
 	let savingGuestSettings = $state(false);
+	let savingNickname = $state(false);
 	let savingPageSettings = $state(false);
 
 	// Backlog: Resources section — a stable link list, same click-to-reveal
@@ -355,6 +357,43 @@
 
 			<button class="btn btn-primary btn-block" type="submit" disabled={savingGuestSettings}>
 				{savingGuestSettings ? m.reset_password_saving() : m.groups_save_password()}
+			</button>
+		</form>
+	</section>
+
+	<!-- Clean URL nickname (`/sfcc`). Validation is the Backend's; its
+	     message comes back as `form.error`. A successful save redirects
+	     (see `actions/group.ts`'s `updateNickname`), so there's no
+	     `form.success` branch here: the card itself shows the new link. -->
+	<section class="card">
+		<p class="card-eyebrow">{m.groups_nickname_title()}</p>
+		<p class="card-note">{m.groups_nickname_note()}</p>
+		{#if data.group.nickname}
+			<div class="list-row">
+				<span>{m.groups_nickname_current()}</span>
+				<a class="dim" href={lh(`/${data.group.nickname}`)}>{page.url.host}/{data.group.nickname}</a>
+			</div>
+		{/if}
+		<form method="POST" action="?/updateNickname" use:enhance={withSubmitting((v) => (savingNickname = v))}>
+			<label class="field">
+				<span>{m.groups_nickname_label()}</span>
+				<input
+					type="text"
+					name="nickname"
+					value={form?.form === 'nickname' && 'nickname' in form ? form.nickname : (data.group.nickname ?? '')}
+					placeholder={m.groups_nickname_placeholder()}
+					autocapitalize="none"
+					autocomplete="off"
+					spellcheck="false"
+					maxlength="40"
+				/>
+			</label>
+			<p class="card-note">{m.groups_nickname_clear_hint()}</p>
+			{#if form?.form === 'nickname' && form?.error}
+				<p class="error">{form.error}</p>
+			{/if}
+			<button class="btn btn-primary btn-block" type="submit" disabled={savingNickname}>
+				{savingNickname ? m.reset_password_saving() : m.groups_nickname_save()}
 			</button>
 		</form>
 	</section>

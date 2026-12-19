@@ -26,6 +26,9 @@ class PieceOut(BaseModel):
     youtube_url: str | None = None
     presentation: PiecePresentation | None = None
     archived_at: datetime | None = None
+    # Group pieces' clean URL short name (`/<nickname>/<slug>`), `None` for
+    # personal pieces.
+    slug: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -136,6 +139,8 @@ class LibraryEntryOut(BaseModel):
     title: str
     owner_type: OwnerType
     owner_id: str
+    # See `PieceOut.slug`.
+    slug: str | None = None
     version_id: str
     version_status: VersionStatus
     version_source: VersionSource

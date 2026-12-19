@@ -11,6 +11,7 @@ from app.api.routes import (
     guest,
     homework,
     library,
+    nicknames,
     omr,
     piece_markup,
     piece_rehearsal_notes,
@@ -69,6 +70,7 @@ app.include_router(weekly_notes.router)
 app.include_router(carpool.router)
 app.include_router(group_resources.router)
 app.include_router(teams.router)
+app.include_router(nicknames.router)
 
 
 @app.get("/health")

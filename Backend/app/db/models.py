@@ -130,6 +130,12 @@ class Group(Base):
     # never independently (see `GroupRehearsalScheduleUpdate`).
     rehearsal_weekday: Mapped[int | None] = mapped_column(nullable=True)  # 0=Monday .. 6=Sunday
     rehearsal_time: Mapped[str | None] = mapped_column(String, nullable=True)  # "HH:MM", 24h
+    # Optional admin-set clean URL handle (`divisi.maripi.net/sfcc`). Stored
+    # already lowercased, so the unique index is case-insensitive in effect.
+    # Format and reserved-name rules live in `app.services.clean_urls`.
+    # `None` means no nickname; Postgres allows any number of NULLs under a
+    # unique index.
+    nickname: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
@@ -254,6 +260,7 @@ class DraftKind(str, enum.Enum):
 
 class Piece(Base):
     __tablename__ = "pieces"
+    __table_args__ = (UniqueConstraint("owner_id", "slug", name="uq_piece_owner_slug"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
     title: Mapped[str] = mapped_column(String, nullable=False)
@@ -285,6 +292,12 @@ class Piece(Base):
     # admins still see it with every version, mark, and note intact.
     # Nothing is deleted; restoring just clears this back to `None`.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Group pieces only: the piece's short name inside its group's clean URL
+    # (`/sfcc/der-abend`). Generated from the title once, at creation
+    # (`app.services.clean_urls.unique_piece_slug`), and never rewritten on a
+    # rename, so an old link keeps working. Unique per owner (the owner id
+    # is a group id whenever this is set). `None` for personal pieces.
+    slug: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 

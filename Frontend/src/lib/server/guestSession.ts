@@ -67,3 +67,17 @@ export function findAnyGuestJoinCode(cookies: Cookies): string | null {
 	}
 	return null;
 }
+
+/** Every guest token this browser holds, across all groups. For the clean
+ * URL entry (`/<nickname>`), which doesn't know the group's join code (the
+ * cookie key) up front: the Backend's `POST /nicknames/{n}/guest-resume`
+ * picks out whichever token, if any, was minted for that nickname's group.
+ * Capped to match the Backend's own limit on that request. */
+export function allGuestTokens(cookies: Cookies): string[] {
+	const prefix = 'divisi_guest_';
+	return cookies
+		.getAll()
+		.filter(({ name }) => name.startsWith(prefix))
+		.map(({ value }) => value)
+		.slice(0, 20);
+}

@@ -12,6 +12,7 @@
 	import { withSubmitting } from '$lib/utils/enhance';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { pieceHref } from '$lib/cleanUrls';
 	import { assertUngated } from '../groupTabs';
 	import type { PageData, ActionData } from '../$types';
 
@@ -166,7 +167,7 @@
 		{@const practiceHref = bundled
 			? lh(`/piece/${bundled.id}${tempoQuery}`)
 			: track.has_music || track.has_pdf
-				? lh(`/piece/${track.piece_id}${tempoQuery}`)
+				? lh(pieceHref(track, data.group, tempoQuery))
 				: null}
 			<!-- F42/F43: shared with the sort above via `$lib/pieces/availability`
 			     so the two never drift — same has_music/has_pdf/youtube_url

@@ -22,6 +22,9 @@ export interface GroupOut {
 	 * `Group.rehearsal_weekday` doc comment for why. Both null means unset. */
 	rehearsal_weekday: number | null;
 	rehearsal_time: string | null;
+	/** Optional clean URL handle (`divisi.maripi.net/sfcc`), lowercase.
+	 * Optional here too so fixtures/older payloads without it still type. */
+	nickname?: string | null;
 }
 
 /** B12: per-(group, page) visibility, replacing the old single
@@ -408,6 +411,9 @@ export interface LibraryEntryOut {
 	title: string;
 	owner_type: OwnerType;
 	owner_id: string;
+	/** Group pieces' clean URL short name (`/<nickname>/<slug>`), stable
+	 * across renames. `null` for personal pieces. */
+	slug?: string | null;
 	version_id: string;
 	version_status: VersionStatus;
 	version_source: VersionSource;

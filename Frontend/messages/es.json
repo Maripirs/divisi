@@ -861,5 +861,17 @@
 	"error_503_title": "No se pudo conectar con el servidor",
 	"error_generic_title": "Algo salió mal",
 	"error_generic_body": "Inténtalo de nuevo en un momento.",
-	"error_back_home": "Volver al inicio"
+	"error_back_home": "Volver al inicio",
+	"clean_url_piece_not_found": "Pieza no encontrada",
+	"nickname_gate_ask_director": "Pídele el enlace de acceso a tu director.",
+	"nickname_gate_not_member": "Aún no eres miembro de este grupo. Pídele el enlace de acceso a tu director.",
+	"nickname_gate_login": "¿Ya eres miembro? Inicia sesión",
+	"nickname_gate_throttled": "Demasiados intentos. Espera un minuto y vuelve a intentarlo.",
+	"groups_nickname_title": "Enlace corto",
+	"groups_nickname_note": "Dale al grupo una dirección fácil de compartir, como divisi.maripi.net/sfcc. Los miembros llegan al grupo y a los visitantes se les pide la contraseña de invitado (o que te pidan el enlace de acceso si no hay ninguna).",
+	"groups_nickname_current": "Enlace",
+	"groups_nickname_label": "Apodo",
+	"groups_nickname_placeholder": "p. ej. sfcc",
+	"groups_nickname_clear_hint": "Minúsculas, números y guiones, de 2 a 40 caracteres. Déjalo en blanco para quitarlo.",
+	"groups_nickname_save": "Guardar enlace corto"
 }

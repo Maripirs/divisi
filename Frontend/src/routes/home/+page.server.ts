@@ -92,7 +92,9 @@ async function loadHome(token: string, userId: string, fetch: typeof globalThis.
 	// group is attached here from which per-group fetch produced it, not
 	// looked up afterward.
 	const responsibilities = responsibilitiesByGroup
-		.flatMap((dates, i) => dates.map((d) => ({ ...d, groupId: groups[i].id, groupName: groups[i].name })))
+		.flatMap((dates, i) =>
+			dates.map((d) => ({ ...d, groupId: groups[i].id, groupNickname: groups[i].nickname ?? null, groupName: groups[i].name }))
+		)
 		.filter((d) => !d.canceled && new Date(d.date) >= now)
 		.map((d) => ({
 			...d,

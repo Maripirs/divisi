@@ -133,8 +133,24 @@ from app.api.schemas.weekly_notes import (
     WeeklyNotePromoteRequest,
     WeeklyNoteUpdate,
 )
+from app.api.schemas.nicknames import (
+    GroupNicknameUpdate,
+    NicknameGuestAccessOut,
+    NicknameGuestAuthIn,
+    NicknameGuestResumeIn,
+    NicknameMembershipOut,
+    NicknamePieceOut,
+    NicknamePublicOut,
+)
 
 __all__ = [
+    "GroupNicknameUpdate",
+    "NicknameGuestAccessOut",
+    "NicknameGuestAuthIn",
+    "NicknameGuestResumeIn",
+    "NicknameMembershipOut",
+    "NicknamePieceOut",
+    "NicknamePublicOut",
     "MIN_PASSWORD_LENGTH",
     "AdminPreviewOut",
     "AnnotationCreate",

@@ -34,6 +34,7 @@ from app.db.models import (
 
 from app.lyrics.inject import has_any_lyrics
 from app.rendering.pipeline import discard_render_cache
+from app.services.clean_urls import unique_piece_slug
 from app.services.common import get_or_404
 from app.services.groups import group_role  # noqa: F401  (re-exported for existing `from app.services.pieces import group_role` call sites; home is now app/services/groups.py)
 from app.storage.files import delete_file, load_file, save_file
@@ -156,6 +157,9 @@ def create_piece_with_version(
         youtube_url=youtube_url,
         default_tempo_bpm=default_tempo_bpm,
         presentation=presentation,
+        # Clean URL short name (`/<nickname>/<slug>`), group pieces only, set
+        # once here and never on rename. See `app.services.clean_urls`.
+        slug=unique_piece_slug(owner_id, title, db) if owner_type == OwnerType.group else None,
     )
     db.add(piece)
     db.flush()

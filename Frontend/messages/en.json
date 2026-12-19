@@ -861,5 +861,17 @@
 	"error_503_title": "Can't reach the server",
 	"error_generic_title": "Something went wrong",
 	"error_generic_body": "Please try again in a moment.",
-	"error_back_home": "Back to home"
+	"error_back_home": "Back to home",
+	"clean_url_piece_not_found": "Piece not found",
+	"nickname_gate_ask_director": "Ask your director for the join link.",
+	"nickname_gate_not_member": "You're not a member of this group yet. Ask your director for the join link.",
+	"nickname_gate_login": "Already a member? Log in",
+	"nickname_gate_throttled": "Too many attempts. Wait a minute and try again.",
+	"groups_nickname_title": "Short link",
+	"groups_nickname_note": "Give the group an easy address to share, like divisi.maripi.net/sfcc. Members land on the group, and visitors are asked for the guest password (or told to ask you for the join link if there is none).",
+	"groups_nickname_current": "Link",
+	"groups_nickname_label": "Nickname",
+	"groups_nickname_placeholder": "e.g. sfcc",
+	"groups_nickname_clear_hint": "Lowercase letters, numbers and hyphens, 2 to 40 characters. Leave blank to remove it.",
+	"groups_nickname_save": "Save short link"
 }
