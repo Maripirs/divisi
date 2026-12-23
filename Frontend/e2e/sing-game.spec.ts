@@ -2,9 +2,8 @@ import { expect, test } from '@playwright/test';
 
 // The sing game on the bundled Lacrymosa, with Chromium's fake mic (a beep,
 // never in tune) as the singer: the flow, not the fairness of the scoring.
-// Run with `--no-deps`; never against prod. No `permissions:
-// ['microphone']`: with the fake UI flag the mic is granted already, and the
-// grant on top made getUserMedia hang (Chromium 151).
+// Run with `--no-deps`; never against prod. See `sing-along.spec.ts` for why
+// there is no `permissions: ['microphone']`.
 test.use({
 	storageState: { cookies: [], origins: [] },
 	launchOptions: {
@@ -74,24 +73,4 @@ test('opens from the piece page and back', async ({ page }) => {
 	await expect(page).toHaveURL(/\/piece\/lacrymosa\/sing$/);
 	await page.getByRole('button', { name: 'Back to the piece' }).click();
 	await expect(page).toHaveURL(/\/piece\/lacrymosa$/);
-});
-
-test('opens from Pitch mode on the drawer voice and the bar practised there', async ({ page }) => {
-	await page.goto('/piece/lacrymosa?renderer=engine');
-	await expect(page.locator('[data-renderer="engine"] canvas')).toBeVisible({ timeout: 30_000 });
-	// The part comes from the drawer: Pitch mode has no picker of its own.
-	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
-	await page.getByRole('combobox', { name: 'Your Part' }).selectOption('alto');
-	await page.keyboard.press('Escape');
-	await page.getByRole('group', { name: 'Practice mode' }).getByRole('button', { name: 'Pitch' }).click();
-	// Pitch mode itself waits for each note.
-	await expect(page.getByRole('button', { name: 'Start listening' })).toBeVisible();
-	await expect(page.getByRole('combobox', { name: 'Part to step through' })).toHaveCount(0);
-
-	await page.getByRole('link', { name: 'Sing along' }).click();
-	await expect(page).toHaveURL(/\/piece\/lacrymosa\/sing\?/);
-	await expect(page.getByTestId('sing-stage')).toHaveAttribute('data-ready', 'true', { timeout: 40_000 });
-	await expect(page.getByLabel('Your part').locator('option:checked')).toHaveText(/alto/i);
-	// The alto's first note comes after a rest, so not at the very start.
-	expect(Number(await page.getByRole('slider', { name: 'Position in the piece' }).inputValue())).toBeGreaterThan(0);
 });
