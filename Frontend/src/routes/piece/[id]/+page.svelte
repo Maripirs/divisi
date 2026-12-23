@@ -1718,6 +1718,21 @@
 				{/if}
 			</div>
 
+			{#if hasPlayer}
+				<!-- The sing game: this piece's part as a scrolling line, scored
+				     through the microphone, on its own page. -->
+				<a
+					class="icon-btn"
+					href={lh(`/piece/${data.id}/sing${guestJoinCode ? `?code=${encodeURIComponent(guestJoinCode)}` : ''}`)}
+					aria-label={m.sing_open()}
+					title={m.sing_open()}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4zM5 11a7 7 0 0 0 14 0M12 18v3" />
+					</svg>
+				</a>
+			{/if}
+
 			{#if isOwningGroupAdmin && hasPlayer && hasPdfPane}
 				<!-- Review & AI-edit page is only ever reachable for a piece
 				     with both a music file and a PDF (see that route's own

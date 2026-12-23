@@ -60,6 +60,10 @@ interface JSSynthesizer {
 // gets anywhere near 16 of those. 15 rather than "the next free one" so it
 // also stays clear of 9, which General MIDI reserves for drums.
 const PREVIEW_CHANNEL = 15;
+// General MIDI's drum channel and its woodblock keys, for count-in clicks.
+const DRUM_CHANNEL = 9;
+const CLICK_ACCENT_KEY = 76;
+const CLICK_KEY = 77;
 const PREVIEW_DURATION_MS = 600;
 const PREVIEW_VELOCITY = 100;
 // How long after the preview's note-off to keep the `<audio>` element
@@ -390,6 +394,15 @@ export class MidiPlayer {
 				if (!this.destroyed && !this.playing) this.audioEl?.pause();
 			}, PREVIEW_RELEASE_TAIL_MS);
 		}, durationMs);
+	}
+
+	/** One count-in click. Assumes audio is already unlocked (see `unlock`). */
+	click(accent: boolean): void {
+		if (this.destroyed) return;
+		const key = accent ? CLICK_ACCENT_KEY : CLICK_KEY;
+		this.synth.midiControl(DRUM_CHANNEL, 7, 110);
+		this.synth.midiNoteOn(DRUM_CHANNEL, key, accent ? 115 : 85);
+		this.synth.midiNoteOff(DRUM_CHANNEL, key);
 	}
 
 	/** Resumes the `<audio>` element and `AudioContext` synchronously, without

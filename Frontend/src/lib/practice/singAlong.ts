@@ -134,9 +134,21 @@ export interface SingAlongState<Id = string> {
 	readonly latencyMs: number | null;
 }
 
+/** One mic frame placed in the music, for drawing what was sung. */
+export interface SingAlongReading {
+	/** Where in the piece the sound was sung, in whole notes from the score
+	 * start, already corrected for the run's latency. */
+	readonly wholes: number;
+	/** The sung pitch as a fractional MIDI number, or null for silence or a
+	 * reading below the scorer's `minConfidence`. */
+	readonly midi: number | null;
+}
+
 export interface SingAlongOptions<Id> {
 	player: SingAlongPlayer;
 	createTracker: PitchTrackerFactory;
+	/** Every frame the scorer gets, in time order. */
+	onReading?: (reading: SingAlongReading) => void;
 	onChange?: (state: SingAlongState<Id>) => void;
 	/** Defaults to `estimateLatencyMs`. */
 	estimateLatency?: (sources: LatencySources) => number;
@@ -156,6 +168,7 @@ export class SingAlongController<Id = string> {
 	readonly #player: SingAlongPlayer;
 	readonly #mic: MicListener;
 	readonly #onChange: (state: SingAlongState<Id>) => void;
+	readonly #onReading: ((reading: SingAlongReading) => void) | undefined;
 	readonly #estimateLatency: (sources: LatencySources) => number;
 
 	#steps: readonly SingAlongStep<Id>[] = [];
@@ -186,6 +199,7 @@ export class SingAlongController<Id = string> {
 	constructor(options: SingAlongOptions<Id>) {
 		this.#player = options.player;
 		this.#onChange = options.onChange ?? (() => {});
+		this.#onReading = options.onReading;
 		this.#estimateLatency = options.estimateLatency ?? estimateLatencyMs;
 		this.#mic = new MicListener(options.createTracker, () => this.#emit());
 		this.#state = this.#snapshot();
@@ -337,6 +351,7 @@ export class SingAlongController<Id = string> {
 		this.#last = { runMs, frameMs: frame.timeMs };
 
 		scorer.push({ timeMs: runMs, frequency: frame.frequency, confidence: frame.confidence });
+		this.#read(runMs, frame);
 		this.#collect(scorer.finalizeUntil(runMs));
 		this.#centsOff = this.#needleCents(runMs, frame);
 		if (scorer.done) return this.#end('finished');
@@ -345,6 +360,18 @@ export class SingAlongController<Id = string> {
 			return this.#end('finished');
 		}
 		this.#emit();
+	}
+
+	#read(runMs: number, frame: PitchFrame): void {
+		if (!this.#onReading || this.#msPerWholeNote <= 0) return;
+		const s = this.#scorer!.settings;
+		const { startMs, rate } = this.#clock!;
+		const f = frame.frequency;
+		const voiced = f !== null && Number.isFinite(f) && f > 0 && frame.confidence >= s.minConfidence;
+		this.#onReading({
+			wholes: ((runMs - s.latencyMs) * rate + startMs) / this.#msPerWholeNote,
+			midi: voiced ? frequencyToMidi(f) : null
+		});
 	}
 
 	/** Cents from this frame's pitch to the note sounding at its (latency

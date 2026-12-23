@@ -51,6 +51,10 @@ export interface StepSequenceOptions {
 	 * (empty `midiPitches`). Off by default: Step mode skips silence. An
 	 * onset where a tied note is still held is never a rest step. */
 	readonly includeRests?: boolean;
+	/** Make a tied note one long note: `durationWholes` covers the whole tie
+	 * chain and `noteIds` also holds the tied-into heads (after the struck
+	 * ones). Off by default: a step is then the struck head alone. */
+	readonly joinTies?: boolean;
 }
 
 // Same rounding as `buildOnsetGroups`, so a step's `wholes` matches the
@@ -83,14 +87,19 @@ export function buildStepSequence(
 	// Every note some other note ties into, score-wide (a tie never crosses
 	// staves, but it can cross a barline).
 	const continuations = new Set<NoteId>();
+	const byId = new Map<NoteId, { tiedToId: NoteId | null; durationWholes: number }>();
 	for (const staff of score.staves) {
 		for (const measure of staff.measures) {
-			for (const note of measure.notes) if (note.tiedToId) continuations.add(note.tiedToId);
+			for (const note of measure.notes) {
+				if (note.tiedToId) continuations.add(note.tiedToId);
+				if (options.joinTies) byId.set(note.id, note);
+			}
 		}
 	}
 
 	interface Slot {
 		struck: NoteId[];
+		tied: NoteId[];
 		pitches: Set<number>;
 		rests: NoteId[];
 		held: boolean;
@@ -108,7 +117,7 @@ export function buildStepSequence(
 				const key = onsetKey(onset);
 				let slot = slots.get(key);
 				if (!slot) {
-					slot = { struck: [], pitches: new Set(), rests: [], held: false, struckWholes: 0, restWholes: 0 };
+					slot = { struck: [], tied: [], pitches: new Set(), rests: [], held: false, struckWholes: 0, restWholes: 0 };
 					slots.set(key, slot);
 				}
 				const midi = midiPitchForEngineNote(note);
@@ -123,7 +132,20 @@ export function buildStepSequence(
 				} else {
 					slot.struck.push(note.id);
 					slot.pitches.add(midi);
-					slot.struckWholes = Math.max(slot.struckWholes, note.durationWholes);
+					let duration = note.durationWholes;
+					if (options.joinTies) {
+						const seen = new Set<NoteId>([note.id]);
+						let next = note.tiedToId;
+						while (next && !seen.has(next)) {
+							const held = byId.get(next);
+							if (!held) break;
+							seen.add(next);
+							slot.tied.push(next);
+							duration += held.durationWholes;
+							next = held.tiedToId;
+						}
+					}
+					slot.struckWholes = Math.max(slot.struckWholes, duration);
 				}
 			}
 		}
@@ -134,7 +156,7 @@ export function buildStepSequence(
 		if (slot.struck.length > 0) {
 			steps.push({
 				wholes,
-				noteIds: slot.struck,
+				noteIds: slot.tied.length > 0 ? [...slot.struck, ...slot.tied] : slot.struck,
 				midiPitches: [...slot.pitches].sort((a, b) => a - b),
 				durationWholes: slot.struckWholes
 			});

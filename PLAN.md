@@ -231,6 +231,30 @@ Listen mode already drives the engine cursor from the app's own player.
       confirm the browser's mic indicator goes off.
 - [ ] Sing-test Step and Pitch mode on a laptop, a phone, and iOS Safari.
 
+### Sing game [ ] (built 2026-12-23)
+
+Pitch practice as a game on its own page, `/piece/[id]/sing` (microphone
+button in the piece page's top bar). The singer's line is one endless staff
+sliding under a fixed playhead, with a pill behind each note, the sung pitch
+as a glowing trail over the notes, points, streaks, stars and a best score.
+
+- `components/SingGame.svelte`: the game. Takes a parsed piece and a player.
+- `practice/game/`: `timeLane.ts` (re-spaces the engine's one-system layout so
+  x follows time and the scroll is steady), `pitchTrail.ts` (sung pitch to
+  staff position in the key), `stage.ts` (canvases), `gameScore.ts`,
+  `countIn.ts`, `heldMic.ts`, `gamePart.ts`. Tests in `game.test.ts`.
+- Scoring is still `SingAlongController` + `NoteScorer`; ties now count at
+  their full length here (`buildStepSequence`'s `joinTies`).
+- Covers S4 (trail) and the summary half of S5 below. `practice/pitchLine.ts`
+  is not used by it. Pitch mode on the piece page is unchanged.
+- `standalone/`: the same game as a self-contained page, for phone tests.
+
+**Left:**
+- [ ] Human: sing-test on a phone and on iOS Safari; does the trail land on
+      time (Settings, Trail timing)?
+- [ ] Human: keep, or remove, Pitch mode's Sing along on the piece page.
+- [ ] Drill missed notes (S5's second half). Automatic calibration (S6).
+
 ### Sing-along scoring [ ] (designed 2026-12-18; S1-S3 done)
 
 Pitch mode becomes "sing along at tempo and get scored": playback runs, the
