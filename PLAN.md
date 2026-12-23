@@ -260,7 +260,7 @@ on pause and in the results.
 
 - Vibrato is judged by its centre (`NoteScorer`'s `vibratoMs`, on in the game
   only). Tried with synthetic voices on all four parts: a good amateur scores
-  95-100% on Normal, wide vibrato 83-95% (55-60% before), a semitone off 0%.
+  93-100% on Normal, wide vibrato 83-95% (55-60% before), a semitone off 0%.
 
 **Left:**
 - [ ] Human: sing-test on a phone and on iOS Safari; does the trail land on
