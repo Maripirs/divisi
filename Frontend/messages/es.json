@@ -985,5 +985,15 @@
 	"sing_count_in": "Cuenta previa",
 	"sing_count_in_off": "No",
 	"sing_count_in_start": "Al principio",
-	"sing_count_in_always": "Siempre"
+	"sing_count_in_always": "Siempre",
+	"sing_mic": "Micrófono",
+	"sing_mic_test": "Probar micrófono",
+	"sing_mic_test_stop": "Parar prueba",
+	"sing_mic_test_hint": "Canta una nota: la barra debería moverse y aparecer el nombre de la nota.",
+	"sing_mic_level": "Nivel del micrófono",
+	"sing_mic_quiet": "No te oigo. Canta más fuerte o acércate.",
+	"sing_mic_dead": "No llega sonido del micrófono. Pausa y prueba otra vez.",
+	"sing_trail_late": "Tu línea llega unos {ms} ms tarde.",
+	"sing_trail_early": "Tu línea llega unos {ms} ms antes.",
+	"sing_trail_fix": "Corregir"
 }

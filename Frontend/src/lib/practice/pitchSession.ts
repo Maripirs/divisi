@@ -29,6 +29,8 @@ export interface PitchFrame {
 	frequency: number | null;
 	/** Detector confidence in [0, 1]. */
 	confidence: number;
+	/** Loudness (RMS, full scale 1), from trackers that measure it. */
+	level?: number;
 }
 
 export interface PitchSessionSettings {

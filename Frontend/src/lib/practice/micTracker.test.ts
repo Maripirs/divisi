@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MicTracker, midiNoteName, type MicReading, type MicTrackerDeps } from './micTracker';
+import { MicTracker, midiNoteName, RUMBLE_CUTOFF_HZ, type MicReading, type MicTrackerDeps } from './micTracker';
 
 const SAMPLE_RATE = 48000;
 
@@ -151,7 +151,7 @@ describe('MicTracker', () => {
 		mic.frame();
 		mic.frame();
 		expect(readings).toHaveLength(2);
-		expect(readings[0]).toEqual({ timeMs: 16, frequency: null, confidence: 0, midi: null, noteName: null, cents: null });
+		expect(readings[0]).toEqual({ timeMs: 16, frequency: null, confidence: 0, midi: null, noteName: null, cents: null, level: 0 });
 	});
 
 	it('keeps reading frame after frame', async () => {
@@ -208,5 +208,42 @@ describe('MicTracker', () => {
 		const { tracker } = track(mic);
 		await expect(tracker.start()).rejects.toThrow('denied');
 		expect(tracker.running).toBe(false);
+	});
+
+	it('hears soft singing, and measures how loud it is', async () => {
+		// About -47 dBFS: a phone at arm's length with automatic gain off.
+		const mic = fakeMic((i) => 0.006 * Math.sin((2 * Math.PI * 330 * i) / SAMPLE_RATE));
+		const { tracker, readings } = track(mic);
+		await tracker.start();
+		mic.frame();
+		expect(readings[0].noteName).toBe('E4');
+		expect(readings[0].level).toBeCloseTo(0.006 / Math.SQRT2, 3);
+	});
+
+	it('cuts rumble before the analyser where the browser can', async () => {
+		const mic = fakeMic();
+		const filter = { type: '', frequency: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() };
+		Object.assign(mic.context, { createBiquadFilter: () => filter });
+		const { tracker } = track(mic);
+		await tracker.start();
+		expect(filter).toMatchObject({ type: 'highpass', frequency: { value: RUMBLE_CUTOFF_HZ } });
+		expect(mic.source.connect).toHaveBeenCalledWith(filter);
+		expect(filter.connect).toHaveBeenCalledWith(mic.analyser);
+		tracker.stop();
+		expect(filter.disconnect).toHaveBeenCalled();
+	});
+
+	it('wakes a suspended context, without asking on every frame', async () => {
+		const mic = fakeMic();
+		const context = Object.assign(mic.context, { state: 'suspended', resume: vi.fn(() => Promise.resolve()) });
+		const { tracker } = track(mic);
+		await tracker.start();
+		for (let i = 0; i < 10; i++) mic.frame();
+		expect(context.resume).toHaveBeenCalledTimes(1);
+		for (let i = 0; i < 30; i++) mic.frame();
+		expect(context.resume).toHaveBeenCalledTimes(2);
+		context.state = 'running';
+		for (let i = 0; i < 60; i++) mic.frame();
+		expect(context.resume).toHaveBeenCalledTimes(2);
 	});
 });

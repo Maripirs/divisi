@@ -21,9 +21,13 @@
 		type JudgedNote
 	} from '$lib/practice/game/gameScore';
 	import { barAt, fitLoop, LOOP_BARS, loopSpan, suggestLoop, type BarRange } from '$lib/practice/game/practiceLoop';
+	import { trailOffsetMs, type SungMoment } from '$lib/practice/game/timing';
+	import { nearestNote } from '$lib/audio/pitch/notes';
+	import { midiNoteName } from '$lib/practice/micTracker';
+	import { DEFAULT_PITCH_SESSION_SETTINGS, type PitchFrame } from '$lib/practice/pitchSession';
 	import { HeldMic } from '$lib/practice/game/heldMic';
 	import { GameStage, stageColors } from '$lib/practice/game/stage';
-	import type { PitchTrackerFactory } from '$lib/practice/pitchMode';
+	import { micErrorKind, type PitchTrackerFactory } from '$lib/practice/pitchMode';
 	import { DEFAULT_OUTPUT_LATENCY_MS, estimateLatencyMs, SingAlongController, type SingAlongPlayer } from '$lib/practice/singAlong';
 	import { resolvedTheme, VERDICT_INKS } from '$lib/theme';
 	import type { NoteId } from 'notation-engine';
@@ -137,6 +141,7 @@
 	let looped = $derived(loop && part ? new Map([...notes].filter(([step]) => inLoop(step))) : notes);
 	/** What the counters show: the loop's own notes while one is on. */
 	let shown = $derived(loop ? totalsOf(looped) : totals);
+	let anySung = $derived([...notes.values()].some((note) => note.grade !== 'skip' && note.hint !== 'silent'));
 	let suggestion = $derived(part ? suggestLoop(barStarts, part.steps, notes) : null);
 	let progress = $state(0);
 	let settingsOpen = $state(false);
@@ -164,7 +169,7 @@
 	let frame = 0;
 	let wakeLock: { release(): Promise<void> } | null = null;
 
-	const heldMic = untrack(() => new HeldMic(createTracker, (open) => (micOpen = open)));
+	const heldMic = untrack(() => new HeldMic(createTracker, (open) => (micOpen = open), hearFrame));
 	const counted = untrack(
 		() =>
 			new CountInPlayer(
@@ -190,6 +195,7 @@
 				estimateLatency: (sources) => Math.max(0, estimateLatencyMs(sources) + settings.timingMs),
 				onReading: (reading) => {
 					heard ||= reading.midi !== null;
+					if (reading.midi !== null && sung.length < 30_000) sung.push({ wholes: reading.wholes, midi: reading.midi });
 					stage?.addReading(reading, {
 						toleranceCents: STRICTNESS[settings.strictness].toleranceCents,
 						closeCents: STRICTNESS[settings.strictness].amberCents,
@@ -211,6 +217,89 @@
 		const colors = stageColors($resolvedTheme);
 		if (ready) stage?.setColors(colors);
 	});
+
+	/** What the mic picks up, for the meter and the microphone test. */
+	let meter = $state(0);
+	let heardNote = $state<{ name: string; cents: number } | null>(null);
+	let meterAt = 0;
+	let loudest = 0;
+	function hearFrame({ timeMs, frequency, confidence, level }: PitchFrame) {
+		const voiced = frequency !== null && confidence >= DEFAULT_PITCH_SESSION_SETTINGS.minConfidence;
+		// Fast up, slow down; a dB scale from about a whisper to full voice.
+		const loud = level === undefined ? (voiced ? 0.7 : 0) : Math.min(1, Math.max(0, (20 * Math.log10(level + 1e-6) + 60) / 45));
+		loudest = Math.max(loud, loudest * 0.94);
+		if (running) listenFor(timeMs, voiced, level);
+		if (timeMs - meterAt < 80) return;
+		meterAt = timeMs;
+		meter = Math.round(loudest * 20) / 20;
+		if (!testing) return;
+		const near = voiced ? nearestNote(frequency) : null;
+		heardNote = near && { name: midiNoteName(near.midi), cents: Math.round(near.cents) };
+	}
+
+	/** Set when notes go by and no voice comes in: 'dead' when the mic gives
+	 * no sound at all, not even a room's. */
+	let unheard = $state<'quiet' | 'dead' | null>(null);
+	const UNHEARD_MS = 4_000;
+	const DEAD_LEVEL = 1e-5;
+	let missing = { ms: 0, at: 0, level: 0 };
+	function listenFor(timeMs: number, voiced: boolean, level = 1) {
+		const passed = Math.min(100, Math.max(0, timeMs - missing.at));
+		missing.at = timeMs;
+		if (voiced) {
+			missing = { ms: 0, at: timeMs, level: 0 };
+			unheard = null;
+			return;
+		}
+		if (!player.isPlaying || !part) return;
+		const wholes = currentWholes();
+		const due = part.steps.some((step) => step.midiPitches.length > 0 && wholes >= step.wholes && wholes < step.wholes + step.durationWholes);
+		if (!due) return;
+		missing.ms += passed;
+		missing.level = Math.max(missing.level, level);
+		if (missing.ms >= UNHEARD_MS) unheard = missing.level < DEAD_LEVEL ? 'dead' : 'quiet';
+	}
+
+	/** The microphone test in Practice Setup. */
+	let testing = $state(false);
+	let tester: ReturnType<typeof createTracker> | null = null;
+	async function testMic(on: boolean) {
+		tester?.stop();
+		tester = null;
+		testing = on;
+		heardNote = null;
+		if (!on) return;
+		pause();
+		const mine = (tester = heldMic.createTracker());
+		try {
+			await mine.start(() => {});
+		} catch (error) {
+			if (tester !== mine) return;
+			mic = micErrorKind(error);
+			testing = false;
+		}
+	}
+	$effect(() => {
+		if (!settingsOpen && untrack(() => testing)) void testMic(false);
+	});
+
+	/** Every pitch sung at the current timing, to see whether the trail as a
+	 * whole lies late. */
+	let sung: SungMoment[] = [];
+	let lateMs = $state<number | null>(null);
+	function checkTiming() {
+		if (!part) return;
+		lateMs = trailOffsetMs(sung, part.steps, part.msPerWholeNote * (player.baseBPM / player.tempoBPM), settings.anyOctave);
+	}
+	function fixTiming() {
+		if (lateMs !== null) setTiming(settings.timingMs + lateMs);
+	}
+	function setTiming(ms: number) {
+		pause();
+		setSettings({ timingMs: Math.min(400, Math.max(-200, ms)) });
+		sung = [];
+		lateMs = null;
+	}
 
 	let collected = 0;
 	function collect(scores: (typeof controller)['state']['scores']) {
@@ -317,6 +406,9 @@
 		stepOf = new Map(part.steps.map((step, i) => [step.noteIds[0], i]));
 		stage.setPart(part);
 		barStarts = stage.barStarts;
+		sung = [];
+		lateMs = null;
+		unheard = null;
 		notes = new Map();
 		setLoop(null);
 		best = loadBest(pieceId, choice.key);
@@ -357,6 +449,9 @@
 		pause();
 		tempoBpm = Math.min(MAX_TEMPO_BPM, Math.max(MIN_TEMPO_BPM, tempoBpm + delta));
 		player.setTempo(tempoBpm);
+		// The same delay is another distance on the score now.
+		sung = [];
+		lateMs = null;
 	}
 
 	/** The moment under the playhead: what the singer hears right now. */
@@ -401,6 +496,7 @@
 
 	async function start() {
 		if (running || !part || !stage) return;
+		if (testing) void testMic(false);
 		showResults = false;
 		settingsOpen = false;
 		const span = loop ? loopSpan(barStarts, loop) : { from: 0, to: Infinity };
@@ -415,6 +511,9 @@
 		stage.clear(runStart, span.to);
 		collected = 0;
 		heard = false;
+		unheard = null;
+		missing = { ms: 0, at: 0, level: 0 };
+		lateMs = null;
 		controller.setSettings({ ...STRICTNESS[settings.strictness], anyOctave: settings.anyOctave });
 		void keepAwake();
 		await controller.start();
@@ -426,6 +525,9 @@
 
 	function ended(reason: string | null) {
 		beat = null;
+		checkTiming();
+		// Held open, a silent microphone would stay silent: open it afresh next time.
+		if (unheard === 'dead') heldMic.release();
 		restWholes = Math.min(stage?.endWholes ?? 0, Math.max(runStart, player.positionMs / (part?.msPerWholeNote || 1)));
 		void wakeLock?.release().catch(() => {});
 		wakeLock = null;
@@ -523,6 +625,11 @@
 		pause();
 		showResults = false;
 		settingsOpen = true;
+	}
+
+	function openMicTest() {
+		openSettings();
+		void testMic(true);
 	}
 
 	let inks = $derived(VERDICT_INKS[$resolvedTheme]);
@@ -639,8 +746,14 @@
 				<p>{m.piece_pitch_mic_requesting()}</p>
 			{:else}
 				<p>
-					{#if micOpen}<i role="img" aria-label={m.sing_mic_on()}></i>{/if}
-					{#if loop}
+					{#if micOpen}<i role="img" aria-label={m.sing_mic_on()} style:--level={meter}></i>{/if}
+					{#if unheard}
+						<strong role="alert">{unheard === 'dead' ? m.sing_mic_dead() : m.sing_mic_quiet()}</strong>
+						{#if !running}<button type="button" class="text-link" onclick={openMicTest}>{m.sing_mic_test()}</button>{/if}
+					{:else if !running && lateMs !== null}
+						{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
+						<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
+					{:else if loop}
 						{m.sing_looping({ bars: barsLabel(loop) })}
 						{#if rounds.length > 0}<strong>{m.sing_round({ round: rounds.length, percent: asPercent(rounds[rounds.length - 1]) })}</strong>{/if}
 					{:else if !running && suggestion}
@@ -821,6 +934,25 @@
 				</label>
 			</section>
 			<section>
+				<h3>{m.sing_mic()}</h3>
+				<div class="mic-test">
+					<button type="button" class="btn" aria-pressed={testing} onclick={() => void testMic(!testing)}>
+						{testing ? m.sing_mic_test_stop() : m.sing_mic_test()}
+					</button>
+					{#if testing}
+						<div class="meter" role="meter" aria-label={m.sing_mic_level()} aria-valuemin={0} aria-valuemax={1} aria-valuenow={meter}>
+							<div style:width="{meter * 100}%"></div>
+						</div>
+						<output data-testid="mic-note">
+							{#if heardNote}{heardNote.name} <small>{heardNote.cents > 0 ? '+' : ''}{heardNote.cents}</small>{:else}–{/if}
+						</output>
+					{/if}
+				</div>
+				{#if mic === 'denied'}<p role="alert">{m.piece_pitch_mic_denied()}</p>
+				{:else if mic === 'unavailable'}<p role="alert">{m.piece_pitch_mic_unavailable()}</p>
+				{:else}<p>{m.sing_mic_test_hint()}</p>{/if}
+			</section>
+			<section>
 				<h3>{m.sing_timing()}</h3>
 				<div class="balance-row wide">
 					<input
@@ -830,10 +962,7 @@
 						max="400"
 						step="10"
 						value={settings.timingMs}
-						onchange={(e) => {
-							pause();
-							setSettings({ timingMs: Number(e.currentTarget.value) });
-						}}
+						onchange={(e) => setTiming(Number(e.currentTarget.value))}
 					/>
 					<output>{m.sing_ms({ ms: settings.timingMs })}</output>
 				</div>
@@ -864,11 +993,20 @@
 			</ul>
 			<p>{m.sing_result_streak({ count: totals.bestStreak })}</p>
 			<div class="choices">
+				{#if totals.stars === 0 && !anySung}
+					<p>{m.sing_mic_quiet()}</p>
+					<button type="button" class="btn btn-primary" onclick={openMicTest}>{m.sing_mic_test()}</button>
+				{:else if lateMs !== null}
+					<p>
+						{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
+						<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
+					</p>
+				{/if}
 				{#if suggestion}
 					<p>{m.sing_suggest({ bars: barsLabel(suggestion) })}</p>
 					<button type="button" class="btn btn-primary" onclick={loopSuggestion}>{m.sing_result_loop({ bars: barsLabel(suggestion) })}</button>
 				{/if}
-				<button type="button" class="btn" class:btn-primary={!suggestion} onclick={restart}>{m.sing_result_again()}</button>
+				<button type="button" class="btn" class:btn-primary={!suggestion && anySung} onclick={restart}>{m.sing_result_again()}</button>
 				<button type="button" class="btn" onclick={() => (showResults = false)}>{m.sing_result_close()}</button>
 			</div>
 		</section>
@@ -1088,13 +1226,53 @@
 		color: var(--danger);
 	}
 
+	/* The mic light swells with what it hears. */
 	.message i {
 		display: inline-block;
 		width: 8px;
 		height: 8px;
-		margin-right: 0.4rem;
+		margin-right: 0.6rem;
 		border-radius: 50%;
 		background: var(--off);
+		box-shadow: 0 0 0 calc(var(--level, 0) * 6px) color-mix(in srgb, var(--off) 30%, transparent);
+		transition: box-shadow 0.08s linear;
+	}
+
+	.mic-test {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) 4.5rem;
+		align-items: center;
+		gap: 0.75rem;
+	}
+
+	.mic-test .btn {
+		min-height: 36px;
+	}
+
+	.mic-test output {
+		font-size: 1.125rem;
+		font-weight: 800;
+		color: var(--text);
+	}
+
+	.mic-test small {
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+
+	.meter {
+		height: 8px;
+		overflow: hidden;
+		border-radius: var(--radius-full);
+		background: var(--surface-2);
+	}
+
+	.meter div {
+		height: 100%;
+		border-radius: inherit;
+		background: var(--in-tune);
+		transition: width 0.08s linear;
 	}
 
 	button {

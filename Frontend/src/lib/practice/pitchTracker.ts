@@ -31,7 +31,7 @@ export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}, options: Mic
 			tracker?.stop();
 			if (!deps.getUserMedia && !hasMediaDevices()) throw new MicError('unavailable');
 			const mic = new MicTracker(
-				({ timeMs, frequency, confidence }) => onFrame({ timeMs, frequency, confidence }),
+				({ timeMs, frequency, confidence, level }) => onFrame({ timeMs, frequency, confidence, level }),
 				deps,
 				options
 			);

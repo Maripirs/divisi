@@ -985,5 +985,15 @@
 	"sing_count_in": "Count-in",
 	"sing_count_in_off": "Off",
 	"sing_count_in_start": "At the start",
-	"sing_count_in_always": "Always"
+	"sing_count_in_always": "Always",
+	"sing_mic": "Microphone",
+	"sing_mic_test": "Test microphone",
+	"sing_mic_test_stop": "Stop test",
+	"sing_mic_test_hint": "Sing a note: the bar should move and the note's name appear.",
+	"sing_mic_level": "Microphone level",
+	"sing_mic_quiet": "I can't hear you. Sing louder or move closer.",
+	"sing_mic_dead": "No sound from the microphone. Pause and try again.",
+	"sing_trail_late": "Your trail lands about {ms} ms late.",
+	"sing_trail_early": "Your trail lands about {ms} ms early.",
+	"sing_trail_fix": "Fix timing"
 }

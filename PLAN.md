@@ -246,7 +246,12 @@ on pause and in the results.
 - `practice/game/`: `timeLane.ts` (re-spaces the engine's one-system layout so
   x follows time and the scroll is steady), `pitchTrail.ts` (sung pitch to
   staff position in the key), `stage.ts` (canvases), `gameScore.ts`,
-  `practiceLoop.ts`, `countIn.ts`, `heldMic.ts`, `gamePart.ts`. Tests alongside.
+  `practiceLoop.ts`, `countIn.ts`, `heldMic.ts`, `gamePart.ts`, `timing.ts`
+  (measures from the singing how late the trail lies). Tests alongside.
+- The mic: automatic gain is off, so phones are quiet. `MicTracker` uses a
+  lower silence level and a looser YIN threshold (`VOICE_YIN`), cuts rumble
+  under 75 Hz, and resumes a suspended context (iOS). The game says so when no
+  voice, or no sound at all, comes in, and Practice Setup has a mic test.
 - Scoring is still `SingAlongController` + `NoteScorer`; ties now count at
   their full length here (`buildStepSequence`'s `joinTies`).
 - Covers S4 (trail) and S5 (summary, drilling misses) below. `practice/pitchLine.ts`
@@ -257,7 +262,10 @@ on pause and in the results.
 - [ ] Human: sing-test on a phone and on iOS Safari; does the trail land on
       time (Settings, Trail timing)?
 - [ ] Human: keep, or remove, Pitch mode's Sing along on the piece page.
-- [ ] Automatic calibration (S6).
+- [ ] Human: without headphones, does the lower silence level pick up the
+      other parts from the speaker?
+- [ ] Automatic calibration (S6): the game offers a one-tap fix after a run;
+      the piece page has nothing yet.
 
 ### Sing-along scoring [ ] (designed 2026-12-18; S1-S3 done)
 

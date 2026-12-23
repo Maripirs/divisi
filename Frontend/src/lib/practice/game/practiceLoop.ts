@@ -57,6 +57,8 @@ export function suggestLoop(
 	notes: ReadonlyMap<number, JudgedNote>
 ): BarRange | null {
 	const trouble = new Array<number>(barStarts.length).fill(0);
+	// With nothing sung at all, the misses say nothing about the bars.
+	if (![...notes.values()].some((note) => note.grade !== 'skip' && note.hint !== 'silent')) return null;
 	let missed = false;
 	for (const [step, { grade }] of notes) {
 		if (!steps[step]) continue;

@@ -48,7 +48,7 @@ describe('micPitchTracker', () => {
 		await tracker.start((f) => frames.push(f));
 		mic.frame(16);
 		expect(frames).toHaveLength(1);
-		expect(Object.keys(frames[0]).sort()).toEqual(['confidence', 'frequency', 'timeMs']);
+		expect(Object.keys(frames[0]).sort()).toEqual(['confidence', 'frequency', 'level', 'timeMs']);
 		expect(frames[0].timeMs).toBe(16);
 		expect(frames[0].frequency).toBeCloseTo(440, 0);
 		tracker.stop();

@@ -31,6 +31,8 @@ export interface MicReading {
 	noteName: string | null;
 	/** Signed offset from that note, negative = flat, in [-50, 50]. */
 	cents: number | null;
+	/** Loudness of the frame after the rumble filter: RMS, full scale 1. */
+	level: number;
 }
 
 export interface MicTrack {
@@ -43,6 +45,13 @@ export interface MicStream {
 	getTracks(): MicTrack[];
 }
 export interface MicSourceNode {
+	connect(destination: MicAnalyserNode | MicFilterNode): unknown;
+	disconnect(): void;
+}
+/** A filter between the mic and the analyser. */
+export interface MicFilterNode {
+	type: string;
+	readonly frequency: { value: number };
 	connect(destination: MicAnalyserNode): unknown;
 	disconnect(): void;
 }
@@ -55,6 +64,11 @@ export interface MicAudioContext {
 	readonly sampleRate: number;
 	createMediaStreamSource(stream: MicStream): MicSourceNode;
 	createAnalyser(): MicAnalyserNode;
+	createBiquadFilter?(): MicFilterNode;
+	/** iOS may start a context 'suspended', and stops it ('interrupted') for
+	 * a call or a change of audio route. */
+	readonly state?: string;
+	resume?(): Promise<void>;
 	close(): Promise<void>;
 }
 
@@ -81,6 +95,17 @@ export interface MicTrackerOptions {
 	 * suppression and auto gain stay off either way: both wreck pitch. */
 	echoCancellation?: boolean;
 }
+
+/** What a sung frame needs from the detector. Automatic gain is off, so a
+ * phone's mic is quiet: soft singing at arm's length sits well under the
+ * detector's own 0.01 silence level. YIN itself turns noise away. The looser
+ * threshold keeps a voice in cabin or street noise, and matches the 0.8
+ * confidence the sessions ask for. */
+export const VOICE_YIN = { threshold: 0.2, silenceRms: 0.002 } as const;
+/** Rumble below any singer (engines, handling, wind) is cut before detection. */
+export const RUMBLE_CUTOFF_HZ = 75;
+/** How often a context that is not running is asked to resume. */
+const RESUME_EVERY_MS = 500;
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -109,6 +134,8 @@ export class MicTracker {
 	private context: MicAudioContext | null = null;
 	private ownsContext = false;
 	private source: MicSourceNode | null = null;
+	private filter: MicFilterNode | null = null;
+	private lastResumeMs = -Infinity;
 	private analyser: MicAnalyserNode | null = null;
 	private frameId: number | null = null;
 	private samples: Float32Array<ArrayBuffer> | null = null;
@@ -126,7 +153,7 @@ export class MicTracker {
 		this.deps = { ...browserDeps(), ...deps };
 		this.frameSize = options.frameSize ?? 2048;
 		this.a4 = options.a4 ?? DEFAULT_A4_HZ;
-		this.yin = options.yin ?? {};
+		this.yin = { ...VOICE_YIN, ...options.yin };
 		this.echoCancellation = options.echoCancellation ?? false;
 	}
 
@@ -169,7 +196,14 @@ export class MicTracker {
 		this.analyser = this.context.createAnalyser();
 		this.analyser.fftSize = this.frameSize;
 		this.source = this.context.createMediaStreamSource(stream);
-		this.source.connect(this.analyser);
+		this.filter = this.context.createBiquadFilter?.() ?? null;
+		if (this.filter) {
+			this.filter.type = 'highpass';
+			this.filter.frequency.value = RUMBLE_CUTOFF_HZ;
+			this.source.connect(this.filter);
+			this.filter.connect(this.analyser);
+		} else this.source.connect(this.analyser);
+		this.lastResumeMs = -Infinity;
 		this.samples = new Float32Array(this.frameSize);
 		this.scratch = new Float32Array(yinLagRange(this.frameSize, this.context.sampleRate, this.yin).maxLag + 1);
 		this.frameId = this.deps.requestFrame(this.tick);
@@ -181,10 +215,12 @@ export class MicTracker {
 		if (this.frameId !== null) this.deps.cancelFrame(this.frameId);
 		this.frameId = null;
 		this.source?.disconnect();
+		this.filter?.disconnect();
 		this.analyser?.disconnect();
 		for (const track of this.stream?.getTracks() ?? []) track.stop();
 		if (this.ownsContext) void this.context?.close().catch(() => {});
 		this.source = null;
+		this.filter = null;
 		this.analyser = null;
 		this.stream = null;
 		this.context = null;
@@ -194,7 +230,15 @@ export class MicTracker {
 
 	private readonly tick = (timeMs: number): void => {
 		if (!this.analyser || !this.samples || !this.context) return;
+		const { state } = this.context;
+		if (state !== undefined && state !== 'running' && timeMs - this.lastResumeMs >= RESUME_EVERY_MS) {
+			this.lastResumeMs = timeMs;
+			void this.context.resume?.().catch(() => {});
+		}
 		this.analyser.getFloatTimeDomainData(this.samples);
+		let energy = 0;
+		for (const sample of this.samples) energy += sample * sample;
+		const level = Math.sqrt(energy / this.samples.length);
 		const detection = detectPitch(this.samples, this.context.sampleRate, {
 			...this.yin,
 			buffer: this.scratch
@@ -207,10 +251,11 @@ export class MicTracker {
 				confidence: detection.confidence,
 				midi,
 				noteName: midiNoteName(midi),
-				cents
+				cents,
+				level
 			});
 		} else {
-			this.onReading({ timeMs, frequency: null, confidence: 0, midi: null, noteName: null, cents: null });
+			this.onReading({ timeMs, frequency: null, confidence: 0, midi: null, noteName: null, cents: null, level });
 		}
 		// The callback may have stopped the tracker.
 		if (this.frameId !== null) this.frameId = this.deps.requestFrame(this.tick);

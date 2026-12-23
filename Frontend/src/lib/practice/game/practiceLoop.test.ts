@@ -20,6 +20,8 @@ describe('practice loop', () => {
 	it('suggests nothing when nothing was missed', () => {
 		expect(suggestLoop(bars, steps, new Map())).toBeNull();
 		expect(suggestLoop(bars, steps, sung({ 2: 'close' }))).toBeNull();
+		const silent = new Map<number, JudgedNote>(steps.map((_, i) => [i, { grade: 'miss', hint: 'silent' }]));
+		expect(suggestLoop(bars, steps, silent)).toBeNull();
 	});
 
 	it('gives a single bad bar a bar of run-up', () => {
