@@ -100,10 +100,15 @@ export interface StageCanvases {
 	front: HTMLCanvasElement;
 }
 
+/** About one cycle of a slow vibrato. */
+export const VIBRATO_MS = 180;
+
 export interface TrailSettings {
 	toleranceCents: number;
 	closeCents: number;
 	anyOctave: boolean;
+	/** How far back a vibrato is averaged. */
+	vibratoWholes: number;
 }
 
 export class GameStage {
@@ -127,6 +132,7 @@ export class GameStage {
 	#wholes = 0;
 	#trail: TrailPoint[] = [];
 	#lastVoiced: TrailPoint | null = null;
+	#recent: { step: number; wholes: number; cents: number }[] = [];
 	#cursor = 0;
 	#loop: { from: number; to: number } | null = null;
 	#grades = new Map<number, Grade>();
@@ -262,7 +268,14 @@ export class GameStage {
 		const place = placePitch(midi, part.heads[this.#cursor], part.fifths[this.#cursor], settings.anyOctave);
 		if (!place) return;
 		const target = part.heads[this.#cursor][place.target];
-		const cents = Math.abs(place.cents);
+		// As the scorer hears it: a vibrato counts by its centre. Only what was
+		// sung on this note so far is known, so a reading in tune as it is counts too.
+		const recent = this.#recent;
+		if (recent.length > 0 && (recent[0].step !== this.#cursor || recent[recent.length - 1].wholes > wholes)) recent.length = 0;
+		recent.push({ step: this.#cursor, wholes, cents: place.cents });
+		while (recent[0].wholes < wholes - settings.vibratoWholes) recent.shift();
+		const centre = recent.reduce((sum, one) => sum + one.cents, 0) / recent.length;
+		const cents = Math.min(Math.abs(place.cents), Math.abs(centre));
 		const last = this.#lastVoiced;
 		const lastPosition = last ? part.heads[last.step][last.head].position + last.offset : 0;
 		const point: TrailPoint = {

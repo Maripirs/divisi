@@ -995,5 +995,7 @@
 	"sing_mic_dead": "No llega sonido del micrófono. Pausa y prueba otra vez.",
 	"sing_trail_late": "Tu línea llega unos {ms} ms tarde.",
 	"sing_trail_early": "Tu línea llega unos {ms} ms antes.",
-	"sing_trail_fix": "Corregir"
+	"sing_trail_fix": "Corregir",
+	"sing_result_low": "Tus notas casi afinadas quedaron un poco bajas.",
+	"sing_result_high": "Tus notas casi afinadas quedaron un poco altas."
 }

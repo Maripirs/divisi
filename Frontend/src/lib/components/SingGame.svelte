@@ -14,6 +14,7 @@
 	import { buildGamePart, partChoices, type GamePart } from '$lib/practice/game/gamePart';
 	import {
 		judge,
+		leaning,
 		loadBest,
 		saveBest,
 		totalsOf,
@@ -26,7 +27,7 @@
 	import { midiNoteName } from '$lib/practice/micTracker';
 	import { DEFAULT_PITCH_SESSION_SETTINGS, type PitchFrame } from '$lib/practice/pitchSession';
 	import { HeldMic } from '$lib/practice/game/heldMic';
-	import { GameStage, stageColors } from '$lib/practice/game/stage';
+	import { GameStage, stageColors, VIBRATO_MS } from '$lib/practice/game/stage';
 	import { micErrorKind, type PitchTrackerFactory } from '$lib/practice/pitchMode';
 	import { DEFAULT_OUTPUT_LATENCY_MS, estimateLatencyMs, SingAlongController, type SingAlongPlayer } from '$lib/practice/singAlong';
 	import { resolvedTheme, VERDICT_INKS } from '$lib/theme';
@@ -142,6 +143,7 @@
 	/** What the counters show: the loop's own notes while one is on. */
 	let shown = $derived(loop ? totalsOf(looped) : totals);
 	let anySung = $derived([...notes.values()].some((note) => note.grade !== 'skip' && note.hint !== 'silent'));
+	let leans = $derived(leaning(notes));
 	let suggestion = $derived(part ? suggestLoop(barStarts, part.steps, notes) : null);
 	let progress = $state(0);
 	let settingsOpen = $state(false);
@@ -199,6 +201,7 @@
 					stage?.addReading(reading, {
 						toleranceCents: STRICTNESS[settings.strictness].toleranceCents,
 						closeCents: STRICTNESS[settings.strictness].amberCents,
+						vibratoWholes: (VIBRATO_MS * player.tempoBPM) / player.baseBPM / (part?.msPerWholeNote ?? 2000),
 						anyOctave: settings.anyOctave
 					});
 				},
@@ -514,7 +517,7 @@
 		unheard = null;
 		missing = { ms: 0, at: 0, level: 0 };
 		lateMs = null;
-		controller.setSettings({ ...STRICTNESS[settings.strictness], anyOctave: settings.anyOctave });
+		controller.setSettings({ ...STRICTNESS[settings.strictness], anyOctave: settings.anyOctave, vibratoMs: VIBRATO_MS });
 		void keepAwake();
 		await controller.start();
 	}
@@ -992,6 +995,7 @@
 				<li class="miss"><strong>{totals.counts.miss}</strong>{m.sing_grade_miss()}</li>
 			</ul>
 			<p>{m.sing_result_streak({ count: totals.bestStreak })}</p>
+			{#if leans}<p>{leans === 'low' ? m.sing_result_low() : m.sing_result_high()}</p>{/if}
 			<div class="choices">
 				{#if totals.stars === 0 && !anySung}
 					<p>{m.sing_mic_quiet()}</p>

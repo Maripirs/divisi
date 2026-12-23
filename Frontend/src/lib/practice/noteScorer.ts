@@ -78,6 +78,9 @@ export interface NoteScorerSettings {
 	minFrames: number;
 	/** Below this window length (ms), the note is unscored. */
 	minWindowMs: number;
+	/** Pitch is averaged over this long (ms) before it is judged, about one
+	 * vibrato cycle, since a listener hears a vibrato's centre. 0: not at all. */
+	vibratoMs: number;
 }
 
 export const DEFAULT_NOTE_SCORER_SETTINGS: Readonly<NoteScorerSettings> = {
@@ -92,7 +95,8 @@ export const DEFAULT_NOTE_SCORER_SETTINGS: Readonly<NoteScorerSettings> = {
 	amberCoverage: 0.3,
 	amberMinVoiced: 0.5,
 	minFrames: 3,
-	minWindowMs: 80
+	minWindowMs: 80,
+	vibratoMs: 0
 };
 
 export type NoteVerdict = 'green' | 'amber' | 'red' | 'unscored';
@@ -263,6 +267,27 @@ export class NoteScorer<Id = string> {
 	}
 }
 
+/** Semitones: further than this from a reading, a neighbour is another note or a
+ * detector slip, not vibrato. */
+const VIBRATO_REACH = 2;
+
+/** Averages each reading with the ones up to `reach` frames either side. */
+function steady(sung: readonly number[], reach: number): readonly number[] {
+	if (reach < 1) return sung;
+	return sung.map((midi, i) => {
+		let sum = 0;
+		let count = 0;
+		// Shorter near the ends, so both sides always weigh the same.
+		const side = Math.min(reach, i, sung.length - 1 - i);
+		for (let j = i - side; j <= i + side; j++) {
+			if (Math.abs(sung[j] - midi) > VIBRATO_REACH) continue;
+			sum += sung[j];
+			count++;
+		}
+		return sum / count;
+	});
+}
+
 /** Scores every pitched note against a finished stream of frames (in time
  * order). Results are in start order; rests have none. */
 export function scoreNotes<Id>(
@@ -285,13 +310,14 @@ function judgeNote<Id>(
 	index: number,
 	note: TimedNote<Id>,
 	frameCount: number,
-	sung: readonly number[],
+	raw: readonly number[],
 	windowMs: number,
 	s: NoteScorerSettings
 ): NoteScore<Id> {
 	if (windowMs < s.minWindowMs || frameCount < s.minFrames) {
 		return { index, note, verdict: 'unscored', medianCents: null, coverage: 0, voicedFraction: 0, targetMidi: null, frameCount };
 	}
+	const sung = steady(raw, Math.round((s.vibratoMs / 2) * (frameCount / windowMs)));
 	const voicedFraction = sung.length / frameCount;
 	if (sung.length === 0) {
 		return { index, note, verdict: 'red', medianCents: null, coverage: 0, voicedFraction: 0, targetMidi: null, frameCount };

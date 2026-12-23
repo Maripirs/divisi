@@ -995,5 +995,7 @@
 	"sing_mic_dead": "No sound from the microphone. Pause and try again.",
 	"sing_trail_late": "Your trail lands about {ms} ms late.",
 	"sing_trail_early": "Your trail lands about {ms} ms early.",
-	"sing_trail_fix": "Fix timing"
+	"sing_trail_fix": "Fix timing",
+	"sing_result_low": "Your close notes were mostly a little low.",
+	"sing_result_high": "Your close notes were mostly a little high."
 }

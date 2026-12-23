@@ -269,3 +269,26 @@ describe('NoteScorer: incremental', () => {
 		expect(scorer.finalizeUntil(2000)).toEqual([]);
 	});
 });
+
+describe('scoreNotes: vibrato', () => {
+	const wobble = (centre: number, cents: number) => (t: number) => sung(t, centre + (cents / 100) * Math.sin((2 * Math.PI * 5.5 * t) / 1000));
+	const settings = { toleranceCents: 35, amberCents: 60, vibratoMs: 180 };
+
+	it('judges a wide vibrato by its centre', () => {
+		expect(scoreOne(note(0, 1000, C4), wobble(C4, 70), { ...settings, vibratoMs: 0 }).verdict).toBe('amber');
+		const r = scoreOne(note(0, 1000, C4), wobble(C4, 70), settings);
+		expect(r.verdict).toBe('green');
+		expect(Math.abs(r.medianCents!)).toBeLessThan(8);
+	});
+
+	it('still hears a vibrato around the wrong pitch', () => {
+		expect(scoreOne(note(0, 1000, C4), wobble(C4 - 0.5, 50), settings).verdict).toBe('amber');
+		expect(scoreOne(note(0, 1000, C4), wobble(C4 + 1, 70), settings).verdict).toBe('red');
+	});
+
+	it('does not blend a detector slip or another note into the pitch', () => {
+		const r = scoreOne(note(0, 1000, C4), (t) => sung(t, Math.round(t / FRAME_MS) % 7 === 0 ? C4 - 12 : C4), settings);
+		expect(r.verdict).toBe('green');
+		expect(r.medianCents).toBeCloseTo(0, 6);
+	});
+});

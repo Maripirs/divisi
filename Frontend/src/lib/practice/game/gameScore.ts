@@ -82,6 +82,20 @@ export function totalsOf(notes: ReadonlyMap<number, JudgedNote>): GameTotals {
 	return { points, streak, bestStreak, multiplier: multiplierFor(streak), judged, counts, accuracy, stars };
 }
 
+const MIN_LEANING = 4;
+const LEANING_SHARE = 0.75;
+
+/** Whether the notes that were nearly right lie mostly on one side of the
+ * pitch. Misses are left out: a wrong note is not a flat one. */
+export function leaning(notes: ReadonlyMap<number, JudgedNote>): 'low' | 'high' | null {
+	const close = [...notes.values()].filter((note) => note.grade === 'close');
+	for (const side of ['low', 'high'] as const) {
+		const count = close.filter((note) => note.hint === side).length;
+		if (count >= MIN_LEANING && count >= close.length * LEANING_SHARE) return side;
+	}
+	return null;
+}
+
 export interface BestResult {
 	readonly points: number;
 	readonly accuracy: number;
