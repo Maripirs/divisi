@@ -50,6 +50,8 @@
 		initialTempo?: number;
 		/** The mixer part (or its base voice) to start on. */
 		initialPart?: string | null;
+		/** Where to start, whole notes: the bar it is in. */
+		initialWholes?: number;
 		onBack?: () => void;
 		/** Where the music font is, for a host that serves its own copy. */
 		fontUrl?: string;
@@ -61,7 +63,7 @@
 		moreSettings?: Snippet;
 	}
 
-	let { pieceId, title, parsed, player, createTracker, baseTempo, initialTempo, initialPart = null, onBack, fontUrl, micHelp, listeningLabel, moreSettings }: Props = $props();
+	let { pieceId, title, parsed, player, createTracker, baseTempo, initialTempo, initialPart = null, initialWholes = 0, onBack, fontUrl, micHelp, listeningLabel, moreSettings }: Props = $props();
 
 	const SETTINGS_KEY = 'divisi:sing-settings';
 	const STRICTNESS = {
@@ -292,6 +294,7 @@
 				stage.setZoom(settings.zoom);
 				stage.resize(stageEl.clientWidth, stageEl.clientHeight);
 				loadPart();
+				goTo(stage.barStart(initialWholes));
 				observer.observe(stageEl);
 				ready = true;
 				frame = requestAnimationFrame(tick);

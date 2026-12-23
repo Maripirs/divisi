@@ -34,6 +34,9 @@
 	let destroyed = false;
 
 	const code = page.url.searchParams.get('code');
+	// Pitch mode on the piece page sends the part and place practised there.
+	const askedPart = page.url.searchParams.get('part');
+	const askedWholes = Number(page.url.searchParams.get('at')) || 0;
 	const pieceHref = $derived(lh(`/piece/${encodeURIComponent(data.id)}${code ? `?code=${encodeURIComponent(code)}` : ''}`));
 
 	onMount(() => void load());
@@ -85,7 +88,7 @@
 			// Start on the part and tempo they practise on the piece page.
 			const stored = loadPersistedSettings(found.piece.id);
 			initialTempo = stored.tempoBpm;
-			initialPart = stored.subPart ?? stored.voicePart ?? get(playerDefaults).voicePart;
+			initialPart = askedPart ?? stored.subPart ?? stored.voicePart ?? get(playerDefaults).voicePart;
 			parsed = music;
 			player = made;
 			status = 'ready';
@@ -107,6 +110,7 @@
 		{baseTempo}
 		{initialTempo}
 		{initialPart}
+		initialWholes={askedWholes}
 		createTracker={() => micPitchTracker()}
 		onBack={() => void goto(pieceHref)}
 	/>

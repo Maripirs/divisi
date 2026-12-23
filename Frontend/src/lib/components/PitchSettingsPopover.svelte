@@ -1,24 +1,19 @@
 <script lang="ts">
 	// Pitch mode's settings, behind one button in the bottom dock so the dock
-	// stays a single slim row: the Sing along / Wait for note choice, what the
-	// chosen one does, the tolerance, the hold (Wait for note only) and any
-	// octave. The popover opens above the dock; a tap outside or Escape (the
+	// stays a single slim row: what the mode does, the tolerance, the hold and
+	// any octave. The popover opens above the dock; a tap outside or Escape (the
 	// page's key handler, via `open`) closes it. Deliberately not positioned
 	// itself: the popover places itself against the dock.
 	import { m } from '$lib/paraglide/messages';
 	import type { PitchSessionSettings } from '$lib/practice/pitchSession';
 
-	type SubMode = 'sing' | 'wait';
-
 	interface Props {
 		open?: boolean;
-		subMode: SubMode;
-		onSubMode: (sub: SubMode) => void;
 		settings: PitchSessionSettings;
 		onSettings: (settings: Partial<PitchSessionSettings>) => void;
 	}
 
-	let { open = $bindable(false), subMode, onSubMode, settings, onSettings }: Props = $props();
+	let { open = $bindable(false), settings, onSettings }: Props = $props();
 
 	function numberInput(e: Event): number | null {
 		const value = Number((e.target as HTMLInputElement).value);
@@ -48,15 +43,7 @@
 	<button type="button" class="settings-backdrop" tabindex="-1" aria-label={m.piece_pitch_settings_close()} onclick={() => (open = false)}
 	></button>
 	<div class="settings-pop" role="dialog" aria-label={m.piece_pitch_settings()}>
-		<div class="segmented" role="group" aria-label={m.piece_pitch_submode()}>
-			<button type="button" class:active={subMode === 'sing'} aria-pressed={subMode === 'sing'} onclick={() => onSubMode('sing')}>
-				{m.piece_pitch_sing_along()}
-			</button>
-			<button type="button" class:active={subMode === 'wait'} aria-pressed={subMode === 'wait'} onclick={() => onSubMode('wait')}>
-				{m.piece_pitch_wait()}
-			</button>
-		</div>
-		<p class="settings-about">{subMode === 'sing' ? m.piece_sing_intro() : m.piece_pitch_mic_intro()}</p>
+		<p class="settings-about">{m.piece_pitch_mic_intro()}</p>
 		<label>
 			{m.piece_pitch_tolerance()}
 			<input
@@ -71,22 +58,20 @@
 				}}
 			/>
 		</label>
-		{#if subMode === 'wait'}
-			<label>
-				{m.piece_pitch_hold()}
-				<input
-					type="number"
-					min="50"
-					max="3000"
-					step="50"
-					value={settings.holdMs}
-					onchange={(e) => {
-						const v = numberInput(e);
-						if (v !== null) onSettings({ holdMs: v });
-					}}
-				/>
-			</label>
-		{/if}
+		<label>
+			{m.piece_pitch_hold()}
+			<input
+				type="number"
+				min="50"
+				max="3000"
+				step="50"
+				value={settings.holdMs}
+				onchange={(e) => {
+					const v = numberInput(e);
+					if (v !== null) onSettings({ holdMs: v });
+				}}
+			/>
+		</label>
 		<label class="settings-check">
 			<input
 				type="checkbox"
@@ -157,34 +142,6 @@
 		z-index: 4;
 		font-size: 0.8125rem;
 		color: var(--text);
-	}
-
-	.segmented {
-		display: flex;
-		gap: 2px;
-		padding: 3px;
-		background: var(--surface-2);
-		border-radius: var(--radius-full);
-	}
-
-	.segmented button {
-		flex: 1;
-		min-height: 40px;
-		border: none;
-		background: transparent;
-		color: var(--text-muted);
-		padding: 0.4rem 0.5rem;
-		border-radius: var(--radius-full);
-		font: inherit;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		white-space: nowrap;
-		cursor: pointer;
-	}
-
-	.segmented button.active {
-		background: var(--accent);
-		color: var(--accent-contrast);
 	}
 
 	.settings-about {
