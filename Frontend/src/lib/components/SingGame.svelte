@@ -6,6 +6,8 @@
 	// parsed piece and a player, so any page can host it.
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 	import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from '$lib/audio/tempo';
+	import { clampZoom, pinchZoom } from '$lib/actions/pinchZoom';
+	import ScoreZoomControls from '$lib/components/score/ScoreZoomControls.svelte';
 	import type { MixPart, ParsedMIDI } from '$lib/midi/types';
 	import { m } from '$lib/paraglide/messages';
 	import { CountInPlayer, countInBeats } from '$lib/practice/game/countIn';
@@ -68,16 +70,21 @@
 		hard: { toleranceCents: 20, amberCents: 40 }
 	} as const;
 	type Strictness = keyof typeof STRICTNESS;
+	const COUNT_INS = ['off', 'start', 'always'] as const;
+	type CountInWhen = (typeof COUNT_INS)[number];
 
 	interface Settings {
 		guide: number;
 		others: number;
 		strictness: Strictness;
+		/** When a bar is counted in: never, only from the top, or every time. */
+		countIn: CountInWhen;
 		anyOctave: boolean;
 		/** Extra delay on top of the estimated latency, ms. */
 		timingMs: number;
+		zoom: number;
 	}
-	const DEFAULTS: Settings = { guide: 0, others: 0.6, strictness: 'normal', anyOctave: true, timingMs: 0 };
+	const DEFAULTS: Settings = { guide: 0, others: 0.6, strictness: 'normal', countIn: 'start', anyOctave: true, timingMs: 0, zoom: 1 };
 
 	function storedSettings(): Settings {
 		try {
@@ -88,8 +95,10 @@
 				guide: number(stored.guide, 0, 1, DEFAULTS.guide),
 				others: number(stored.others, 0, 1, DEFAULTS.others),
 				strictness: stored.strictness in STRICTNESS ? stored.strictness : DEFAULTS.strictness,
+				countIn: COUNT_INS.includes(stored.countIn) ? stored.countIn : DEFAULTS.countIn,
 				anyOctave: typeof stored.anyOctave === 'boolean' ? stored.anyOctave : DEFAULTS.anyOctave,
-				timingMs: number(stored.timingMs, -200, 400, DEFAULTS.timingMs)
+				timingMs: number(stored.timingMs, -200, 400, DEFAULTS.timingMs),
+				zoom: clampZoom(number(stored.zoom, 0, 10, DEFAULTS.zoom))
 			};
 		} catch {
 			return DEFAULTS;
@@ -162,7 +171,8 @@
 				player,
 				() => {
 					const { beats, beatWholes } = countInBeats({ beats: parsed.timeSignature.numerator, beatType: parsed.timeSignature.denominator });
-					return { beats, beatMs: beatWholes * (part?.msPerWholeNote ?? 2000) * (player.baseBPM / player.tempoBPM) };
+					const counts = settings.countIn === 'always' || (settings.countIn === 'start' && runStart <= 1e-6);
+					return { beats: counts ? beats : 0, beatMs: beatWholes * (part?.msPerWholeNote ?? 2000) * (player.baseBPM / player.tempoBPM) };
 				},
 				(index, beats) => {
 					beat = { left: beats - index };
@@ -279,6 +289,7 @@
 				const made = await GameStage.create(engine, { back, score, front }, stageColors($resolvedTheme), fontUrl);
 				if (destroyed) return;
 				stage = made;
+				stage.setZoom(settings.zoom);
 				stage.resize(stageEl.clientWidth, stageEl.clientHeight);
 				loadPart();
 				observer.observe(stageEl);
@@ -333,6 +344,13 @@
 		} catch {
 			// Private browsing: settings last for this visit.
 		}
+	}
+
+	/** Zooming leaves a run going: only the notes' size changes. */
+	function setZoom(zoom: number) {
+		drag = null;
+		setSettings({ zoom });
+		stage?.setZoom(zoom);
 	}
 
 	function stepTempo(delta: number) {
@@ -456,6 +474,11 @@
 	let drag: { id: number; x: number; y: number; wholes: number; moved: boolean } | null = null;
 	function pointerDown(event: PointerEvent) {
 		if (event.button !== 0 || !ready) return;
+		// A second finger is a pinch, not a drag.
+		if (!event.isPrimary) {
+			drag = null;
+			return;
+		}
 		drag = { id: event.pointerId, x: event.clientX, y: event.clientY, wholes: currentWholes(), moved: false };
 		stageEl.setPointerCapture(event.pointerId);
 	}
@@ -569,10 +592,12 @@
 		</div>
 	</header>
 
+	<div class="stage-box">
 	<!-- The keyboard does the same from the buttons below; the stage adds
 	     dragging and tapping notes. -->
 	<div
 		class="stage"
+		use:pinchZoom={{ zoom: settings.zoom, onZoom: setZoom }}
 		bind:this={stageEl}
 		role="img"
 		aria-label={m.sing_stage()}
@@ -596,6 +621,10 @@
 		{:else if !ready}
 			<p class="notice">{m.piece_loading_score()}</p>
 		{/if}
+	</div>
+	{#if ready}
+		<div class="zoom score-tokens"><ScoreZoomControls bind:zoom={() => settings.zoom, setZoom} /></div>
+	{/if}
 	</div>
 
 	<footer>
@@ -750,6 +779,22 @@
 				{/each}
 			</section>
 			<section>
+				<h3 id="sing-count-in">{m.sing_count_in()}</h3>
+				<div class="segmented" role="group" aria-labelledby="sing-count-in">
+					{#each [['off', m.sing_count_in_off()], ['start', m.sing_count_in_start()], ['always', m.sing_count_in_always()]] as [value, label] (value)}
+						<button
+							type="button"
+							class:active={settings.countIn === value}
+							aria-pressed={settings.countIn === value}
+							onclick={() => {
+								pause();
+								setSettings({ countIn: value as CountInWhen });
+							}}>{label}</button
+						>
+					{/each}
+				</div>
+			</section>
+			<section>
 				<h3 id="sing-strict">{m.sing_strictness()}</h3>
 				<div class="segmented" role="group" aria-labelledby="sing-strict">
 					{#each [['easy', m.sing_strict_easy()], ['normal', m.sing_strict_normal()], ['hard', m.sing_strict_hard()]] as [value, label] (value)}
@@ -842,6 +887,9 @@
 		color: var(--text);
 		overflow: hidden;
 		overscroll-behavior: none;
+		/* Nothing here scrolls but the drawer and results: a drag on the bars
+		   would otherwise move the page around the game. */
+		touch-action: none;
 	}
 
 	header,
@@ -938,10 +986,21 @@
 		vertical-align: 0.15em;
 	}
 
-	.stage {
+	.stage-box {
 		position: relative;
 		flex: 1;
 		min-height: 0;
+	}
+
+	.zoom {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+	}
+
+	.stage {
+		position: relative;
+		height: 100%;
 		background: var(--surface);
 		cursor: grab;
 		touch-action: none;
@@ -1175,6 +1234,12 @@
 		border: 0;
 		background: rgba(10, 10, 20, 0.35);
 		cursor: default;
+	}
+
+	.drawer,
+	.results {
+		overscroll-behavior: contain;
+		touch-action: pan-y;
 	}
 
 	.drawer {

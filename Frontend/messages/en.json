@@ -981,5 +981,9 @@
 	"sing_round": "Round {round}: {percent} in tune",
 	"sing_suggest": "Most misses: {bars}.",
 	"sing_loop_them": "Practice in a loop",
-	"sing_result_loop": "Loop {bars}"
+	"sing_result_loop": "Loop {bars}",
+	"sing_count_in": "Count-in",
+	"sing_count_in_off": "Off",
+	"sing_count_in_start": "At the start",
+	"sing_count_in_always": "Always"
 }

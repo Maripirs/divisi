@@ -122,6 +122,7 @@ export class GameStage {
 	#width = 0;
 	#height = 0;
 	#ratio = 1;
+	#zoom = 1;
 	#offsetY = 0;
 	#wholes = 0;
 	#trail: TrailPoint[] = [];
@@ -146,7 +147,9 @@ export class GameStage {
 
 	/** Where the playhead stands, px from the stage's left edge. */
 	get playheadX(): number {
-		return Math.round(Math.min(this.#width * 0.4, 340));
+		// Zoomed in, the pinned clef and key need room, and the trail some more.
+		const clear = Math.min((this.#layout?.staffSpacePx ?? 0) * 8.5, this.#width * 0.62);
+		return Math.round(Math.max(clear, Math.min(this.#width * 0.4, 340)));
 	}
 
 	/** Repaints in another theme, keeping the trail and grades. */
@@ -161,6 +164,14 @@ export class GameStage {
 	setPart(part: GamePart): void {
 		this.#part = part;
 		this.clear();
+		this.#relayout();
+	}
+
+	/** Notes this many times their fitted size; the playhead stays put. */
+	setZoom(zoom: number): void {
+		if (zoom === this.#zoom) return;
+		this.#zoom = zoom;
+		this.#sparks = [];
 		this.#relayout();
 	}
 
@@ -184,7 +195,7 @@ export class GameStage {
 		// size that fills the stage's height.
 		const trial = plan(10);
 		const limit = this.#width < 600 ? 15 : 18;
-		const ss = Math.max(7, Math.min(limit, (10 * this.#height * 0.92) / trial.height));
+		const ss = Math.max(7, Math.min(limit, (10 * this.#height * 0.92) / trial.height)) * this.#zoom;
 		const engraved = plan(ss);
 		const lane = buildTimeLane(engraved, part.score, part.onsets);
 		this.#lane = lane;

@@ -981,5 +981,9 @@
 	"sing_round": "Vuelta {round}: {percent} afinado",
 	"sing_suggest": "Más fallos: {bars}.",
 	"sing_loop_them": "Practicar en bucle",
-	"sing_result_loop": "Repetir {bars}"
+	"sing_result_loop": "Repetir {bars}",
+	"sing_count_in": "Cuenta previa",
+	"sing_count_in_off": "No",
+	"sing_count_in_start": "Al principio",
+	"sing_count_in_always": "Siempre"
 }

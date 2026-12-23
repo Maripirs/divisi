@@ -169,6 +169,14 @@ describe('count-in', () => {
 		expect(counted.leadMs).toBe(0);
 	});
 
+	it('starts at once with nothing to count', async () => {
+		const player = fake();
+		const beats: number[] = [];
+		await new CountInPlayer(player, () => ({ beats: 0, beatMs: 500 }), (beat) => beats.push(beat)).play();
+		expect(player.isPlaying).toBe(true);
+		expect(beats).toEqual([]);
+	});
+
 	it('never starts the music when stopped while counting', async () => {
 		const player = fake();
 		const counted = new CountInPlayer(player, () => ({ beats: 4, beatMs: 500 }), () => {});

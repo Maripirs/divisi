@@ -5,6 +5,7 @@
 import type { SingAlongPlayer } from '../singAlong';
 
 export interface CountIn {
+	/** 0 starts the music at once. */
 	readonly beats: number;
 	/** Real ms per beat, at the current tempo. */
 	readonly beatMs: number;
