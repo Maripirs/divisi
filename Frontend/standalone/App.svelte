@@ -1,6 +1,8 @@
 <script lang="ts">
 	import SingGame from '$lib/components/SingGame.svelte';
 	import type { ParsedMIDI } from '$lib/midi/types';
+	import { m } from '$lib/paraglide/messages';
+	import { setThemeMode, themeMode, type ThemeMode } from '$lib/theme';
 	import { micPitchTracker } from '$lib/practice/pitchTracker';
 	import { demoVoice } from './demoVoice';
 	import { SimplePlayer } from './simplePlayer';
@@ -23,6 +25,7 @@
 		createTracker={() => (demo ? demoVoice(parsed, player) : micPitchTracker())}
 		onBack={demo ? () => (demo = false) : undefined}
 		{micHelp}
+		{moreSettings}
 		listeningLabel={demo ? 'Demo voice, not you' : undefined}
 	/>
 {/key}
@@ -34,18 +37,44 @@
 	</p>
 {/snippet}
 
+{#snippet moreSettings()}
+	<label>
+		{m.settings_theme()}
+		<select value={$themeMode} onchange={(e) => setThemeMode(e.currentTarget.value as ThemeMode)}>
+			<option value="system">{m.settings_theme_system()}</option>
+			<option value="light">{m.settings_theme_light()}</option>
+			<option value="dark">{m.settings_theme_dark()}</option>
+			<option value="classic">{m.settings_theme_classic()}</option>
+		</select>
+	</label>
+{/snippet}
+
 <style>
 	p {
 		margin: 0;
-		color: #ff7a8a;
 	}
 	button {
 		padding: 0;
 		border: 0;
 		background: none;
-		color: #f3efe4;
+		color: var(--accent);
 		font: inherit;
-		text-decoration: underline;
+		font-weight: 650;
 		cursor: pointer;
+	}
+	label {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 0.875rem;
+		font-weight: 700;
+	}
+	select {
+		padding: 0.4rem 0.6rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: var(--text);
+		font: inherit;
 	}
 </style>

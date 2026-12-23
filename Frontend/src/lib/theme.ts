@@ -65,7 +65,7 @@ export function highlightedMutedInk(theme: ResolvedTheme): string {
 	return mixHex(palette.surface, palette.ink, theme === 'dark' ? 0.38 : 0.3);
 }
 
-function mixHex(from: string, to: string, amount: number): string {
+export function mixHex(from: string, to: string, amount: number): string {
 	const a = parseHex(from);
 	const b = parseHex(to);
 	const mix = (start: number, end: number) => Math.round(start + (end - start) * amount);

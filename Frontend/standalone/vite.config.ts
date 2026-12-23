@@ -42,7 +42,7 @@ export default defineConfig({
 	base: './',
 	publicDir: false,
 	plugins: [svelte({ configFile: false, compilerOptions: { runes: true } }), oneFile()],
-	resolve: { alias: { $lib: here('../src/lib') } },
+	resolve: { alias: { $lib: here('../src/lib'), '$app/environment': here('./environment.ts') } },
 	build: {
 		outDir: here('./dist'),
 		emptyOutDir: true,

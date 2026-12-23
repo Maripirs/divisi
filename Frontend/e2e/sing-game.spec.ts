@@ -46,6 +46,27 @@ test('sings to the end of the piece and shows the result', async ({ page }) => {
 	await expect(results).toBeHidden();
 });
 
+test('loops the chosen bars round and round', async ({ page }) => {
+	test.setTimeout(120_000);
+	await page.goto('/piece/lacrymosa/sing');
+	await expect(page.getByTestId('sing-stage')).toHaveAttribute('data-ready', 'true', { timeout: 40_000 });
+
+	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
+	await page.getByLabel('From bar').selectOption({ index: 4 });
+	await page.getByLabel('To bar').selectOption({ index: 4 });
+	await page.getByRole('button', { name: 'Close Practice Setup' }).last().click();
+	const position = page.getByRole('slider', { name: 'Position in the piece' });
+	const start = Number(await position.inputValue());
+	expect(start).toBeGreaterThan(0);
+
+	await page.getByRole('button', { name: 'Keep singing' }).click();
+	await expect(page.getByText('Round 1:')).toBeVisible({ timeout: 40_000 });
+	await expect(page.getByText('Round 2:')).toBeVisible({ timeout: 40_000 });
+	await page.getByRole('button', { name: 'Practice loop' }).click();
+	await expect(page.getByRole('button', { name: 'Keep singing' })).toBeVisible();
+	await expect(page.getByText(/^Looping/)).toBeHidden();
+});
+
 test('opens from the piece page and back', async ({ page }) => {
 	await page.goto('/piece/lacrymosa');
 	await page.getByRole('link', { name: 'Sing', exact: true }).click();

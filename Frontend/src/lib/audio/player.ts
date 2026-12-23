@@ -1,3 +1,4 @@
+import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from './tempo';
 import { get } from 'svelte/store';
 import { buildPlaybackMidi } from '../midi/playbackMidiBuilder.ts';
 import { audioDiagnostics } from './audioDiagnostics.ts';
@@ -73,8 +74,7 @@ const PREVIEW_RELEASE_TAIL_MS = 400;
 // the `play()` it was unlocked for (a mic permission prompt can take a while).
 const UNLOCK_GRACE_MS = 15_000;
 
-export const MIN_TEMPO_BPM = 40;
-export const MAX_TEMPO_BPM = 240;
+export { MIN_TEMPO_BPM, MAX_TEMPO_BPM };
 
 // Loaded onto the main thread as `window.JSSynth` — needed there for the
 // `AudioWorkletNodeSynthesizer` constructor and `Constants`, even though

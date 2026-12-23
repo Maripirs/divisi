@@ -29,6 +29,7 @@
 	let parsed = $state.raw<ParsedMIDI>();
 	let player = $state.raw<MidiPlayer>();
 	let baseTempo = $state(120);
+	let initialTempo = $state<number>();
 	let initialPart = $state<string | null>(null);
 	let destroyed = false;
 
@@ -81,9 +82,9 @@
 			}
 			const tempo = found.tempo ?? made.baseBPM;
 			baseTempo = Math.min(MAX_TEMPO_BPM, Math.max(MIN_TEMPO_BPM, Math.round(tempo)));
-			made.setTempo(baseTempo);
-			// Start on the part they practise on the piece page.
+			// Start on the part and tempo they practise on the piece page.
 			const stored = loadPersistedSettings(found.piece.id);
+			initialTempo = stored.tempoBpm;
 			initialPart = stored.subPart ?? stored.voicePart ?? get(playerDefaults).voicePart;
 			parsed = music;
 			player = made;
@@ -104,54 +105,85 @@
 		{parsed}
 		{player}
 		{baseTempo}
+		{initialTempo}
 		{initialPart}
 		createTracker={() => micPitchTracker()}
 		onBack={() => void goto(pieceHref)}
 	/>
 {:else}
 	<main>
-		<p role={status === 'loading' || status === 'waking' ? 'status' : 'alert'}>
-			{#if status === 'waking'}{m.piece_backend_waking()}
-			{:else if status === 'notFound'}{m.piece_not_found()}
-			{:else if status === 'noMusic'}{m.sing_no_music()}
-			{:else if status === 'error'}{m.piece_load_error()}
-			{:else}{m.piece_loading_score()}{/if}
-		</p>
-		{#if status === 'error'}<button type="button" onclick={() => void load()}>{m.piece_retry()}</button>{/if}
-		<a href={pieceHref}>{m.sing_back()}</a>
+		<div class="status-card" class:error={status === 'error' || status === 'notFound'}>
+			{#if status === 'loading' || status === 'waking'}<div class="spinner" aria-hidden="true"></div>{/if}
+			<p role={status === 'loading' || status === 'waking' ? 'status' : 'alert'}>
+				{#if status === 'waking'}{m.piece_backend_waking()}
+				{:else if status === 'notFound'}{m.piece_not_found()}
+				{:else if status === 'noMusic'}{m.sing_no_music()}
+				{:else if status === 'error'}{m.piece_load_error()}
+				{:else}{m.piece_loading_score()}{/if}
+			</p>
+			{#if status === 'error'}<button type="button" onclick={() => void load()}>{m.piece_retry()}</button>{/if}
+			<a href={pieceHref}>{m.sing_back()}</a>
+		</div>
 	</main>
 {/if}
 
 <style>
 	main {
 		min-height: 100dvh;
-		display: grid;
-		place-content: center;
-		justify-items: center;
-		gap: 1rem;
-		padding: 1.5rem;
+		padding: 1rem;
+		background: var(--bg);
+	}
+
+	/* As the piece page's own loading and error card. */
+	.status-card {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.75rem;
+		max-width: 520px;
+		margin: 2.5rem auto 0;
+		padding: 2.5rem 1.5rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--shadow);
+		color: var(--text-muted);
 		text-align: center;
-		background: #1d1147;
-		color: #f3efe4;
+	}
+
+	.error {
+		color: var(--danger);
 	}
 
 	p {
 		margin: 0;
 	}
 
-	a {
-		color: inherit;
+	a,
+	button {
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--accent);
+		font: inherit;
+		font-size: 0.8125rem;
+		font-weight: 650;
+		text-decoration: none;
+		cursor: pointer;
 	}
 
-	button {
-		min-height: 44px;
-		padding: 0 1.25rem;
-		border: 0;
-		border-radius: 22px;
-		background: #3ff0b0;
-		color: #10231f;
-		font: inherit;
-		font-weight: 700;
-		cursor: pointer;
+	.spinner {
+		width: 28px;
+		height: 28px;
+		border: 3px solid var(--surface-2);
+		border-top-color: var(--accent);
+		border-radius: 50%;
+		animation: spin 0.8s linear infinite;
+	}
+
+	@keyframes spin {
+		to {
+			transform: rotate(360deg);
+		}
 	}
 </style>

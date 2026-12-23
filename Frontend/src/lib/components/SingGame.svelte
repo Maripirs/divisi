@@ -5,6 +5,7 @@
 	// drawing in `GameStage`; this holds the game around them. Needs only a
 	// parsed piece and a player, so any page can host it.
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
+	import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from '$lib/audio/tempo';
 	import type { MixPart, ParsedMIDI } from '$lib/midi/types';
 	import { m } from '$lib/paraglide/messages';
 	import { CountInPlayer, countInBeats } from '$lib/practice/game/countIn';
@@ -15,13 +16,14 @@
 		saveBest,
 		totalsOf,
 		type BestResult,
-		type Grade,
 		type JudgedNote
 	} from '$lib/practice/game/gameScore';
+	import { barAt, fitLoop, LOOP_BARS, loopSpan, suggestLoop, type BarRange } from '$lib/practice/game/practiceLoop';
 	import { HeldMic } from '$lib/practice/game/heldMic';
-	import { GameStage, STAGE_COLORS } from '$lib/practice/game/stage';
+	import { GameStage, stageColors } from '$lib/practice/game/stage';
 	import type { PitchTrackerFactory } from '$lib/practice/pitchMode';
 	import { DEFAULT_OUTPUT_LATENCY_MS, estimateLatencyMs, SingAlongController, type SingAlongPlayer } from '$lib/practice/singAlong';
+	import { resolvedTheme, VERDICT_INKS } from '$lib/theme';
 	import type { NoteId } from 'notation-engine';
 
 	/** What the game needs from a player, beyond what sing-along does.
@@ -42,6 +44,8 @@
 		createTracker: PitchTrackerFactory;
 		/** The tempo shown as 100%. */
 		baseTempo: number;
+		/** The tempo to start at, when not `baseTempo`. */
+		initialTempo?: number;
 		/** The mixer part (or its base voice) to start on. */
 		initialPart?: string | null;
 		onBack?: () => void;
@@ -51,9 +55,11 @@
 		micHelp?: Snippet;
 		/** Shown while listening, for a host that listens to something else. */
 		listeningLabel?: string;
+		/** Extra sections for the settings drawer. */
+		moreSettings?: Snippet;
 	}
 
-	let { pieceId, title, parsed, player, createTracker, baseTempo, initialPart = null, onBack, fontUrl, micHelp, listeningLabel }: Props = $props();
+	let { pieceId, title, parsed, player, createTracker, baseTempo, initialTempo, initialPart = null, onBack, fontUrl, micHelp, listeningLabel, moreSettings }: Props = $props();
 
 	const SETTINGS_KEY = 'divisi:sing-settings';
 	const STRICTNESS = {
@@ -104,14 +110,25 @@
 	);
 	let choice = $derived(choices.find((c) => c.key === choiceKey));
 	let settings = $state.raw<Settings>(storedSettings());
-	let speed = $state(100);
+	let tempoBpm = $state(untrack(() => initialTempo ?? baseTempo));
 
+	/** The bars going round, or null. */
+	let loop = $state.raw<BarRange | null>(null);
+	/** How each finished round went, 0 to 1. */
+	let rounds = $state.raw<readonly number[]>([]);
+	let barStarts = $state.raw<readonly number[]>([]);
+
+	let part = $state.raw<GamePart | null>(null);
 	let running = $state(false);
 	let mic = $state<'prompt' | 'requesting' | 'listening' | 'denied' | 'unavailable'>('prompt');
 	let micOpen = $state(false);
 	let beat = $state<{ left: number } | null>(null);
 	let notes = $state.raw<ReadonlyMap<number, JudgedNote>>(new Map());
 	let totals = $derived(totalsOf(notes));
+	let looped = $derived(loop && part ? new Map([...notes].filter(([step]) => inLoop(step))) : notes);
+	/** What the counters show: the loop's own notes while one is on. */
+	let shown = $derived(loop ? totalsOf(looped) : totals);
+	let suggestion = $derived(part ? suggestLoop(barStarts, part.steps, notes) : null);
 	let progress = $state(0);
 	let settingsOpen = $state(false);
 	let showResults = $state(false);
@@ -127,11 +144,13 @@
 
 	let engine: typeof import('notation-engine') | undefined;
 	let stage: GameStage | undefined;
-	let part = $state.raw<GamePart | null>(null);
 	let stepOf = new Map<NoteId, number>();
 	/** Where the playhead rests while nothing plays, whole notes. */
-	let restWholes = 0;
+	let restWholes = $state(0);
 	let runStart = 0;
+	/** Whether the microphone picked up any pitch this run. */
+	let heard = false;
+	let silentRounds = 0;
 	let destroyed = false;
 	let frame = 0;
 	let wakeLock: { release(): Promise<void> } | null = null;
@@ -159,12 +178,14 @@
 				player: counted,
 				createTracker: heldMic.createTracker,
 				estimateLatency: (sources) => Math.max(0, estimateLatencyMs(sources) + settings.timingMs),
-				onReading: (reading) =>
+				onReading: (reading) => {
+					heard ||= reading.midi !== null;
 					stage?.addReading(reading, {
 						toleranceCents: STRICTNESS[settings.strictness].toleranceCents,
 						closeCents: STRICTNESS[settings.strictness].amberCents,
 						anyOctave: settings.anyOctave
-					}),
+					});
+				},
 				onChange: (state) => {
 					mic = state.mic;
 					if (state.status === 'running') beat = null;
@@ -175,6 +196,11 @@
 				}
 			})
 	);
+
+	$effect(() => {
+		const colors = stageColors($resolvedTheme);
+		if (ready) stage?.setColors(colors);
+	});
 
 	let collected = 0;
 	function collect(scores: (typeof controller)['state']['scores']) {
@@ -208,12 +234,49 @@
 		}
 	}
 
+	function inLoop(step: number): boolean {
+		if (!loop || !part) return true;
+		const { from, to } = loopSpan(barStarts, loop);
+		const at = part.steps[step].wholes;
+		return at >= from - 1e-6 && at < to - 1e-6;
+	}
+
+	/** Loops these bars, or stops looping. */
+	function setLoop(range: BarRange | null) {
+		pause();
+		if (!part || !stage) return;
+		loop = range && fitLoop(barStarts, part.steps, range);
+		rounds = [];
+		silentRounds = 0;
+		stage.setLoop(loop && loopSpan(barStarts, loop));
+		// The run ends by itself after the last note it is given.
+		controller.setSteps(loop ? part.steps.filter((_, step) => inLoop(step)) : part.steps, part.msPerWholeNote);
+		if (loop) goTo(loopSpan(barStarts, loop).from);
+	}
+
+	function toggleLoop() {
+		if (loop) return setLoop(null);
+		const from = barAt(barStarts, currentWholes());
+		setLoop({ from, to: from + LOOP_BARS - 1 });
+	}
+
+	function loopSuggestion() {
+		if (!suggestion) return;
+		showResults = false;
+		setLoop(suggestion);
+		void start();
+	}
+
+	const barNumbers = $derived(barStarts.map((_, bar) => part?.score.staves[0]?.measures[bar]?.number ?? String(bar + 1)));
+	const barsLabel = (range: BarRange) =>
+		range.from === range.to ? m.sing_bar({ bar: barNumbers[range.from] }) : m.sing_bars({ from: barNumbers[range.from], to: barNumbers[range.to] });
+
 	onMount(() => {
 		const observer = new ResizeObserver(() => stage?.resize(stageEl.clientWidth, stageEl.clientHeight));
 		void (async () => {
 			try {
 				engine = await import('notation-engine');
-				const made = await GameStage.create(engine, { back, score, front }, fontUrl);
+				const made = await GameStage.create(engine, { back, score, front }, stageColors($resolvedTheme), fontUrl);
 				if (destroyed) return;
 				stage = made;
 				stage.resize(stageEl.clientWidth, stageEl.clientHeight);
@@ -242,10 +305,12 @@
 		part = buildGamePart(engine, parsed, choice);
 		stepOf = new Map(part.steps.map((step, i) => [step.noteIds[0], i]));
 		stage.setPart(part);
-		controller.setSteps(part.steps, part.msPerWholeNote);
+		barStarts = stage.barStarts;
 		notes = new Map();
+		setLoop(null);
 		best = loadBest(pieceId, choice.key);
 		applyVolumes();
+		player.setTempo(tempoBpm);
 		goTo(0);
 	}
 
@@ -270,10 +335,10 @@
 		}
 	}
 
-	function setSpeed(value: number) {
+	function stepTempo(delta: number) {
 		pause();
-		speed = value;
-		player.setTempo(Math.round((baseTempo * value) / 100));
+		tempoBpm = Math.min(MAX_TEMPO_BPM, Math.max(MIN_TEMPO_BPM, tempoBpm + delta));
+		player.setTempo(tempoBpm);
 	}
 
 	/** The moment under the playhead: what the singer hears right now. */
@@ -320,15 +385,18 @@
 		if (running || !part || !stage) return;
 		showResults = false;
 		settingsOpen = false;
-		if (firstStepFrom(restWholes) < 0) restWholes = 0;
+		const span = loop ? loopSpan(barStarts, loop) : { from: 0, to: Infinity };
+		const next = part.steps[firstStepFrom(restWholes)]?.wholes ?? Infinity;
+		if (restWholes < span.from - 1e-6 || next >= span.to - 1e-6) restWholes = span.from;
 		runStart = restWholes;
 		player.seek(runStart * part.msPerWholeNote);
 		// Singing a passage again replaces what was there.
 		const kept = new Map(notes);
-		for (const step of kept.keys()) if (part.steps[step].wholes >= runStart - 1e-6) kept.delete(step);
+		for (const step of kept.keys()) if (part.steps[step].wholes >= runStart - 1e-6 && inLoop(step)) kept.delete(step);
 		notes = kept;
-		stage.clear(runStart);
+		stage.clear(runStart, span.to);
 		collected = 0;
+		heard = false;
 		controller.setSettings({ ...STRICTNESS[settings.strictness], anyOctave: settings.anyOctave });
 		void keepAwake();
 		await controller.start();
@@ -345,6 +413,15 @@
 		wakeLock = null;
 		if (reason !== 'finished' || !part || !choice) return;
 		player.pause();
+		if (loop) {
+			rounds = [...rounds, shown.accuracy];
+			goTo(loopSpan(barStarts, loop).from);
+			// One silent round is listening; after two they have probably put
+			// the phone down.
+			silentRounds = heard ? 0 : silentRounds + 1;
+			if (silentRounds < 2) queueMicrotask(() => void start());
+			return;
+		}
 		// Only a whole sing-through counts as a result to beat.
 		newBest = notes.size === part.steps.length && totals.judged > 0 && totals.points > (best?.points ?? 0);
 		if (newBest) {
@@ -364,7 +441,7 @@
 	}
 
 	function restart() {
-		goTo(0);
+		goTo(loop ? loopSpan(barStarts, loop).from : 0);
 		void start();
 	}
 
@@ -372,15 +449,8 @@
 	function backBars() {
 		const wasRunning = running;
 		const from = currentWholes();
-		goTo(stage?.barStart(from, 2) ?? 0);
+		goTo(Math.max(stage?.barStart(from, 2) ?? 0, loop ? loopSpan(barStarts, loop).from : 0));
 		if (wasRunning) void start();
-	}
-
-	function goToFirstMiss() {
-		const miss = [...notes].filter(([, note]) => note.grade === 'miss').map(([step]) => step);
-		if (!part || miss.length === 0) return;
-		showResults = false;
-		goTo(stage?.barStart(part.steps[Math.min(...miss)].wholes, 1) ?? 0);
 	}
 
 	let drag: { id: number; x: number; y: number; wholes: number; moved: boolean } | null = null;
@@ -412,6 +482,11 @@
 	}
 
 	function keydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			settingsOpen = false;
+			showResults = false;
+			return;
+		}
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		if ((event.target as HTMLElement).closest('input, select, textarea, button, a')) return;
 		if (event.key === ' ') {
@@ -421,24 +496,32 @@
 		} else if (event.key === 'ArrowLeft') backBars();
 	}
 
+	function openSettings() {
+		pause();
+		showResults = false;
+		settingsOpen = true;
+	}
+
+	let inks = $derived(VERDICT_INKS[$resolvedTheme]);
+
 	/** Coloured ticks on the progress bar, one per judged note. */
+	let loopBar = $derived.by(() => {
+		const end = stage?.endWholes ?? 0;
+		if (!loop || end <= 0) return null;
+		const { from, to } = loopSpan(barStarts, loop);
+		return { left: (from / end) * 100, width: ((Math.min(end, to) - from) / end) * 100 };
+	});
 	let marks = $derived.by(() => {
 		if (!part || !ready) return [];
 		const end = stage?.endWholes ?? 0;
-		const colors: Partial<Record<Grade, string>> = {
-			perfect: STAGE_COLORS.inTune,
-			good: STAGE_COLORS.inTune,
-			close: STAGE_COLORS.close,
-			miss: STAGE_COLORS.off
-		};
 		const steps = part.steps;
 		return [...notes].flatMap(([step, { grade }]) => {
-			const color = colors[grade];
-			if (!color || end <= 0) return [];
-			return [{ step, color, left: (steps[step].wholes / end) * 100, width: (steps[step].durationWholes / end) * 100 }];
+			if (grade === 'skip' || end <= 0) return [];
+			return [{ step, grade, left: (steps[step].wholes / end) * 100, width: (steps[step].durationWholes / end) * 100 }];
 		});
 	});
-	let percent = $derived(Math.round(totals.accuracy * 100));
+	let percent = $derived(Math.round(shown.accuracy * 100));
+	const asPercent = (share: number) => `${Math.round(share * 100)}%`;
 	const RESULT_TITLES = [m.sing_result_title_0, m.sing_result_title_1, m.sing_result_title_2, m.sing_result_title_3];
 </script>
 
@@ -452,31 +535,38 @@
 	}}
 />
 
-<div class="game" style:--in-tune={STAGE_COLORS.inTune} style:--close={STAGE_COLORS.close} style:--off={STAGE_COLORS.off}>
+<div class="game" style:--in-tune={inks.green} style:--close={inks.amber} style:--off={inks.red}>
 	<header>
 		{#if onBack}
-			<button type="button" class="icon" onclick={onBack} aria-label={m.sing_back()}>
+			<button type="button" class="icon-btn back" onclick={onBack} aria-label={m.sing_back()}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
 			</button>
 		{/if}
-		<div class="piece">
-			<h1>{title}</h1>
+		<h1>{title}</h1>
+		<button type="button" class="icon-btn menu" onclick={openSettings} aria-label={m.piece_open_practice_setup()} aria-expanded={settingsOpen}>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+		</button>
+		<div class="strip">
 			{#if choices.length > 0}
 				<select aria-label={m.sing_part()} value={choiceKey} onchange={(e) => choosePart(e.currentTarget.value)}>
 					{#each choices as one (one.key)}<option value={one.key}>{one.label}</option>{/each}
 				</select>
 			{/if}
+			<dl>
+				<div>
+					<dt>{m.sing_in_tune()}</dt>
+					<dd>{shown.judged > 0 ? `${percent}%` : '–'}</dd>
+				</div>
+				<div>
+					<dt>{m.sing_streak()}</dt>
+					<dd data-testid="sing-streak">{shown.streak}{#if shown.multiplier > 1}<b>×{shown.multiplier}</b>{/if}</dd>
+				</div>
+				<div>
+					<dt>{m.sing_points()}</dt>
+					<dd data-testid="sing-points">{shown.points}</dd>
+				</div>
+			</dl>
 		</div>
-		<dl>
-			<div class="streak" class:hot={totals.multiplier > 1}>
-				<dt>{m.sing_streak()}</dt>
-				<dd data-testid="sing-streak">{totals.streak}{#if totals.multiplier > 1}<b>×{totals.multiplier}</b>{/if}</dd>
-			</div>
-			<div>
-				<dt>{m.sing_points()}</dt>
-				<dd data-testid="sing-points">{totals.points}</dd>
-			</div>
-		</dl>
 	</header>
 
 	<!-- The keyboard does the same from the buttons below; the stage adds
@@ -508,25 +598,6 @@
 		{/if}
 	</div>
 
-	<div class="progress">
-		<div class="track" aria-hidden="true">
-			<div class="done" style:width="{progress * 100}%"></div>
-			{#each marks as mark (mark.step)}
-				<i style:left="{mark.left}%" style:width="{mark.width}%" style:background={mark.color}></i>
-			{/each}
-		</div>
-		<input
-			type="range"
-			min="0"
-			max="1"
-			step="0.001"
-			aria-label={m.sing_position()}
-			value={progress}
-			disabled={!ready}
-			oninput={(e) => goTo(Number(e.currentTarget.value) * (stage?.endWholes ?? 0))}
-		/>
-	</div>
-
 	<footer>
 		<div class="message">
 			{#if (mic === 'denied' || mic === 'unavailable') && micHelp}
@@ -537,99 +608,199 @@
 				<p role="alert">{m.piece_pitch_mic_unavailable()}</p>
 			{:else if mic === 'requesting'}
 				<p>{m.piece_pitch_mic_requesting()}</p>
-			{:else if totals.judged > 0}
-				<p class="tuned"><strong>{percent}%</strong> {m.sing_in_tune()}</p>
-			{:else if !running}
-				<p>{m.sing_intro()} {m.sing_headphones()}</p>
+			{:else}
+				<p>
+					{#if micOpen}<i role="img" aria-label={m.sing_mic_on()}></i>{/if}
+					{#if loop}
+						{m.sing_looping({ bars: barsLabel(loop) })}
+						{#if rounds.length > 0}<strong>{m.sing_round({ round: rounds.length, percent: asPercent(rounds[rounds.length - 1]) })}</strong>{/if}
+					{:else if !running && suggestion}
+						{m.sing_suggest({ bars: barsLabel(suggestion) })}
+						<button type="button" class="text-link" onclick={loopSuggestion}>{m.sing_loop_them()}</button>
+					{:else if micOpen}{listeningLabel ?? m.sing_mic_on()}
+					{:else if totals.judged === 0}{m.sing_intro()} {m.sing_headphones()}
+					{:else if best}{m.sing_best({ points: best.points })}{/if}
+				</p>
 			{/if}
-			{#if micOpen}<p class="live"><i></i>{listeningLabel ?? m.sing_mic_on()}</p>
-			{:else if best}<p class="best">{m.sing_best({ points: best.points })}</p>{/if}
 		</div>
-		<div class="controls">
-			<button type="button" class="icon" disabled={!ready} onclick={restart} aria-label={m.sing_restart()} title={m.sing_restart()}>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5L9 12l10 7z" /></svg>
-			</button>
-			<button type="button" class="icon" disabled={!ready} onclick={backBars} aria-label={m.sing_back_bars()} title={m.sing_back_bars()}>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4" /></svg>
-			</button>
-			<button type="button" class="go" disabled={!ready || choices.length === 0} onclick={() => (running ? pause() : void start())}>
-				{running ? m.sing_pause() : progress > 0 ? m.sing_resume() : m.sing_start()}
-			</button>
-			<button
-				type="button"
-				class="icon"
-				aria-label={m.sing_settings()}
-				title={m.sing_settings()}
-				aria-expanded={settingsOpen}
-				onclick={() => (settingsOpen = !settingsOpen)}
-			>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg>
-			</button>
+		<button type="button" class="icon-btn" disabled={!ready} onclick={restart} aria-label={m.sing_restart()} title={m.sing_restart()}>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5L9 12l10 7z" /></svg>
+		</button>
+		<button type="button" class="icon-btn" disabled={!ready} onclick={backBars} aria-label={m.sing_back_bars()} title={m.sing_back_bars()}>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4" /></svg>
+		</button>
+		<button
+			type="button"
+			class="play-btn"
+			disabled={!ready || choices.length === 0}
+			onclick={() => (running ? pause() : void start())}
+			aria-label={running ? m.sing_pause() : progress > 0 ? m.sing_resume() : m.sing_start()}
+		>
+			<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+				{#if running}<path d="M6 5h4v14H6zM14 5h4v14h-4z" />{:else}<path d="M8 5v14l11-7z" />{/if}
+			</svg>
+		</button>
+		<div class="progress">
+			<div class="track" aria-hidden="true">
+				<div class="done" style:width="{progress * 100}%"></div>
+				{#if loopBar}<div class="loop" style:left="{loopBar.left}%" style:width="{loopBar.width}%"></div>{/if}
+				{#each marks as mark (mark.step)}
+					<i class={mark.grade} style:left="{mark.left}%" style:width="{mark.width}%"></i>
+				{/each}
+			</div>
+			<input
+				type="range"
+				min="0"
+				max="1"
+				step="0.001"
+				aria-label={m.sing_position()}
+				value={progress}
+				disabled={!ready}
+				oninput={(e) => goTo(Number(e.currentTarget.value) * (stage?.endWholes ?? 0))}
+			/>
 		</div>
+		<button
+			type="button"
+			class="icon-btn"
+			class:icon-btn--active={loop !== null}
+			disabled={!ready || choices.length === 0}
+			onclick={toggleLoop}
+			aria-pressed={loop !== null}
+			aria-label={m.sing_loop()}
+			title={m.sing_loop()}
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" /></svg>
+		</button>
 	</footer>
 
 	{#if settingsOpen}
-		<section class="sheet" aria-label={m.sing_settings()}>
-			<label>
-				<span>{m.sing_tempo()} <output>{speed}%</output></span>
-				<input type="range" min="50" max="120" step="5" value={speed} onchange={(e) => setSpeed(Number(e.currentTarget.value))} />
-			</label>
-			<fieldset>
-				<legend>{m.sing_strictness()}</legend>
-				{#each [['easy', m.sing_strict_easy()], ['normal', m.sing_strict_normal()], ['hard', m.sing_strict_hard()]] as [value, label] (value)}
-					<label>
+		<button type="button" class="backdrop" onclick={() => (settingsOpen = false)} aria-label={m.piece_close_practice_setup()}></button>
+		<aside class="drawer" aria-label={m.piece_practice_setup()}>
+			<div class="drawer-head">
+				<h2>{m.piece_practice_setup()}</h2>
+				<button type="button" class="icon-btn" onclick={() => (settingsOpen = false)} aria-label={m.piece_close_practice_setup()}>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+				</button>
+			</div>
+			<section>
+				<h3>{m.piece_tempo()}</h3>
+				<div class="tempo-row">
+					<button type="button" class="step-btn" disabled={tempoBpm <= MIN_TEMPO_BPM} aria-label={m.piece_decrease_tempo()} onclick={() => stepTempo(-1)}>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+					</button>
+					<span>{tempoBpm} BPM ({asPercent(tempoBpm / baseTempo)})</span>
+					<button type="button" class="step-btn" disabled={tempoBpm >= MAX_TEMPO_BPM} aria-label={m.piece_increase_tempo()} onclick={() => stepTempo(1)}>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+					</button>
+				</div>
+				{#if tempoBpm !== baseTempo}
+					<button type="button" class="text-link" onclick={() => stepTempo(baseTempo - tempoBpm)}>{m.piece_reset_to_default({ bpm: baseTempo })}</button>
+				{/if}
+			</section>
+			<section>
+				<h3>{m.sing_loop()}</h3>
+				{#if ready && barStarts.length > 0}
+					{@const range = loop ?? suggestion ?? { from: barAt(barStarts, restWholes), to: barAt(barStarts, restWholes) + LOOP_BARS - 1 }}
+					<div class="bars">
+						<label>
+							{m.sing_loop_from()}
+							<select value={String(range.from)} onchange={(e) => setLoop({ from: Number(e.currentTarget.value), to: Math.max(range.to, Number(e.currentTarget.value)) })}>
+								{#each barNumbers as number, bar (bar)}<option value={String(bar)}>{number}</option>{/each}
+							</select>
+						</label>
+						<label>
+							{m.sing_loop_to()}
+							<select
+								value={String(Math.min(range.to, barStarts.length - 1))}
+								onchange={(e) => setLoop({ from: Math.min(range.from, Number(e.currentTarget.value)), to: Number(e.currentTarget.value) })}
+							>
+								{#each barNumbers as number, bar (bar)}<option value={String(bar)}>{number}</option>{/each}
+							</select>
+						</label>
+						<button type="button" class="btn" class:btn-primary={!loop} onclick={() => setLoop(loop ? null : range)}>
+							{loop ? m.sing_loop_stop() : m.sing_loop_start()}
+						</button>
+					</div>
+					{#if suggestion && (suggestion.from !== loop?.from || suggestion.to !== loop?.to)}
+						<p>
+							{m.sing_suggest({ bars: barsLabel(suggestion) })}
+							<button type="button" class="text-link" onclick={() => setLoop(suggestion)}>{m.sing_loop_them()}</button>
+						</p>
+					{:else if !suggestion}
+						<p>{m.sing_loop_hint()}</p>
+					{/if}
+				{/if}
+			</section>
+			<section>
+				<h3>{m.piece_mix()}</h3>
+				{#each [{ key: 'guide', label: m.sing_guide() }, { key: 'others', label: m.sing_others() }] as const as row (row.key)}
+					<div class="balance-row">
+						<label for="sing-{row.key}" class:active={row.key === 'guide'}>{row.label}</label>
 						<input
-							type="radio"
-							name="strictness"
-							{value}
-							checked={settings.strictness === value}
-							onchange={() => {
+							id="sing-{row.key}"
+							type="range"
+							min="0"
+							max="1"
+							step="0.05"
+							value={settings[row.key]}
+							oninput={(e) => setSettings({ [row.key]: Number(e.currentTarget.value) })}
+						/>
+						<output>{asPercent(settings[row.key])}</output>
+					</div>
+				{/each}
+			</section>
+			<section>
+				<h3 id="sing-strict">{m.sing_strictness()}</h3>
+				<div class="segmented" role="group" aria-labelledby="sing-strict">
+					{#each [['easy', m.sing_strict_easy()], ['normal', m.sing_strict_normal()], ['hard', m.sing_strict_hard()]] as [value, label] (value)}
+						<button
+							type="button"
+							class:active={settings.strictness === value}
+							aria-pressed={settings.strictness === value}
+							onclick={() => {
 								pause();
 								setSettings({ strictness: value as Strictness });
-							}}
-						/>{label}
-					</label>
-				{/each}
-			</fieldset>
-			<label>
-				<span>{m.sing_guide()} <output>{Math.round(settings.guide * 100)}%</output></span>
-				<input type="range" min="0" max="1" step="0.05" value={settings.guide} oninput={(e) => setSettings({ guide: Number(e.currentTarget.value) })} />
-			</label>
-			<label>
-				<span>{m.sing_others()} <output>{Math.round(settings.others * 100)}%</output></span>
-				<input type="range" min="0" max="1" step="0.05" value={settings.others} oninput={(e) => setSettings({ others: Number(e.currentTarget.value) })} />
-			</label>
-			<label>
-				<span>{m.sing_timing()} <output>{m.sing_ms({ ms: settings.timingMs })}</output></span>
-				<input
-					type="range"
-					min="-200"
-					max="400"
-					step="10"
-					value={settings.timingMs}
-					onchange={(e) => {
-						pause();
-						setSettings({ timingMs: Number(e.currentTarget.value) });
-					}}
-				/>
-				<small>{m.sing_timing_hint()}</small>
-			</label>
-			<label class="check">
-				<input
-					type="checkbox"
-					checked={settings.anyOctave}
-					onchange={(e) => {
-						pause();
-						setSettings({ anyOctave: e.currentTarget.checked });
-					}}
-				/>{m.sing_any_octave()}
-			</label>
-			<small>{m.sing_drag_hint()}</small>
-			<button type="button" class="go" onclick={() => (settingsOpen = false)}>{m.sing_settings_done()}</button>
-		</section>
+							}}>{label}</button
+						>
+					{/each}
+				</div>
+				<label class="check">
+					<input
+						type="checkbox"
+						checked={settings.anyOctave}
+						onchange={(e) => {
+							pause();
+							setSettings({ anyOctave: e.currentTarget.checked });
+						}}
+					/>{m.piece_pitch_any_octave()}
+				</label>
+			</section>
+			<section>
+				<h3>{m.sing_timing()}</h3>
+				<div class="balance-row wide">
+					<input
+						type="range"
+						aria-label={m.sing_timing()}
+						min="-200"
+						max="400"
+						step="10"
+						value={settings.timingMs}
+						onchange={(e) => {
+							pause();
+							setSettings({ timingMs: Number(e.currentTarget.value) });
+						}}
+					/>
+					<output>{m.sing_ms({ ms: settings.timingMs })}</output>
+				</div>
+				<p>{m.sing_timing_hint()}</p>
+			</section>
+			{@render moreSettings?.()}
+			<p>{m.sing_drag_hint()}</p>
+		</aside>
 	{/if}
 
 	{#if showResults}
+		<button type="button" class="backdrop" onclick={() => (showResults = false)} aria-label={m.sing_result_close()} tabindex="-1"></button>
 		<section class="results" data-testid="sing-results" aria-label={RESULT_TITLES[totals.stars]()}>
 			<div class="stars" role="img" aria-label={m.sing_result_stars({ stars: totals.stars })}>
 				{#each [1, 2, 3] as star (star)}
@@ -643,109 +814,135 @@
 			<ul>
 				<li class="perfect"><strong>{totals.counts.perfect}</strong>{m.sing_grade_perfect()}</li>
 				<li class="good"><strong>{totals.counts.good}</strong>{m.sing_grade_good()}</li>
-				<li class="near"><strong>{totals.counts.close}</strong>{m.sing_grade_close()}</li>
+				<li class="close"><strong>{totals.counts.close}</strong>{m.sing_grade_close()}</li>
 				<li class="miss"><strong>{totals.counts.miss}</strong>{m.sing_grade_miss()}</li>
 			</ul>
 			<p>{m.sing_result_streak({ count: totals.bestStreak })}</p>
 			<div class="choices">
-				<button type="button" class="go" onclick={restart}>{m.sing_result_again()}</button>
-				{#if totals.counts.miss > 0}
-					<button type="button" class="plain" onclick={goToFirstMiss}>{m.sing_result_first_miss()}</button>
+				{#if suggestion}
+					<p>{m.sing_suggest({ bars: barsLabel(suggestion) })}</p>
+					<button type="button" class="btn btn-primary" onclick={loopSuggestion}>{m.sing_result_loop({ bars: barsLabel(suggestion) })}</button>
 				{/if}
-				<button type="button" class="plain" onclick={() => (showResults = false)}>{m.sing_result_close()}</button>
+				<button type="button" class="btn" class:btn-primary={!suggestion} onclick={restart}>{m.sing_result_again()}</button>
+				<button type="button" class="btn" onclick={() => (showResults = false)}>{m.sing_result_close()}</button>
 			</div>
 		</section>
 	{/if}
 </div>
 
 <style>
-	/* The game keeps its own night stage in every app theme: the trail's
-	   colours have to glow. Matches `STAGE_COLORS` in `stage.ts`. */
+	/* The bars, buttons and drawer follow the piece page's (`piece/[id]`),
+	   and every colour is an app token or a sing-along verdict ink. */
 	.game {
-		--ink: #f3efe4;
-		--soft: #bdb2e6;
-		--paper: #1d1147;
-		--panel: #2d1d70;
-		color-scheme: dark;
 		position: fixed;
 		inset: 0;
 		display: flex;
 		flex-direction: column;
-		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-		background: var(--panel);
-		color: var(--ink);
+		background: var(--bg);
+		color: var(--text);
 		overflow: hidden;
+		overscroll-behavior: none;
 	}
 
 	header,
 	footer {
-		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-		padding: 0.6rem 1rem;
+		flex: none;
+		background: var(--surface);
+		z-index: 1;
 	}
 
-	.piece {
-		flex: 1;
-		min-width: 0;
+	header {
+		display: grid;
+		grid-template: 'back title menu' auto 'strip strip strip' auto / 36px minmax(0, 1fr) 36px;
+		align-items: center;
+		column-gap: 0.75rem;
+		padding: calc(0.625rem + env(safe-area-inset-top, 0px)) calc(0.75rem + env(safe-area-inset-right, 0px)) 0
+			calc(0.75rem + env(safe-area-inset-left, 0px));
+		border-bottom: 1px solid var(--border);
+	}
+
+	.back {
+		grid-area: back;
+	}
+
+	.menu {
+		grid-area: menu;
 	}
 
 	h1 {
+		grid-area: title;
 		margin: 0;
-		font-size: 1rem;
-		line-height: 1.3;
-		white-space: nowrap;
 		overflow: hidden;
+		font-size: 1rem;
+		font-weight: 800;
+		line-height: 1.2;
+		text-align: center;
 		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.strip {
+		grid-area: strip;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		width: 100%;
+		max-width: 40rem;
+		margin: 0 auto;
+		padding: 0.5rem 0.25rem;
 	}
 
 	select {
-		max-width: 100%;
-		padding: 0.1rem 0;
-		border: 0;
-		background: transparent;
-		color: var(--soft);
+		min-width: 0;
+		min-height: 36px;
+		padding: 0.4rem 0.6rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: var(--text);
 		font: inherit;
 		font-size: 0.875rem;
-	}
-
-	select option {
-		background: var(--panel);
-		color: var(--ink);
+		font-weight: 600;
 	}
 
 	dl {
 		display: flex;
-		gap: 1.25rem;
+		gap: 1.1rem;
 		margin: 0;
 		text-align: right;
 	}
 
 	dt {
 		font-size: 0.75rem;
-		color: var(--soft);
+		line-height: 1.2;
+		color: var(--text-muted);
 	}
 
 	dd {
 		margin: 0;
 		min-width: 2.5ch;
-		font-size: 1.5rem;
+		font-size: 1.25rem;
 		font-weight: 800;
-		line-height: 1.1;
+		line-height: 1.2;
 		font-variant-numeric: tabular-nums;
 	}
 
 	dd b {
-		margin-left: 0.3rem;
-		font-size: 1rem;
-		color: var(--close);
+		margin-left: 0.25rem;
+		padding: 0.05rem 0.35rem;
+		border-radius: var(--radius-full);
+		background: var(--accent);
+		color: var(--accent-contrast);
+		font-size: 0.75rem;
+		vertical-align: 0.15em;
 	}
 
 	.stage {
 		position: relative;
 		flex: 1;
 		min-height: 0;
-		background: var(--paper);
+		background: var(--surface);
 		cursor: grab;
 		touch-action: none;
 		user-select: none;
@@ -771,6 +968,7 @@
 		place-items: center;
 		font-size: clamp(5rem, 28vh, 11rem);
 		font-weight: 800;
+		color: var(--accent);
 		pointer-events: none;
 		animation: count 0.6s ease-out both;
 	}
@@ -781,7 +979,7 @@
 			transform: scale(1.25);
 		}
 		to {
-			opacity: 0.25;
+			opacity: 0.35;
 			transform: scale(1);
 		}
 	}
@@ -794,19 +992,138 @@
 		margin: 0;
 		padding: 1rem;
 		text-align: center;
+		color: var(--text-muted);
+	}
+
+	footer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.6rem calc(1rem + env(safe-area-inset-right, 0px)) calc(0.75rem + env(safe-area-inset-bottom, 0px))
+			calc(1rem + env(safe-area-inset-left, 0px));
+		border-top: 1px solid var(--border);
+	}
+
+	.message {
+		flex: 1 0 100%;
+		display: grid;
+		place-content: center;
+		min-height: 2.25rem;
+		font-size: 0.8125rem;
+		line-height: 1.35;
+		text-align: center;
+		text-wrap: balance;
+		color: var(--text-muted);
+	}
+
+	.message p {
+		margin: 0;
+	}
+
+	.message strong {
+		color: var(--text);
+	}
+
+	.message [role='alert'] {
+		color: var(--danger);
+	}
+
+	.message i {
+		display: inline-block;
+		width: 8px;
+		height: 8px;
+		margin-right: 0.4rem;
+		border-radius: 50%;
+		background: var(--off);
+	}
+
+	button {
+		font: inherit;
+		cursor: pointer;
+	}
+
+	button:focus-visible,
+	select:focus-visible,
+	input:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	.icon-btn {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--text);
+	}
+
+	.icon-btn:hover:not(:disabled) {
+		background: var(--surface-2);
+	}
+
+	.icon-btn--active,
+	.icon-btn--active:hover:not(:disabled) {
+		background: var(--accent);
+		color: var(--accent-contrast);
+	}
+
+	.icon-btn:disabled,
+	.play-btn:disabled {
+		opacity: 0.35;
+		cursor: default;
+	}
+
+	.icon-btn svg {
+		width: 21px;
+		height: 21px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.play-btn {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 52px;
+		height: 52px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		background: var(--accent);
+		color: var(--accent-contrast);
+	}
+
+	.play-btn:hover:not(:disabled) {
+		background: var(--accent-hover);
+	}
+
+	.play-btn svg {
+		width: 24px;
+		height: 24px;
 	}
 
 	.progress {
 		position: relative;
-		height: 28px;
-		margin: 0 1rem;
+		flex: 1;
+		min-width: 0;
+		height: 32px;
+		margin-left: 0.4rem;
 	}
 
 	.track {
 		position: absolute;
-		inset: 10px 0;
-		border-radius: 4px;
-		background: rgba(243, 239, 228, 0.16);
+		inset: 12px 0;
+		border-radius: var(--radius-full);
+		background: var(--surface-2);
 		overflow: hidden;
 	}
 
@@ -815,11 +1132,28 @@
 		top: 0;
 		bottom: 0;
 		min-width: 2px;
+		background: var(--in-tune);
+	}
+
+	.track .close {
+		background: var(--close);
+	}
+
+	.track .miss {
+		background: var(--off);
 	}
 
 	.done {
 		height: 100%;
-		background: rgba(243, 239, 228, 0.35);
+		background: color-mix(in srgb, var(--accent) 45%, var(--surface-2));
+	}
+
+	/* The looped bars, bracketed on the bar. */
+	.loop {
+		position: absolute;
+		inset-block: 0;
+		border: 2px solid var(--accent);
+		border-radius: 3px;
 	}
 
 	.progress input {
@@ -830,214 +1164,266 @@
 		background: transparent;
 	}
 
-	.progress input::-webkit-slider-thumb {
-		background: var(--ink);
-		border-color: var(--panel);
-	}
-
 	.progress input::-moz-range-track {
 		background: transparent;
 	}
 
-	.progress input::-moz-range-thumb {
-		background: var(--ink);
-		border-color: var(--panel);
-	}
-
-	footer {
-		justify-content: space-between;
-	}
-
-	.message {
-		flex: 1;
-		min-width: 0;
-		font-size: 0.875rem;
-		line-height: 1.35;
-		color: var(--soft);
-	}
-
-	.message p {
-		margin: 0;
-	}
-
-	.message [role='alert'] {
-		color: var(--off);
-	}
-
-	.tuned strong {
-		font-size: 1.25rem;
-		color: var(--ink);
-	}
-
-	.live i {
-		display: inline-block;
-		width: 8px;
-		height: 8px;
-		margin-right: 0.4rem;
-		border-radius: 50%;
-		background: var(--off);
-	}
-
-	.controls {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
-	button {
-		font: inherit;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	button:disabled {
-		opacity: 0.45;
+	.backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 2;
+		border: 0;
+		background: rgba(10, 10, 20, 0.35);
 		cursor: default;
 	}
 
-	button:focus-visible,
-	select:focus-visible,
-	input:focus-visible {
-		outline: 2px solid var(--ink);
-		outline-offset: 2px;
+	.drawer {
+		position: fixed;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 3;
+		display: flex;
+		flex-direction: column;
+		gap: 1.25rem;
+		width: min(360px, 100vw);
+		padding: calc(1rem + env(safe-area-inset-top, 0px)) calc(1.25rem + env(safe-area-inset-right, 0px))
+			calc(1.5rem + env(safe-area-inset-bottom, 0px)) 1.25rem;
+		overflow-y: auto;
+		border-left: 1px solid var(--border);
+		background: var(--surface);
+		box-shadow: var(--shadow);
+		animation: slide-in 0.18s ease-out;
 	}
 
-	.icon {
-		flex: none;
-		display: grid;
-		place-items: center;
-		width: 44px;
-		height: 44px;
+	@keyframes slide-in {
+		from {
+			transform: translateX(100%);
+		}
+	}
+
+	.drawer-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	h2 {
+		margin: 0;
+		font-size: 1.0625rem;
+		font-weight: 800;
+	}
+
+	h3 {
+		margin: 0 0 0.5rem;
+		color: var(--text-muted);
+		font-size: 0.8125rem;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+	}
+
+	output {
+		color: var(--text-muted);
+		font-size: 0.75rem;
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+
+	.text-link {
 		padding: 0;
 		border: 0;
-		border-radius: 50%;
-		background: rgba(243, 239, 228, 0.1);
+		background: none;
+		color: var(--accent);
+		font-size: 0.8125rem;
+		font-weight: 650;
 	}
 
-	.icon svg {
-		width: 22px;
-		height: 22px;
+	section > .text-link {
+		display: block;
+		margin-top: 0.5rem;
+	}
+
+	/* A finger-sized target around a small link. */
+	.message .text-link {
+		margin: -0.6rem -0.4rem;
+		padding: 0.6rem 0.4rem;
+	}
+
+	.tempo-row {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 1rem;
+	}
+
+	.tempo-row span {
+		min-width: 8rem;
+		text-align: center;
+		color: var(--text-muted);
+		font-size: 0.8125rem;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.step-btn {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		padding: 0;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-full);
+		background: var(--surface-2);
+		color: var(--text);
+	}
+
+	.step-btn:hover:not(:disabled) {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.step-btn:disabled {
+		opacity: 0.35;
+		cursor: default;
+	}
+
+	.step-btn svg {
+		width: 18px;
+		height: 18px;
 		fill: none;
 		stroke: currentColor;
 		stroke-width: 2;
 		stroke-linecap: round;
-		stroke-linejoin: round;
 	}
 
-	.go {
-		min-height: 48px;
-		padding: 0 1.4rem;
-		border: 0;
-		border-radius: 24px;
-		background: var(--in-tune);
-		color: #10231f;
-		font-weight: 700;
-		white-space: nowrap;
-	}
-
-	.plain {
-		min-height: 44px;
-		border: 0;
-		background: none;
-		text-decoration: underline;
-		text-underline-offset: 3px;
-	}
-
-	.sheet,
-	.results {
-		position: absolute;
-		z-index: 1;
-		overflow-y: auto;
-		background: var(--panel);
-		box-shadow: 0 12px 48px rgba(8, 3, 30, 0.6);
-	}
-
-	.sheet {
-		right: 0.75rem;
-		bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
+	.bars {
 		display: grid;
-		gap: 1rem;
-		width: min(24rem, calc(100% - 1.5rem));
-		max-height: calc(100% - 1.5rem);
-		padding: 1.25rem;
-		border-radius: 20px;
-		font-size: 0.9375rem;
+		grid-template-columns: 1fr 1fr auto;
+		align-items: end;
+		gap: 0.6rem;
 	}
 
-	.sheet label > span {
-		display: flex;
-		justify-content: space-between;
-		margin-bottom: 0.6rem;
+	.bars label {
+		display: grid;
+		gap: 0.25rem;
+		font-size: 0.8125rem;
+		color: var(--text-muted);
 	}
 
-	.sheet input[type='range'] {
-		background: rgba(243, 239, 228, 0.2);
+	.bars .btn {
+		min-height: 36px;
 	}
 
-	.sheet output {
-		color: var(--soft);
-		font-variant-numeric: tabular-nums;
+	.balance-row {
+		display: grid;
+		grid-template-columns: 6rem minmax(0, 1fr) 3rem;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.4rem 0;
 	}
 
-	.sheet small {
-		display: block;
-		margin-top: 0.5rem;
+	.balance-row.wide {
+		grid-template-columns: minmax(0, 1fr) 3.5rem;
+	}
+
+	.balance-row label {
+		font-size: 0.8125rem;
+		font-weight: 600;
+		color: var(--text-muted);
+	}
+
+	.balance-row .active {
+		color: var(--accent);
+	}
+
+	.drawer p {
+		margin: 0.6rem 0 0;
 		font-size: 0.8125rem;
 		line-height: 1.4;
-		color: var(--soft);
+		color: var(--text-muted);
 	}
 
-	fieldset {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.25rem 1rem;
+	.drawer input[type='range'] {
+		display: block;
 		margin: 0;
-		padding: 0;
+	}
+
+	.segmented {
+		display: flex;
+		gap: 2px;
+		padding: 3px;
+		border-radius: var(--radius-full);
+		background: var(--surface-2);
+	}
+
+	.segmented button {
+		flex: 1;
+		min-height: 34px;
+		padding: 0.4rem 0.5rem;
 		border: 0;
+		border-radius: var(--radius-full);
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 0.8125rem;
+		font-weight: 600;
 	}
 
-	legend {
-		margin-bottom: 0.4rem;
-		padding: 0;
+	.segmented .active {
+		background: var(--accent);
+		color: var(--accent-contrast);
 	}
 
-	fieldset label,
 	.check {
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
 		min-height: 36px;
+		margin-top: 0.5rem;
+		font-size: 0.875rem;
+		cursor: pointer;
 	}
 
-	.sheet input:is([type='radio'], [type='checkbox']) {
-		width: 20px;
-		height: 20px;
+	.check input {
+		width: 18px;
+		height: 18px;
 		margin: 0;
-		accent-color: var(--in-tune);
+		accent-color: var(--accent);
 	}
 
 	.results {
+		position: fixed;
 		top: 50%;
 		left: 50%;
-		width: min(26rem, calc(100% - 1.5rem));
+		z-index: 3;
+		width: min(24rem, calc(100% - 2rem));
 		max-height: calc(100% - 1rem);
 		padding: 1.5rem;
-		border-radius: 24px;
+		overflow-y: auto;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-lg);
+		background: var(--surface);
+		box-shadow: var(--shadow);
 		text-align: center;
 		transform: translate(-50%, -50%);
 	}
 
+	.results p {
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--text-muted);
+	}
+
 	.stars svg {
-		width: 3.25rem;
-		fill: rgba(243, 239, 228, 0.16);
+		width: 2.75rem;
+		fill: var(--surface-2);
 	}
 
 	.stars svg:nth-child(2) {
-		width: 4.25rem;
+		width: 3.75rem;
 	}
 
 	.stars .lit {
-		fill: var(--close);
+		fill: var(--accent);
 		animation: star 0.45s ease-out backwards;
 	}
 
@@ -1048,23 +1434,23 @@
 		}
 	}
 
-	h2 {
-		margin: 0.5rem 0 0;
+	.results h2 {
+		margin-top: 0.25rem;
 		font-size: 1.375rem;
 	}
 
-	.total {
-		margin: 0;
-		font-size: 2.75rem;
+	.results .total {
+		font-size: 2.5rem;
 		font-weight: 800;
 		line-height: 1.2;
 		font-variant-numeric: tabular-nums;
+		color: var(--text);
 	}
 
 	.total b {
 		display: block;
-		font-size: 0.9375rem;
-		color: var(--close);
+		font-size: 0.875rem;
+		color: var(--accent);
 	}
 
 	ul {
@@ -1074,19 +1460,16 @@
 		padding: 0;
 		list-style: none;
 		font-size: 0.8125rem;
+		color: var(--text-muted);
 	}
 
 	li strong {
 		display: block;
 		font-size: 1.375rem;
-	}
-
-	.perfect strong,
-	.good strong {
 		color: var(--in-tune);
 	}
 
-	.near strong {
+	.close strong {
 		color: var(--close);
 	}
 
@@ -1096,63 +1479,95 @@
 
 	.choices {
 		display: grid;
-		gap: 0.25rem;
+		gap: 0.5rem;
 		margin-top: 1rem;
 	}
 
+	/* As `.btn` in `shell.css`, which the player pages don't load. */
+	.btn {
+		min-height: 44px;
+		padding: 0 0.9rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-full);
+		background: var(--surface);
+		color: var(--text);
+		font-size: 0.875rem;
+		font-weight: 700;
+	}
+
+	.btn:hover {
+		border-color: var(--accent);
+		background: var(--surface-2);
+	}
+
+	.btn-primary,
+	.btn-primary:hover {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: var(--accent-contrast);
+	}
+
 	/* A phone on its side: every pixel of height goes to the score. */
-	@media (max-height: 480px) {
-		header,
-		footer {
-			padding-block: 0.25rem;
+	@media (orientation: landscape) and (max-height: 500px) {
+		header {
+			grid-template: 'back title strip menu' auto / 36px minmax(0, 1fr) auto 36px;
+			padding-top: calc(0.15rem + env(safe-area-inset-top, 0px));
+			padding-bottom: 0.15rem;
+		}
+		h1 {
+			font-size: 0.9rem;
+			text-align: left;
+		}
+		.strip {
+			padding: 0;
+		}
+		select {
+			min-height: 32px;
+			padding-block: 0.1rem;
 		}
 		dl > div {
 			display: flex;
 			align-items: baseline;
-			gap: 0.4rem;
+			gap: 0.35rem;
 		}
 		dd {
-			font-size: 1.25rem;
+			font-size: 1rem;
 		}
-		.progress {
-			height: 20px;
+		footer {
+			flex-wrap: nowrap;
+			padding-top: 0.2rem;
+			padding-bottom: calc(0.2rem + env(safe-area-inset-bottom, 0px));
 		}
-		.track {
-			inset-block: 6px;
+		.message {
+			order: 1;
+			flex: 0 1 auto;
+			max-width: 45%;
+			min-height: 0;
+			margin-left: 0.5rem;
+			font-size: 0.75rem;
 		}
-		.go {
-			min-height: 44px;
+		.play-btn {
+			width: 40px;
+			height: 40px;
+		}
+		.results {
+			width: min(34rem, calc(100% - 2rem));
+			padding: 0.75rem 1rem;
 		}
 		.choices {
 			display: flex;
 			flex-wrap: wrap;
 			justify-content: center;
-			gap: 0 1rem;
+			margin-top: 0.6rem;
 		}
-	}
-
-	@media (max-width: 560px) {
-		footer {
-			flex-direction: column;
-			align-items: stretch;
-		}
-		.message {
-			min-height: 2.4rem;
-			text-align: center;
-		}
-		.controls {
-			justify-content: center;
-		}
-	}
-
-	@media (max-width: 560px) and (max-height: 480px) {
-		footer {
-			flex-direction: row;
+		.choices p {
+			flex: 1 0 100%;
 		}
 	}
 
 	@media (prefers-reduced-motion: reduce) {
 		.count,
+		.drawer,
 		.stars .lit {
 			animation: none;
 		}

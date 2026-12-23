@@ -4,6 +4,7 @@
 // where the music is and what was sung.
 
 import type { CanvasRenderer, DrawOp, LaidOutScore, NoteId } from 'notation-engine';
+import { mixHex, THEME_PALETTES, VERDICT_INKS, type ResolvedTheme } from '../../theme';
 import type { SingAlongReading } from '../singAlong';
 import type { GamePart } from './gamePart';
 import type { Grade, JudgedNote } from './gameScore';
@@ -12,26 +13,50 @@ import { buildTimeLane, type TimeLane } from './timeLane';
 
 type Engine = typeof import('notation-engine');
 
-export const STAGE_COLORS = {
-	ink: '#f3efe4',
-	paper: '#1d1147',
-	paperAlt: '#23165a',
-	barline: 'rgba(243, 239, 228, 0.16)',
-	pill: 'rgba(190, 172, 255, 0.30)',
-	playhead: '#ffffff',
-	inTune: '#3ff0b0',
-	close: '#ffd25e',
-	off: '#ff7a8a',
-	free: '#a99be6'
-} as const;
+/** Everything the stage paints with. All `#rrggbb`. */
+export interface StageColors {
+	ink: string;
+	paper: string;
+	paperAlt: string;
+	accent: string;
+	inTune: string;
+	close: string;
+	off: string;
+	free: string;
+}
 
-const GRADE_INK: Record<Grade, string | null> = {
-	perfect: STAGE_COLORS.inTune,
-	good: STAGE_COLORS.inTune,
-	close: STAGE_COLORS.close,
-	miss: STAGE_COLORS.off,
-	skip: null
-};
+/** The stage in one of the app's themes: the score view's paper and ink, the
+ * accent for the notes to sing, and the sing-along verdict inks. */
+export function stageColors(theme: ResolvedTheme): StageColors {
+	const palette = THEME_PALETTES[theme];
+	const verdict = VERDICT_INKS[theme];
+	return {
+		ink: palette.ink,
+		paper: palette.surface,
+		paperAlt: mixHex(palette.surface, palette.accent, 0.05),
+		accent: palette.accent,
+		inTune: verdict.green,
+		close: verdict.amber,
+		off: verdict.red,
+		free: palette.muted
+	};
+}
+
+const LABEL_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+function gradeInk(grade: Grade, colors: StageColors): string | null {
+	switch (grade) {
+		case 'perfect':
+		case 'good':
+			return colors.inTune;
+		case 'close':
+			return colors.close;
+		case 'miss':
+			return colors.off;
+		case 'skip':
+			return null;
+	}
+}
 
 type Tune = 'inTune' | 'close' | 'off' | 'free';
 
@@ -56,7 +81,7 @@ interface Spark {
 
 interface Label {
 	readonly text: string;
-	readonly color: string;
+	readonly grade: Grade;
 	readonly wholes: number;
 	readonly born: number;
 }
@@ -86,6 +111,7 @@ export class GameStage {
 	readonly #canvases: StageCanvases;
 	readonly #font: string;
 	readonly #calm: boolean;
+	#colors: StageColors;
 	#part: GamePart | null = null;
 	#layout: LaidOutScore | null = null;
 	#lane: TimeLane | null = null;
@@ -101,24 +127,35 @@ export class GameStage {
 	#trail: TrailPoint[] = [];
 	#lastVoiced: TrailPoint | null = null;
 	#cursor = 0;
+	#loop: { from: number; to: number } | null = null;
 	#grades = new Map<number, Grade>();
 	#sparks: Spark[] = [];
 	#labels: Label[] = [];
 
-	private constructor(engine: Engine, canvases: StageCanvases, font: string) {
+	private constructor(engine: Engine, canvases: StageCanvases, font: string, colors: StageColors) {
 		this.#engine = engine;
+		this.#colors = colors;
 		this.#canvases = canvases;
 		this.#font = font;
 		this.#calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 	}
 
-	static async create(engine: Engine, canvases: StageCanvases, fontUrl?: string): Promise<GameStage> {
-		return new GameStage(engine, canvases, await engine.loadSmuflFont(fontUrl));
+	static async create(engine: Engine, canvases: StageCanvases, colors: StageColors, fontUrl?: string): Promise<GameStage> {
+		return new GameStage(engine, canvases, await engine.loadSmuflFont(fontUrl), colors);
 	}
 
 	/** Where the playhead stands, px from the stage's left edge. */
 	get playheadX(): number {
 		return Math.round(Math.min(this.#width * 0.4, 340));
+	}
+
+	/** Repaints in another theme, keeping the trail and grades. */
+	setColors(colors: StageColors): void {
+		this.#colors = colors;
+		if (!this.#layout) return;
+		this.#renderer = this.#newRenderer(this.#layout);
+		this.#headers.clear();
+		this.#paintNotes();
 	}
 
 	setPart(part: GamePart): void {
@@ -169,8 +206,8 @@ export class GameStage {
 	#newRenderer(layout: LaidOutScore, background: string | null = null): CanvasRenderer {
 		return new this.#engine.CanvasRenderer(this.#canvases.score.getContext('2d')!, layout, {
 			fontFamily: this.#font,
-			labelFontFamily: 'system-ui, sans-serif',
-			foreground: STAGE_COLORS.ink,
+			labelFontFamily: LABEL_FONT,
+			foreground: this.#colors.ink,
 			background
 		});
 	}
@@ -178,21 +215,26 @@ export class GameStage {
 	#paintNotes(): void {
 		const inks = new Map<NoteId, string>();
 		for (const [step, grade] of this.#grades) {
-			const ink = GRADE_INK[grade];
+			const ink = gradeInk(grade, this.#colors);
 			if (ink) for (const id of this.#part?.steps[step]?.noteIds ?? []) inks.set(id, ink);
 		}
 		this.#renderer?.setNoteColors(inks);
 	}
 
-	/** Forgets the trail and grades from `wholes` on (everything by default). */
-	clear(wholes = -Infinity): void {
+	/** Forgets the trail and grades from `wholes` up to `until` (everything by
+	 * default). */
+	clear(wholes = -Infinity, until = Infinity): void {
 		const steps = this.#part?.steps ?? [];
-		let keep = this.#trail.length;
-		while (keep > 0 && this.#trail[keep - 1].wholes >= wholes) keep--;
-		this.#trail.length = keep;
+		const later = this.#trail.filter((point) => point.wholes >= until);
+		// What follows the cleared stretch starts a stroke of its own.
+		if (later.length > 0) later[0] = { ...later[0], gap: true };
+		this.#trail = [...this.#trail.filter((point) => point.wholes < wholes), ...later];
 		this.#lastVoiced = null;
 		this.#cursor = 0;
-		for (const step of [...this.#grades.keys()]) if (!steps[step] || steps[step].wholes >= wholes - 1e-6) this.#grades.delete(step);
+		for (const step of [...this.#grades.keys()]) {
+			const at = steps[step]?.wholes;
+			if (at === undefined || (at >= wholes - 1e-6 && at < until - 1e-6)) this.#grades.delete(step);
+		}
 		this.#labels = [];
 		this.#sparks = [];
 		this.#paintNotes();
@@ -220,7 +262,12 @@ export class GameStage {
 			tune: !sounding ? 'free' : cents <= settings.toleranceCents ? 'inTune' : cents <= settings.closeCents ? 'close' : 'off',
 			gap: !last || wholes - last.wholes > BREAK_WHOLES || Math.abs(place.position - lastPosition) > BREAK_POSITIONS
 		};
-		this.#trail.push(point);
+		// Readings come in order, except where a loop goes back before a trail
+		// kept from later on.
+		let at = this.#firstPointFrom(wholes);
+		// Two frames can share a moment: the newer one goes after.
+		while (this.#trail[at]?.wholes === wholes) at++;
+		this.#trail.splice(at, 0, point);
 		this.#lastVoiced = point;
 		if (point.tune === 'inTune' && !this.#calm && this.#sparks.length < 70) {
 			const now = performance.now();
@@ -239,9 +286,18 @@ export class GameStage {
 	setGrade(step: number, judged: JudgedNote, text: string | null): void {
 		this.#grades.set(step, judged.grade);
 		this.#paintNotes();
-		const ink = GRADE_INK[judged.grade];
 		const at = this.#part?.steps[step];
-		if (text && ink && at) this.#labels.push({ text, color: ink, wholes: at.wholes + at.durationWholes / 2, born: performance.now() });
+		if (text && at) this.#labels.push({ text, grade: judged.grade, wholes: at.wholes + at.durationWholes / 2, born: performance.now() });
+	}
+
+	/** Fades everything outside these whole notes; null for no loop. */
+	setLoop(span: { from: number; to: number } | null): void {
+		this.#loop = span;
+	}
+
+	/** Each bar's start, whole notes. */
+	get barStarts(): readonly number[] {
+		return this.#lane?.measureStarts ?? [];
 	}
 
 	/** The step whose note was tapped, or null. */
@@ -327,7 +383,7 @@ export class GameStage {
 		const lane = this.#lane!;
 		const ss = this.#layout!.staffSpacePx;
 		// Alternate bars are a shade apart, so the scroll reads at a glance.
-		ctx.fillStyle = STAGE_COLORS.paperAlt;
+		ctx.fillStyle = this.#colors.paperAlt;
 		for (const measure of this.#layout!.measures) {
 			if (measure.staffIndex !== 0 || measure.index % 2 === 0) continue;
 			const x = measure.region.x - camera;
@@ -349,13 +405,15 @@ export class GameStage {
 				if (y === undefined) continue;
 				ctx.beginPath();
 				ctx.roundRect(left, y - height / 2, right - left, height, height / 2);
-				ctx.fillStyle = STAGE_COLORS.pill;
+				ctx.fillStyle = this.#colors.accent;
+				ctx.globalAlpha = 0.2;
 				ctx.fill();
+				ctx.globalAlpha = 1;
 				// What was sung in tune fills the pill in as it goes by.
 				ctx.save();
 				ctx.clip();
-				ctx.fillStyle = STAGE_COLORS.inTune;
-				ctx.globalAlpha = 0.55;
+				ctx.fillStyle = this.#colors.inTune;
+				ctx.globalAlpha = 0.4;
 				let start: number | null = null;
 				let last = 0;
 				const flush = () => {
@@ -378,7 +436,7 @@ export class GameStage {
 				if (grade === 'miss') {
 					ctx.beginPath();
 					ctx.roundRect(left, y - height / 2, right - left, height, height / 2);
-					ctx.fillStyle = STAGE_COLORS.off;
+					ctx.fillStyle = this.#colors.off;
 					ctx.globalAlpha = 0.28;
 					ctx.fill();
 					ctx.globalAlpha = 1;
@@ -398,8 +456,8 @@ export class GameStage {
 		if (!header) return;
 		ctx.setTransform(this.#ratio, 0, 0, this.#ratio, 0, 0);
 		const fade = ctx.createLinearGradient(header.width, 0, header.width + 28, 0);
-		fade.addColorStop(0, STAGE_COLORS.paper);
-		fade.addColorStop(1, 'rgba(29, 17, 71, 0)');
+		fade.addColorStop(0, this.#colors.paper);
+		fade.addColorStop(1, `${this.#colors.paper}00`);
 		ctx.fillStyle = fade;
 		ctx.fillRect(0, 0, header.width + 28, this.#height);
 		ctx.save();
@@ -439,7 +497,7 @@ export class GameStage {
 			const digits = measure.ops.flatMap((op) => (op.kind === 'glyph' && isDigit(op) ? [op.x] : []));
 			const width = digits.length > 0 ? Math.min(...digits) - ss * 0.4 : ss * 6;
 			const layout = { ...full, measures: [{ ...measure, ops: measure.ops.filter((op) => !isDigit(op)) }] };
-			header = { renderer: this.#newRenderer(layout, STAGE_COLORS.paper), width, top: full.staffTopY - (this.#layout!.staffTopY - this.#offsetY) };
+			header = { renderer: this.#newRenderer(layout, this.#colors.paper), width, top: full.staffTopY - (this.#layout!.staffTopY - this.#offsetY) };
 			this.#headers.set(key, header);
 		}
 		return header;
@@ -457,13 +515,39 @@ export class GameStage {
 		return lo;
 	}
 
+	/** Fades the bars outside the loop and marks its ends. */
+	#drawLoop(ctx: CanvasRenderingContext2D, camera: number): void {
+		const { measures, staffSpacePx: ss } = this.#layout!;
+		const { from, to } = this.#loop!;
+		const edge = (wholes: number, fallback: number) => {
+			const bar = this.barStarts.findIndex((start) => Math.abs(start - wholes) < 1e-6);
+			const measure = measures.find((one) => one.staffIndex === 0 && one.index === bar);
+			return measure ? measure.region.x - camera : fallback;
+		};
+		const left = from <= 0 ? -Infinity : edge(from, -Infinity);
+		const right = edge(to, Infinity);
+		for (const [x, outward] of [
+			[left, -1],
+			[right, 1]
+		]) {
+			if (!Number.isFinite(x)) continue;
+			ctx.fillStyle = this.#colors.paper;
+			ctx.globalAlpha = 0.65;
+			if (outward < 0) ctx.fillRect(0, 0, Math.max(0, x), this.#height);
+			else if (x < this.#width) ctx.fillRect(Math.max(0, x), 0, this.#width, this.#height);
+			ctx.globalAlpha = 1;
+			ctx.fillStyle = this.#colors.accent;
+			ctx.fillRect(outward < 0 ? x : x - ss * 0.3, 0, ss * 0.3, this.#height);
+		}
+	}
+
 	#drawFront(camera: number, from: number, live: boolean): void {
 		const ctx = this.#begin(this.#canvases.front);
 		const now = performance.now();
 		const ss = this.#layout!.staffSpacePx;
 		const head = this.playheadX;
 
-		ctx.fillStyle = STAGE_COLORS.playhead;
+		ctx.fillStyle = this.#colors.accent;
 		ctx.globalAlpha = 0.85;
 		ctx.fillRect(head - 1, 0, 2, this.#height);
 		ctx.globalAlpha = 1;
@@ -476,6 +560,7 @@ export class GameStage {
 			ctx.rect(left, 0, this.#width - left, this.#height);
 			ctx.clip();
 		}
+		if (this.#loop) this.#drawLoop(ctx, camera);
 		ctx.translate(-camera, -this.#offsetY);
 		ctx.lineCap = 'round';
 		ctx.lineJoin = 'round';
@@ -495,12 +580,13 @@ export class GameStage {
 				const point = this.#trail[i];
 				const nx = this.#pointX(point);
 				const ny = this.#pointY(point);
-				if (point.gap || point.tune !== tune) {
+				const starts = point.gap || i === first;
+				if (starts || point.tune !== tune) {
 					if (tune !== null) ctx.stroke();
 					tune = point.tune;
-					ctx.strokeStyle = STAGE_COLORS[tune];
+					ctx.strokeStyle = this.#colors[tune];
 					ctx.beginPath();
-					if (point.gap) ctx.moveTo(nx, ny);
+					if (starts) ctx.moveTo(nx, ny);
 					else {
 						ctx.moveTo(x, y);
 						ctx.lineTo(nx, ny);
@@ -513,7 +599,7 @@ export class GameStage {
 		}
 
 		this.#sparks = this.#sparks.filter((spark) => now - spark.born < SPARK_MS);
-		ctx.fillStyle = STAGE_COLORS.inTune;
+		ctx.fillStyle = this.#colors.inTune;
 		for (const spark of this.#sparks) {
 			const age = (now - spark.born) / 1000;
 			ctx.globalAlpha = 1 - (now - spark.born) / SPARK_MS;
@@ -526,9 +612,9 @@ export class GameStage {
 
 		// The voice itself, riding the playhead while it sounds.
 		const last = this.#lastVoiced;
-		if (live && last && last === this.#trail[this.#trail.length - 1] && Math.abs(this.#wholes - last.wholes) < 0.25) {
+		if (live && last && Math.abs(this.#wholes - last.wholes) < 0.25) {
 			const y = this.#pointY(last) - this.#offsetY;
-			ctx.fillStyle = STAGE_COLORS[last.tune];
+			ctx.fillStyle = this.#colors[last.tune];
 			ctx.globalAlpha = 0.3;
 			ctx.beginPath();
 			ctx.arc(head, y, ss * 1.1, 0, Math.PI * 2);
@@ -541,12 +627,12 @@ export class GameStage {
 
 		this.#labels = this.#labels.filter((label) => now - label.born < LABEL_MS);
 		ctx.textAlign = 'center';
-		ctx.font = `700 ${Math.round(Math.max(14, ss * 1.35))}px system-ui, sans-serif`;
+		ctx.font = `700 ${Math.round(Math.max(14, ss * 1.35))}px ${LABEL_FONT}`;
 		const labelY = this.#layout!.staffTopY - this.#offsetY - ss * 3.2;
 		for (const label of this.#labels) {
 			const age = (now - label.born) / LABEL_MS;
 			ctx.globalAlpha = Math.min(1, (1 - age) * 2);
-			ctx.fillStyle = label.color;
+			ctx.fillStyle = gradeInk(label.grade, this.#colors) ?? this.#colors.ink;
 			ctx.fillText(label.text, this.#lane!.xAt(label.wholes) - camera, Math.max(18, labelY) - (this.#calm ? 0 : age * ss));
 		}
 		ctx.globalAlpha = 1;
