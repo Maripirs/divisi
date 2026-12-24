@@ -66,6 +66,9 @@ export interface ConvertResult {
 	 * of an auto-split divisi merged back onto one staff, so a caller can
 	 * mute exactly what a staff shows. */
 	staffMixParts: MixPart[][];
+	/** Per staff, the part ids a mark drawn on it can be filed under: the
+	 * staff's own id first, then any split desks merged into it. */
+	staffKeys: MixPart[][];
 }
 
 /** Fallback color applied to non-selected notes in highlighted mode
@@ -86,7 +89,7 @@ export function convert(parsed: ParsedMIDI, partId: MixPart): ConvertResult {
 
 	const body = bodyXML(measureUnitSpans.map((pieces) => [pieces]), grid, useFlats, attributes);
 	const xml = scoreXML([{ id: 'P1', name: info.label, body }]);
-	return { xml, msPerWholeNote: unitMs * UNITS_PER_WHOLE_NOTE, staffVisualStates: ['active'], staffBases: [info.base], staffMixParts: [[info.id]] };
+	return { xml, msPerWholeNote: unitMs * UNITS_PER_WHOLE_NOTE, staffVisualStates: ['active'], staffBases: [info.base], staffMixParts: [[info.id]], staffKeys: [[info.id]] };
 }
 
 /**
@@ -158,17 +161,20 @@ export function convertVisualParts(
 		return { id: `P${index + 1}`, name: part.label, body };
 	});
 
+	// A merged staff's id is its base voice, which no mixer part has.
+	const staffMixParts = visibleParts.map((part) =>
+		parsed.parts.some((mix) => mix.id === part.id)
+			? [part.id]
+			: parsed.parts.filter((mix) => mix.autoSplit && mix.base === part.id).map((mix) => mix.id)
+	);
+
 	return {
 		xml: scoreXML(parts),
 		msPerWholeNote: unitMs * UNITS_PER_WHOLE_NOTE,
 		staffVisualStates: visibleParts.map((part) => displayVisualStates[part.id]),
 		staffBases: visibleParts.map((part) => part.base),
-		// A merged staff's id is its base voice, which no mixer part has.
-		staffMixParts: visibleParts.map((part) =>
-			parsed.parts.some((mix) => mix.id === part.id)
-				? [part.id]
-				: parsed.parts.filter((mix) => mix.autoSplit && mix.base === part.id).map((mix) => mix.id)
-		)
+		staffMixParts,
+		staffKeys: visibleParts.map((part, i) => [...new Set([part.id, ...staffMixParts[i]])])
 	};
 }
 

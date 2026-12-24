@@ -1,5 +1,6 @@
 <script lang="ts">
 	import StampShape from '$lib/components/StampShape.svelte';
+	import { markSyncStatus } from '$lib/offline/markSync';
 	import { m } from '$lib/paraglide/messages';
 	import {
 		PEN_COLORS,
@@ -38,7 +39,7 @@
 	const textSize = $derived(markup.textSize);
 	const canPlaceCue = $derived(markup.canPlaceCue);
 	const selectedCue = $derived(markup.selectedCue);
-	const recentMarkIds = $derived(markup.recentMarkIds);
+	const canUndo = $derived(markup.canUndo);
 	const markupError = $derived(markup.markupError);
 
 	function commitCueTime(value: string): void {
@@ -136,10 +137,23 @@
 		>
 			⌫
 		</button>
-		<button class="tool-btn" onclick={markup.undoLastMark} disabled={recentMarkIds.length === 0} aria-label={m.markup_undo()}>
+		<button class="tool-btn" onclick={markup.undo} disabled={!canUndo} aria-label={m.markup_undo()}>
 			↺
 		</button>
 	</div>
+	{#if markup.penSeen}
+		<!-- Only once a stylus has been used here: until then fingers simply
+		     draw, and there is nothing to choose. -->
+		<button
+			type="button"
+			class="finger-toggle"
+			class:active={markup.fingerDraws}
+			aria-pressed={markup.fingerDraws}
+			onclick={() => markup.setFingerDraws(!markup.fingerDraws)}
+		>
+			{m.markup_finger_draws()}
+		</button>
+	{/if}
 	{#if tool === 'pen' || tool === 'stamp' || tool === 'text' || tool === 'cue'}
 		<div class="option-row">
 			{#each PEN_COLORS as color (color)}
@@ -245,6 +259,8 @@
 	{/if}
 	{#if markupError}
 		<p class="markup-error">{markupError}</p>
+	{:else if $markSyncStatus.stalled}
+		<p class="markup-pending" role="status">{m.markup_saved_on_device()}</p>
 	{/if}
 	</div>
 	{/if}
@@ -362,6 +378,30 @@
 		.markup-toolbar {
 			animation: none;
 		}
+	}
+
+	.finger-toggle {
+		align-self: flex-start;
+		padding: 0.3rem 0.65rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-full);
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 0.75rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.finger-toggle.active {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.markup-pending {
+		margin: 0;
+		max-width: 14rem;
+		font-size: 0.75rem;
+		color: var(--text-muted);
 	}
 
 	.tool-row,

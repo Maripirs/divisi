@@ -238,6 +238,8 @@
 	"markup_text_smaller": "Texto más pequeño",
 	"markup_text_larger": "Texto más grande",
 	"markup_text_delete": "Eliminar texto",
+	"markup_finger_draws": "Dibujar con el dedo",
+	"markup_saved_on_device": "Guardado en este dispositivo. Se sincronizará cuando vuelva la conexión.",
 	"markup_stamp_crescendo": "Crescendo",
 	"markup_stamp_diminuendo": "Diminuendo",
 	"markup_stamp_breath": "Marca de respiración",

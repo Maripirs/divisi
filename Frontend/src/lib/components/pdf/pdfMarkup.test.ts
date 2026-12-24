@@ -24,14 +24,20 @@ describe('strokePathD', () => {
 		expect(strokePathD([[0.1, 0.2]])).toBe('M0.1 0.2');
 	});
 
-	it('moves to the first point and lines to the rest', () => {
+	it('joins two points with a line, and rounds the corners of more', () => {
 		expect(
 			strokePathD([
 				[0, 0],
 				[0.5, 0.25],
 				[1, 0.5]
 			])
-		).toBe('M0 0 L0.5 0.25 L1 0.5');
+		).toBe('M0 0 Q0.5 0.25 0.75 0.375 L1 0.5');
+		expect(
+			strokePathD([
+				[0, 0],
+				[1, 1]
+			])
+		).toBe('M0 0 L1 1');
 	});
 });
 

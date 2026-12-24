@@ -7,6 +7,9 @@ export interface StaffLayoutSection {
 	startWholeNotes: number;
 	endWholeNotes: number;
 	staffVisualStates: VisualState[];
+	/** Per staff, the part ids a mark drawn on it can be filed under: two
+	 * parts sharing a staff both find their marks there. */
+	staffKeys: MixPart[][];
 	firstMeasure: number;
 	lastMeasure: number;
 }
@@ -176,9 +179,11 @@ export function buildAdaptiveStaffSections(
 	if (measureNumbers.some((n, i) => n !== i + 1)) return null;
 
 	const partStates = new Map<string, VisualState>();
+	const mixIds = new Map<string, MixPart>();
 	for (const [index, part] of sourceParts.entries()) {
 		const partId = part.getAttribute('id')!;
 		const mixId = parsed.trackParts[index] ?? 'accompaniment';
+		mixIds.set(partId, mixId);
 		partStates.set(partId, partVisualState(visualStates, mixId));
 	}
 	const firstOfPair = new Map(layout.sharedPairs);
@@ -201,6 +206,7 @@ export function buildAdaptiveStaffSections(
 		const root = sectionDoc.documentElement;
 		const partList = root.querySelector('part-list')!;
 		const staffVisualStates: VisualState[] = [];
+		const staffKeys: MixPart[][] = [];
 		for (const [index, sourcePart] of sourceParts.entries()) {
 			const id = sourcePart.getAttribute('id')!;
 			const state = partStates.get(id)!;
@@ -211,6 +217,7 @@ export function buildAdaptiveStaffSections(
 			const combine = secondId && partStates.get(secondId) !== 'off';
 			const combinedState: VisualState = combine && partStates.get(secondId) === 'active' ? 'active' : state;
 			staffVisualStates.push(combinedState);
+			staffKeys.push([mixIds.get(id)!, ...(combine ? [mixIds.get(secondId)!] : [])]);
 			const scorePart = sectionDoc.importNode(scoreParts[index], true);
 			if (combine) {
 				const name = scorePart.querySelector('part-name');
@@ -244,6 +251,7 @@ export function buildAdaptiveStaffSections(
 			startWholeNotes: starts[firstMeasure - 1],
 			endWholeNotes: lastMeasure === count ? elapsed : starts[lastMeasure],
 			staffVisualStates,
+			staffKeys,
 			firstMeasure,
 			lastMeasure
 		};

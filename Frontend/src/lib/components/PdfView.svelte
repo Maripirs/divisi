@@ -158,7 +158,6 @@
 		setShowDirector: (value) => (showDirectorMarkup = value),
 		isOwningGroupAdmin: () => isOwningGroupAdmin,
 		aspectFor: (pageIndex) => pageAspects[pageIndex] ?? 1.4142,
-		canvasFor: (pageIndex) => canvasRefs[pageIndex],
 		getReferencePositionMs: () => getReferencePositionMs(),
 		canPlaceCue: () => canPlaceCue() && !!pieceId,
 		audioSourceIsReference: () => audioSourceIsReference,
@@ -457,8 +456,7 @@
 						<canvas bind:this={canvasRefs[i]}></canvas>
 						<PdfMarkupLayer
 							pageIndex={i}
-							aspect={pageAspects[i] ?? 1.4142}
-							canvas={canvasRefs[i]}
+							viewHeight={pageAspects[i] ?? 1.4142}
 							{markup}
 							{canMarkup}
 						/>

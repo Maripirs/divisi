@@ -19,6 +19,9 @@
 		type LayoutToContainer,
 		type OnsetGroup
 	} from '$lib/components/score/engineAdapter';
+	import ScoreMarkupLayer from '$lib/components/score/ScoreMarkupLayer.svelte';
+	import type { ScoreMarkupBinding } from '$lib/components/score/scoreMarkup.svelte';
+	import type { ScoreGeometry, StaffMeasure } from '$lib/components/score/scoreGeometry';
 	import { m } from '$lib/paraglide/messages';
 	// Type-only imports: erased at compile time. The engine itself is loaded
 	// with a dynamic `import()` inside `onMount` (browser-only), the same way
@@ -84,7 +87,9 @@
 		showZoomControls = true,
 		practiceNoteIds = null,
 		noteColors = null,
-		onScore
+		onScore,
+		markup,
+		onLayout
 	}: {
 		xml: string;
 		positionWholeNotes: number;
@@ -117,6 +122,10 @@
 		/** Called with every score the view shows (and its onset index), so
 		 * Step mode can walk the same note ids the view paints. */
 		onScore?: (score: Score, onsets: OnsetIndex) => void;
+		/** Hand-drawn markup over the score; leave out for none. */
+		markup?: ScoreMarkupBinding;
+		/** Where every measure ended up, after each layout. */
+		onLayout?: (geometry: ScoreGeometry) => void;
 	} = $props();
 
 	// Staff space at zoom 1, matching OSMD's 10 px per unit at `Zoom` 1.
@@ -389,6 +398,37 @@
 		return box ? layoutToContainer(first.region, box) : null;
 	});
 
+	// For the markup layer and page turns: every measure in container space.
+	let geometry = $derived.by((): ScoreGeometry | null => {
+		layoutVersion;
+		const current = view;
+		const transform = toContainer;
+		if (!current || !transform || (!markup && !onLayout)) return null;
+		const { layout } = current;
+		const measures: StaffMeasure[] = [];
+		for (const { index, staffIndex, region } of layout.measures) {
+			const row = layout.systems.find((r) => r.staffIndex === staffIndex && r.measureIndices.includes(index));
+			if (!row) continue;
+			measures.push({
+				measure: index,
+				staff: staffIndex,
+				x: transform.originX + region.x * transform.scale,
+				width: region.width * transform.scale,
+				top: transform.originY + row.topY * transform.scale
+			});
+		}
+		return {
+			space: layout.staffSpacePx * transform.scale,
+			width: container.clientWidth,
+			height: transform.originY + layout.height * transform.scale,
+			measures
+		};
+	});
+
+	$effect(() => {
+		if (geometry) onLayout?.(geometry);
+	});
+
 	/** The container-space strip a cursor or marker at `noteIds` sits on:
 	 * left of the earliest head, spanning the system's staves. */
 	function onsetStrip(noteIds: readonly NoteId[]): { x: number; top: number; bottom: number } | null {
@@ -613,7 +653,7 @@
 		// A marker's own `onclick` opens it. Svelte delegates that handler to
 		// the document root, so its `stopPropagation` runs after this native
 		// listener has already fired: skip marker clicks here explicitly.
-		if (event.target instanceof Element && event.target.closest('.marker')) return;
+		if (event.target instanceof Element && event.target.closest('.marker, .score-markup')) return;
 		// Container padding-box coordinates, the space `noteBox` reports in.
 		const rect = container.getBoundingClientRect();
 		const x = event.clientX - rect.left - container.clientLeft + container.scrollLeft;
@@ -734,6 +774,9 @@
 				></button>
 			{/each}
 		</div>
+		{#if markup && geometry}
+			<ScoreMarkupLayer binding={markup} {geometry} />
+		{/if}
 	</div>
 	{#if rendering && showBadge}
 		<ScoreRenderBadge />

@@ -51,7 +51,8 @@ export const pinchZoom: Action<HTMLElement, PinchZoomParams> = (node, params) =>
 	let pendingZoom: number | null = null;
 
 	function handleTouchStart(event: TouchEvent): void {
-		if (event.touches.length !== 2) {
+		// An armed markup tool has claimed the touch: two fingers scroll there.
+		if (event.touches.length !== 2 || event.defaultPrevented) {
 			pinchState = null;
 			return;
 		}

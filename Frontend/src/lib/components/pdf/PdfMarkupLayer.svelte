@@ -22,20 +22,49 @@
 	 */
 	let {
 		pageIndex,
-		aspect,
-		canvas,
+		viewWidth = 1,
+		viewHeight,
 		markup,
 		canMarkup
 	}: {
+		/** The PDF page, or the score section, this layer covers. */
 		pageIndex: number;
-		/** `height / width` of this page's rendered canvas, for the SVG
-		 * overlay's `viewBox`. pdf.js owns the value (`PdfView.pageAspects`). */
-		aspect: number;
-		/** This page's canvas element, owned by `PdfView`. */
-		canvas: HTMLCanvasElement | undefined;
+		/** The surface's size in its own units: `1` by `height / width` for a
+		 * PDF page, any size for the score. The layer must have the same shape
+		 * on screen. */
+		viewWidth?: number;
+		viewHeight: number;
 		markup: PdfMarkupController;
 		canMarkup: boolean;
 	} = $props();
+
+	let layer = $state<SVGSVGElement | undefined>();
+
+	// The browser decides whether a touch scrolls when it starts, and only a
+	// non-passive listener gets a say (Svelte's own `ontouchstart` is passive).
+	$effect(() => {
+		const element = layer;
+		if (!element) return;
+		const claim = (event: TouchEvent) => {
+			if (markup.claimsTouch() && event.cancelable) event.preventDefault();
+		};
+		element.addEventListener('touchstart', claim, { passive: false });
+		return () => element.removeEventListener('touchstart', claim);
+	});
+
+	function textEditorStyle(editor: NonNullable<typeof textEditor>): string {
+		const unit = (layer?.getBoundingClientRect().width ?? 720) / viewWidth;
+		return [
+			`left: ${(editor.x / viewWidth) * 100}%`,
+			`top: ${(editor.y / viewHeight) * 100}%`,
+			`color: ${inkFor(editor.color)}`,
+			`font-size: ${Math.max(14, Math.round(editor.width * unit))}px`
+		].join('; ');
+	}
+
+	/** The near-black pen would vanish on the score's dark theme, so there it
+	 * takes the theme's own ink. A PDF page is always white. */
+	const inkFor = (color: string) => (markup.onScore && color === '#111827' ? 'var(--text)' : color);
 
 	/** A group-layer mark the caller can't edit right now: render it in the
 	 * muted / dashed "director" treatment (mirrors F20's PieceNotesPanel). */
@@ -75,20 +104,22 @@
 		class="markup-layer"
 		class:markup-layer--editable={markup.annotationMode}
 		class:markup-layer--active={markup.annotationMode && markup.tool !== null}
-		viewBox="0 0 1 {aspect}"
+		class:markup-layer--fingers-scroll={!markup.fingerDraws}
+		bind:this={layer}
+		viewBox="0 0 {viewWidth} {viewHeight}"
 		preserveAspectRatio="xMidYMid meet"
 		role="presentation"
 		onpointerdown={(e) => markup.handleMarkupPointerDown(e, pageIndex)}
 		onpointermove={(e) => markup.handleMarkupPointerMove(e, pageIndex)}
 		onpointerup={markup.handleMarkupPointerUp}
-		onpointercancel={markup.handleMarkupPointerUp}
+		onpointercancel={markup.handleMarkupPointerCancel}
 	>
 		{#each markup.marksForPage(pageIndex) as mark (mark.id)}
 			{#if mark.kind === 'stroke' && mark.points}
 				<path
 					class:markup-mark--director={directorLook(mark)}
-					d={strokePathD(mark.points)}
-					stroke={mark.color}
+					d={(mark.segments ?? [mark.points]).map(strokePathD).join(' ')}
+					stroke={inkFor(mark.color)}
 					stroke-width={mark.width ?? PEN_WIDTHS[1]}
 					fill="none"
 					stroke-linecap="round"
@@ -98,7 +129,7 @@
 				<g
 					class="stamp-mark"
 					class:markup-mark--director={directorLook(mark)}
-					style:color={mark.color}
+					style:color={inkFor(mark.color)}
 					transform={`translate(${mark.x} ${mark.y}) scale(${markup.sizeForStamp(mark)})`}
 				>
 					<StampShape type={mark.stampType} />
@@ -113,7 +144,7 @@
 					class:cue-mark--selected={markup.selectedCueId === mark.id}
 					class:cue-mark--editable={markup.annotationMode && markup.isMarkInteractive(mark)}
 					class:markup-mark--director={directorLook(mark)}
-					style:color={mark.color}
+					style:color={inkFor(mark.color)}
 					transform={`translate(${mark.x} ${mark.y})`}
 					role="button"
 					tabindex="0"
@@ -125,7 +156,7 @@
 					onkeydown={(event) => {
 						if (event.key === 'Enter' || event.key === ' ') {
 							event.preventDefault();
-							void markup.handleCuePointerUp(new PointerEvent('pointerup'), mark);
+							markup.handleCuePointerUp(new PointerEvent('pointerup'), mark);
 						}
 					}}
 				>
@@ -137,7 +168,7 @@
 					class="text-mark"
 					class:text-mark--editable={markup.annotationMode && markup.isMarkInteractive(mark)}
 					class:markup-mark--director={directorLook(mark)}
-					style:color={mark.color}
+					style:color={inkFor(mark.color)}
 					transform={`translate(${mark.x} ${mark.y})`}
 					role="button"
 					tabindex={markup.annotationMode && markup.isMarkInteractive(mark) ? 0 : -1}
@@ -168,7 +199,7 @@
 		{#if markup.activeStroke && markup.activeStrokePage === pageIndex}
 			<path
 				d={strokePathD(markup.activeStroke)}
-				stroke={markup.penColor}
+				stroke={inkFor(markup.penColor)}
 				stroke-width={markup.penWidth}
 				fill="none"
 				stroke-linecap="round"
@@ -179,10 +210,10 @@
 	{#if textEditor && textEditor.pageIndex === pageIndex}
 		<form
 			class="text-editor"
-			style={markup.textEditorStyle(pageIndex)}
+			style={textEditorStyle(textEditor)}
 			onsubmit={(event) => {
 				event.preventDefault();
-				void markup.commitTextEditor();
+				markup.commitTextEditor();
 			}}
 		>
 			<!-- `pointerdown` preventDefault keeps focus in the field so the
@@ -250,6 +281,12 @@
 		   the page, so native panning has to be fully handed over here. */
 		touch-action: none;
 		cursor: crosshair;
+	}
+
+	/* Drawing with a stylus: fingers go back to scrolling natively. The
+	   stylus itself is kept from scrolling by the `touchstart` listener. */
+	.markup-layer--active.markup-layer--fingers-scroll {
+		touch-action: pan-x pan-y;
 	}
 
 	/* The shared director layer shown to someone who can't edit it right now:

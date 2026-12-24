@@ -1,7 +1,7 @@
 import { ApiError, jsonInit, makeCall } from './client';
 
-/** Freehand pen strokes, stamps, and text drawn on a piece's PDF pages, rendered by
- * `PdfView.svelte`. Calls
+/** Freehand pen strokes, stamps, and text drawn on a piece's PDF pages or its
+ * engraved score. Calls
  * `routes/piece/[id]/markup/**`'s authenticated proxy routes, same
  * session-stays-server-side pattern as `$lib/api/annotations.ts`. `x`/`y`/
  * `points` are fractions of the PDF page's own rendered width — see
@@ -11,6 +11,23 @@ export type MarkKind = 'stroke' | 'stamp' | 'text' | 'cue';
  * a group-owned piece (any member reads it, any owning-group admin edits it,
  * see Backend B17). */
 export type MarkupScope = 'personal' | 'group';
+
+/** Where a mark was drawn: a PDF page, or the engraved score. */
+export type MarkupSurface = 'pdf' | 'score';
+
+/** What a mark on the engraved score hangs on. The score reflows with zoom
+ * and screen width, so there is no page to pin it to; see
+ * `$lib/components/score/scoreGeometry.ts` for how this maps to pixels. */
+export interface MarkAnchor {
+	/** 0-based measure, in file order. */
+	measure: number;
+	/** The part whose staff it sits on (a `MixPart` id). */
+	staff: string;
+	/** How far across the measure, 0-1. */
+	fx: number;
+	/** A stroke across barlines: its points are `[measure position, y]`. */
+	span: boolean;
+}
 
 export interface MarkupMark {
 	id: string;
@@ -29,6 +46,9 @@ export interface MarkupMark {
 	/** F22 / Backend B18: milliseconds into the reference recording a
 	 * `kind: 'cue'` marker seeks to. `null` for every other kind. */
 	timeMs: number | null;
+	/** `null` for a mark on a PDF page. When set, `x`/`y`/`points` are
+	 * offsets from the anchor rather than page positions. */
+	anchor: MarkAnchor | null;
 	createdAt: string;
 }
 
@@ -47,6 +67,7 @@ interface MarkupMarkResponse {
 	y: number | null;
 	text: string | null;
 	time_ms: number | null;
+	anchor?: MarkAnchor | null;
 	created_at: string;
 }
 
@@ -58,6 +79,7 @@ export interface MarkupMarkPatch {
 	y?: number;
 	/** F22: re-time a cue. Sent to the Backend as `time_ms`. */
 	timeMs?: number;
+	anchor?: MarkAnchor;
 }
 
 export class MarkupApiError extends ApiError {
@@ -85,12 +107,17 @@ function toMark(body: MarkupMarkResponse): MarkupMark {
 		y: body.y,
 		text: body.text,
 		timeMs: body.time_ms,
+		anchor: body.anchor ?? null,
 		createdAt: body.created_at
 	};
 }
 
-export async function listMarks(pieceId: string, scope: MarkupScope = 'personal'): Promise<MarkupMark[]> {
-	const res = await call(`/piece/${encodeURIComponent(pieceId)}/markup?scope=${scope}`);
+export async function fetchMarks(
+	pieceId: string,
+	scope: MarkupScope,
+	surface: MarkupSurface
+): Promise<MarkupMark[]> {
+	const res = await call(`/piece/${encodeURIComponent(pieceId)}/markup?scope=${scope}&surface=${surface}`);
 	const body = (await res.json()) as MarkupMarkResponse[];
 	return body.map(toMark);
 }
@@ -109,69 +136,27 @@ export async function listGroupCues(pieceId: string, guestCode?: string): Promis
 	return body.map(toMark).filter((mark) => mark.kind === 'cue');
 }
 
-export async function createStroke(
-	pieceId: string,
-	pageNumber: number,
-	color: string,
-	width: number,
-	points: [number, number][],
-	scope: MarkupScope = 'personal'
-): Promise<MarkupMark> {
-	const res = await call(
-		`/piece/${encodeURIComponent(pieceId)}/markup`,
-		jsonInit('POST', { page_number: pageNumber, kind: 'stroke', color, width, points, scope })
+/** Saves a new mark under the id the device gave it. Sending the same one
+ * twice is safe: the Backend answers with the mark it already has. */
+export async function postMark(mark: MarkupMark): Promise<void> {
+	await call(
+		`/piece/${encodeURIComponent(mark.pieceId)}/markup`,
+		jsonInit('POST', {
+			id: mark.id,
+			page_number: mark.pageNumber,
+			kind: mark.kind,
+			color: mark.color,
+			scope: mark.scope,
+			width: mark.width,
+			points: mark.points,
+			stamp_type: mark.stampType,
+			x: mark.x,
+			y: mark.y,
+			text: mark.text,
+			time_ms: mark.timeMs,
+			anchor: mark.anchor
+		})
 	);
-	return toMark(await res.json());
-}
-
-export async function createStamp(
-	pieceId: string,
-	pageNumber: number,
-	color: string,
-	stampType: string,
-	width: number,
-	x: number,
-	y: number,
-	scope: MarkupScope = 'personal'
-): Promise<MarkupMark> {
-	const res = await call(
-		`/piece/${encodeURIComponent(pieceId)}/markup`,
-		jsonInit('POST', { page_number: pageNumber, kind: 'stamp', color, width, stamp_type: stampType, x, y, scope })
-	);
-	return toMark(await res.json());
-}
-
-export async function createText(
-	pieceId: string,
-	pageNumber: number,
-	color: string,
-	width: number,
-	text: string,
-	x: number,
-	y: number,
-	scope: MarkupScope = 'personal'
-): Promise<MarkupMark> {
-	const res = await call(
-		`/piece/${encodeURIComponent(pieceId)}/markup`,
-		jsonInit('POST', { page_number: pageNumber, kind: 'text', color, width, text, x, y, scope })
-	);
-	return toMark(await res.json());
-}
-
-export async function createCue(
-	pieceId: string,
-	pageNumber: number,
-	color: string,
-	x: number,
-	y: number,
-	timeMs: number,
-	scope: MarkupScope = 'personal'
-): Promise<MarkupMark> {
-	const res = await call(
-		`/piece/${encodeURIComponent(pieceId)}/markup`,
-		jsonInit('POST', { page_number: pageNumber, kind: 'cue', color, x, y, time_ms: timeMs, scope })
-	);
-	return toMark(await res.json());
 }
 
 export async function updateMark(pieceId: string, markId: string, patch: MarkupMarkPatch): Promise<MarkupMark> {

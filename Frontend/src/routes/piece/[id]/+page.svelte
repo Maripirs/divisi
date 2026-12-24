@@ -45,6 +45,8 @@
 	import AdaptiveScoreView from '$lib/components/AdaptiveScoreView.svelte';
 	import EngineScoreView from '$lib/components/EngineScoreView.svelte';
 	import { scoreRendererFromUrl, showRenderSources } from '$lib/components/score/scoreRenderer';
+	import { createScoreMarkup } from '$lib/components/score/scoreMarkup.svelte';
+	import PdfMarkupPanel from '$lib/components/pdf/PdfMarkupPanel.svelte';
 	import RenderSourceBadge from '$lib/components/score/RenderSourceBadge.svelte';
 	import {
 		buildStepSequence,
@@ -361,6 +363,7 @@
 	// Each staff's mixer ids, same order (see `ConvertResult.staffMixParts`):
 	// how practice finds the staff of the singer's desk (`subPart`).
 	let visibleStaffMixParts = $state<MixPart[][]>([]);
+	let visibleStaffKeys = $state.raw<MixPart[][]>([]);
 	let positionMs = $state(0);
 	let durationMs = $state(0);
 	let isPlaying = $state(false);
@@ -532,6 +535,31 @@
 		currentUser: () => page.data.user ?? undefined,
 		timeSignature: () => parsed?.timeSignature,
 		pickupWholeNotes: () => (parsed ? pickupWholeNotesFor(parsed) : undefined)
+	});
+
+	// Drawing on the engraved score: the PDF pane's pen, on music that reflows.
+	const scoreMarkup = createScoreMarkup({
+		pieceId: () => remoteMeta?.pieceId,
+		canMarkup: () => canAnnotate,
+		currentUserId: () => page.data.user?.id,
+		getShowMine: () => showMineMarkup,
+		setShowMine: (value) => (showMineMarkup = value),
+		getShowDirector: () => showDirectorMarkup,
+		setShowDirector: (value) => (showDirectorMarkup = value),
+		isOwningGroupAdmin: () => isOwningGroupAdmin && !!remoteMeta?.groupId
+	});
+	const scoreMarkupBinding = $derived({
+		markup: scoreMarkup,
+		section: 0,
+		firstMeasure: 0,
+		staffKeys: visibleStaffKeys
+	});
+	// Step and pitch practice use taps on the score themselves.
+	const canDrawOnScore = $derived(
+		canAnnotate && viewMode === 'player' && practiceMode === 'listen' && loadState.kind === 'ready'
+	);
+	$effect(() => {
+		if (!canDrawOnScore && scoreMarkup.controller.annotationMode) scoreMarkup.controller.toggleAnnotationMode();
 	});
 
 	// F22: cue glyphs render in the PDF player for everyone with the reference
@@ -884,6 +912,7 @@
 			visibleStaffStates = result.staffVisualStates;
 			visibleStaffBases = result.staffBases;
 			visibleStaffMixParts = result.staffMixParts;
+			visibleStaffKeys = result.staffKeys;
 			loadState = { kind: 'ready' };
 		} catch {
 			xml = '';
@@ -1790,6 +1819,7 @@
 			/>
 		{/if}
 
+		<div class="score-stage">
 		<main class="score-area">
 			<!-- Both panes stay mounted once shown, toggling only via `hidden` —
 			     switching view modes used to swap them with an {#if}, which tore
@@ -1848,6 +1878,7 @@
 								onAnnotationPlace={ann.openCreate}
 								onAnnotationMarkerClick={ann.openMarker}
 								renderer={scoreRenderer}
+								markup={canAnnotate ? scoreMarkup : undefined}
 							/>
 						{:else if scoreRenderer === 'engine'}
 							<EngineScoreView
@@ -1868,6 +1899,7 @@
 								onAnnotationMarkerClick={ann.openMarker}
 								practiceNoteIds={currentStepNoteIds}
 								{noteColors}
+								markup={canAnnotate ? scoreMarkupBinding : undefined}
 								onScore={(score, onsets) => (engineScore = { score, onsets })}
 							/>
 						{:else}
@@ -1887,6 +1919,7 @@
 							annotateMode={ann.annotateMode}
 							onAnnotationPlace={ann.openCreate}
 							onAnnotationMarkerClick={ann.openMarker}
+							markup={canAnnotate ? scoreMarkupBinding : undefined}
 						/>
 						{/if}
 					</div>
@@ -1921,6 +1954,11 @@
 				</div>
 			{/if}
 		</main>
+		{#if canDrawOnScore}
+			<!-- Beside the scroller, not in it, so it stays put. -->
+			<div class="score-markup-panel"><PdfMarkupPanel markup={scoreMarkup.controller} /></div>
+		{/if}
+		</div>
 
 		{#if loadState.kind === 'ready' || loadState.kind === 'noNotesForVoicePart' || loadState.kind === 'noVisibleTracks' || (loadState.kind === 'pdfOnly' && piece?.youtubeUrl)}
 			<!-- F13: the `pdfOnly` branch is a PDF-only piece whose only
@@ -2262,7 +2300,7 @@
 					</section>
 				{/if}
 
-				{#if viewMode === 'pdf' && canAnnotate}
+				{#if canAnnotate}
 					<!-- F21: two independent, additive toggles (was an exclusive
 					     None/Mine/Group picker). "Show director markup" only
 					     applies to a group-owned piece. `PdfView` two-way-binds
@@ -2592,6 +2630,27 @@
 		height: 100%;
 		border: 0;
 		border-radius: 0.5rem;
+	}
+
+	.score-stage {
+		position: relative;
+		flex: 1 1 auto;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	/* Spans the stage so the toolbar can size itself against it, without
+	   taking its taps. */
+	.score-markup-panel {
+		position: absolute;
+		inset: 0;
+		z-index: 4;
+		pointer-events: none;
+	}
+
+	.score-markup-panel > :global(*) {
+		pointer-events: auto;
 	}
 
 	.score-area {

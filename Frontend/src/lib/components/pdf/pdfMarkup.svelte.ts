@@ -1,18 +1,18 @@
 // The freehand PDF markup editor: pen strokes, stamps, text annotations, an
-// eraser, and a session-local undo stack, all layered on top of the pdf.js
-// pages rendered by `PdfView.svelte`. Marks round-trip through
-// `$lib/api/pieceMarkup` (the same server-side-session proxy pattern as score
-// annotations). Points are stored as fractions of a page's rendered *width*,
-// see `PdfView`'s component doc comment for why.
+// eraser, and a session-local undo stack. It draws on two surfaces: the pdf.js
+// pages of `PdfView.svelte` / `PagedPdfView.svelte`, and the engraved score
+// (`score/scoreMarkup.svelte.ts`, which passes `scoreSurface`). Everything in
+// here works in the coordinates of the surface being drawn on; on a PDF those
+// are fractions of the page's rendered *width* (see `PdfView`'s component doc
+// comment for why) and are stored as they are, on the score they are anchored
+// to the music on the way in and placed on the current layout on the way out.
 //
-// Round-2 cleanup step 5: lifted wholesale out of `PdfView.svelte`, which was
-// carrying two unrelated features (pdf.js render/zoom/pan and this markup
-// editor). Mirrors step 4's `player/annotations.svelte.ts`: a factory that
-// owns every markup `$state` decl plus every CRUD / erase / undo / text-editor
-// action, with the component-side values it needs threaded in as getter-style
-// deps rather than closed over. pdf.js keeps ownership of the canvases and of
-// `pageAspects`; this module reads a page's aspect and canvas element only
-// through the `aspectFor` / `canvasFor` deps.
+// Changes show at once and are saved through `$lib/offline/markSync`, which
+// keeps them on the device until the Backend has them.
+//
+// A factory that owns every markup `$state` decl plus every CRUD / erase /
+// undo / text-editor action, with the component-side values it needs threaded
+// in as getter-style deps. Must be called while a component initialises.
 //
 // The three pure geometry helpers (`strokePathD`, `distanceToSegment`,
 // `distanceToStroke`) are plain exported functions, not factory methods, and
@@ -20,18 +20,10 @@
 // The factory itself is not unit-tested: instantiating it pulls in `$state`,
 // the awkward-outside-a-component case step 4 also stayed clear of.
 
-import {
-	MarkupApiError,
-	createCue,
-	createStamp,
-	createStroke,
-	createText,
-	deleteMark,
-	listMarks,
-	updateMark,
-	type MarkupScope,
-	type MarkupMark
-} from '$lib/api/pieceMarkup';
+import { onDestroy } from 'svelte';
+import type { MarkAnchor, MarkupMark, MarkupMarkPatch, MarkupScope } from '$lib/api/pieceMarkup';
+import type { EncodedPoint, PlacedMark, Point } from '$lib/components/score/scoreGeometry';
+import { loadMarks, onMarkRejected, queueMarkOp } from '$lib/offline/markSync';
 import { m } from '$lib/paraglide/messages';
 
 /** Which layer an armed tool draws into: the caller's own `personal` marks,
@@ -104,13 +96,28 @@ const DEFAULT_TEXT_SIZE = 0.04;
 // this stays a sensible hit-test radius at any zoom level.
 const ERASE_RADIUS = 0.02;
 
-/** SVG path `d` for a stroke's point list: a plain polyline (move to the first
- * point, line to every point after), not a smoothed curve. Good enough for
- * handwriting-speed input; a curve-fit pass is a possible later polish, not
- * attempted here. */
-export function strokePathD(points: [number, number][]): string {
+// Points closer together than this add nothing but size (about a third of a
+// pixel on a phone-width page).
+const MIN_POINT_GAP = 0.0008;
+// How far, in px, a press may wander and still be a tap.
+const TAP_SLOP_PX = 10;
+
+const FINGER_DRAWS_KEY = 'divisi.markup.fingerDraws';
+
+/** SVG path `d` for a stroke's point list, rounded off: a curve through the
+ * midpoints, with the drawn points as its control points. It never strays
+ * further from the pen than the straight segments would, unlike a spline
+ * forced through every (slightly jittery) point. */
+export function strokePathD(points: readonly Point[]): string {
 	if (points.length === 0) return '';
-	return points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ');
+	const [first, ...rest] = points;
+	const last = rest.pop();
+	let d = `M${first[0]} ${first[1]}`;
+	rest.forEach(([x, y], i) => {
+		const next = rest[i + 1] ?? last!;
+		d += ` Q${x} ${y} ${(x + next[0]) / 2} ${(y + next[1]) / 2}`;
+	});
+	return last ? `${d} L${last[0]} ${last[1]}` : d;
 }
 
 export function distanceToSegment(a: [number, number], b: [number, number], p: [number, number]): number {
@@ -192,7 +199,19 @@ export function markVisibleOnPage(
 	return mark.scope === 'group' ? ctx.showDirector : ctx.showMine;
 }
 
+/** The engraved score as a drawing surface. `section` is the page index's
+ * counterpart: which of the piece's score sections. */
+export interface MarkupScoreSurface {
+	place(mark: MarkupMark, section: number): PlacedMark | null;
+	encodePoint(section: number, point: Point): EncodedPoint | null;
+	encodeStroke(section: number, points: readonly Point[]): { anchor: MarkAnchor; points: Point[] } | null;
+}
+
+type Undoable = { type: 'added'; id: string } | { type: 'erased'; mark: MarkupMark };
+
 export interface PdfMarkupControllerDeps {
+	/** Set when drawing on the engraved score rather than PDF pages. */
+	scoreSurface?: MarkupScoreSurface;
 	/** `pieceId` prop: the real Backend piece id marks are stored against,
 	 * `undefined` for a bundled fixture PDF (no real `Piece` row to key marks
 	 * to). */
@@ -222,9 +241,6 @@ export interface PdfMarkupControllerDeps {
 	 * (`renderAllPages`, which stays in `PdfView`); the markup geometry only
 	 * reads it. */
 	aspectFor: (pageIndex: number) => number;
-	/** `canvasRefs[pageIndex]`. The controller cannot see `canvasRefs`
-	 * directly. */
-	canvasFor: (pageIndex: number) => HTMLCanvasElement | undefined;
 	/** F22: the reference recording's current playhead in ms, or `null` when
 	 * no reference player exists yet. Captured when a cue is dropped. */
 	getReferencePositionMs: () => number | null;
@@ -281,10 +297,10 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 	// `marks`, so both need to be real `$state` too, not plain bookkeeping.
 	let activeStrokePage = $state(-1);
 	let activeStroke = $state<[number, number][] | null>(null);
-	// Ids created this browser session, oldest first: undo pops the last one.
+	// What this browser session did, oldest first: undo reverses the last one.
 	// Deliberately not persisted/restored across reloads; a session-local
 	// stack, same as any ordinary pen-and-paper undo would be.
-	let recentMarkIds = $state<string[]>([]);
+	let undoStack = $state.raw<Undoable[]>([]);
 	let markupError = $state<string | null>(null);
 	let textEditor = $state<TextEditorState>(null);
 	let activeTextDrag = $state<ActiveTextDrag>(null);
@@ -298,6 +314,108 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 	// blur-guard re-focus path works without the controller touching the DOM.
 	let textEditorFocusRequest = $state(0);
 
+	// The one pointer that is drawing. Everything else on the surface (a
+	// resting palm, a second finger) must not add to its stroke.
+	let drawing: { pointerId: number; pointerType: string; pageIndex: number; startX: number; startY: number } | null =
+		null;
+	// Fingers on the surface, for two-finger scrolling while a tool is armed
+	// (the browser's own scrolling is off then).
+	const fingers = new Map<number, { x: number; y: number }>();
+	let fingerScroll: { x: HTMLElement | null; y: HTMLElement | null } | null = null;
+	let lastPointerType = '';
+	// Whether a finger draws or scrolls while a tool is armed. Fingers draw
+	// until a stylus shows up, then they scroll, so a palm leaves no marks.
+	// Remembered on the device, and there is a button to switch it back.
+	let penSeen = $state(false);
+	let fingerDraws = $state(true);
+	try {
+		const stored = localStorage.getItem(FINGER_DRAWS_KEY);
+		penSeen = stored !== null;
+		fingerDraws = stored !== 'false';
+	} catch {
+		// Storage blocked: start from the default.
+	}
+
+	function setFingerDraws(value: boolean): void {
+		penSeen = true;
+		fingerDraws = value;
+		try {
+			localStorage.setItem(FINGER_DRAWS_KEY, String(value));
+		} catch {
+			// Storage blocked: holds for this visit only.
+		}
+	}
+
+	onDestroy(
+		onMarkRejected((op, message) => {
+			if (op.pieceId !== deps.pieceId()) return;
+			markupError = message;
+			undoStack = undoStack.filter((entry) => entry.type !== 'added' || entry.id !== op.markId);
+			// The page shows something the Backend refused: take a new mark back
+			// off, and re-read the layers for a refused change to an old one.
+			if (op.type === 'create') marks = marks.filter((mark) => mark.id !== op.markId);
+			else {
+				personalLoadedKey = undefined;
+				groupLoadedKey = undefined;
+				syncMarksForVisibility();
+			}
+		})
+	);
+
+	/** Shows a new mark at once and queues it for saving. */
+	function addMark(
+		fields: Pick<MarkupMark, 'kind'> & Partial<MarkupMark>,
+		pageIndex: number,
+		scope: MarkupScope = currentScope()
+	): MarkupMark | null {
+		const pieceId = deps.pieceId();
+		const userId = deps.currentUserId();
+		if (!pieceId || !userId) return null;
+		const mark: MarkupMark = {
+			id: crypto.randomUUID(),
+			userId,
+			pieceId,
+			scope,
+			pageNumber: fields.anchor ? fields.anchor.measure + 1 : pageIndex + 1,
+			color: penColor,
+			width: null,
+			points: null,
+			stampType: null,
+			x: null,
+			y: null,
+			text: null,
+			timeMs: null,
+			anchor: null,
+			createdAt: new Date().toISOString(),
+			...fields
+		};
+		insertMark(mark);
+		undoStack = [...undoStack, { type: 'added', id: mark.id }];
+		return mark;
+	}
+
+	function insertMark(mark: MarkupMark): void {
+		const userId = deps.currentUserId();
+		if (!userId) return;
+		markupError = null;
+		marks = [...marks, mark];
+		queueMarkOp(userId, mark.pieceId, mark.id, { type: 'create', mark });
+	}
+
+	function patchMark(id: string, patch: MarkupMarkPatch): void {
+		const pieceId = deps.pieceId();
+		const userId = deps.currentUserId();
+		if (!pieceId || !userId) return;
+		markupError = null;
+		marks = marks.map((mark) => (mark.id === id ? { ...mark, ...patch } : mark));
+		queueMarkOp(userId, pieceId, id, { type: 'update', patch });
+	}
+
+	/** The stored fields for something put at `point`. */
+	function positionFields(pageIndex: number, point: Point): Pick<MarkupMark, 'x' | 'y'> & { anchor?: MarkAnchor } | null {
+		return deps.scoreSurface ? deps.scoreSurface.encodePoint(pageIndex, point) : { x: point[0], y: point[1] };
+	}
+
 	function requestTextEditorFocus(): void {
 		textEditorFocusRequest++;
 	}
@@ -308,7 +426,8 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 	 * cached after; a toggle going off just stops `marksForPage` rendering it. */
 	function syncMarksForVisibility(): void {
 		const id = deps.pieceId();
-		if (!deps.canMarkup() || !id) {
+		const userId = deps.currentUserId();
+		if (!deps.canMarkup() || !id || !userId) {
 			marks = [];
 			personalLoadedKey = undefined;
 			groupLoadedKey = undefined;
@@ -318,21 +437,21 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 			const key = `${id}:personal`;
 			if (personalLoadedKey !== key) {
 				personalLoadedKey = key;
-				void loadScope(id, 'personal', key);
+				void loadScope(userId, id, 'personal', key);
 			}
 		}
 		if (deps.getShowDirector()) {
 			const key = `${id}:group`;
 			if (groupLoadedKey !== key) {
 				groupLoadedKey = key;
-				void loadScope(id, 'group', key);
+				void loadScope(userId, id, 'group', key);
 			}
 		}
 	}
 
-	async function loadScope(id: string, scope: MarkupScope, key: string): Promise<void> {
+	async function loadScope(userId: string, id: string, scope: MarkupScope, key: string): Promise<void> {
 		try {
-			const loaded = await listMarks(id, scope);
+			const loaded = await loadMarks(userId, id, scope, deps.scoreSurface ? 'score' : 'pdf');
 			const currentKey = scope === 'group' ? groupLoadedKey : personalLoadedKey;
 			if (currentKey !== key) return;
 			// Swap in just this scope's marks; leave the other layer untouched.
@@ -340,8 +459,9 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		} catch {
 			// A failed load just means no prior marks show yet, not worth a
 			// blocking error state on top of the PDF's own; the toolbar still
-			// works and a new mark's own save will surface its own error if the
-			// Backend is genuinely unreachable.
+			// works. Forget the key so the next toggle tries again.
+			if (scope === 'group' && groupLoadedKey === key) groupLoadedKey = undefined;
+			if (scope === 'personal' && personalLoadedKey === key) personalLoadedKey = undefined;
 		}
 	}
 
@@ -388,13 +508,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 	function syncAnnotationModeWithVisibility(): void {
 		if (annotationMode && !deps.getShowMine() && !deps.getShowDirector()) {
 			annotationMode = false;
-			tool = null;
-			activeStroke = null;
-			activeStrokePage = -1;
-			textEditor = null;
-			activeTextDrag = null;
-			activeCueDrag = null;
-			selectedCueId = null;
+			disarm();
 		}
 		if (drawTarget === 'director' && !(annotationMode && deps.isOwningGroupAdmin())) {
 			drawTarget = 'mine';
@@ -413,8 +527,9 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		return scopeForDrawTarget(drawTarget);
 	}
 
-	function marksForPage(pageIndex: number): MarkupMark[] {
+	function marksForPage(pageIndex: number): PlacedMark[] {
 		const pageNumber = pageIndex + 1;
+		const score = deps.scoreSurface;
 		const ctx = {
 			showMine: deps.getShowMine(),
 			showDirector: deps.getShowDirector(),
@@ -424,7 +539,9 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 			// glyphs are always in the player for members and guests alike.
 			showCues: deps.audioSourceIsReference()
 		};
-		return marks.filter((mark) => mark.pageNumber === pageNumber && markVisibleOnPage(mark, ctx));
+		const visible = marks.filter((mark) => markVisibleOnPage(mark, ctx));
+		if (score) return visible.flatMap((mark) => score.place(mark, pageIndex) ?? []);
+		return visible.filter((mark) => mark.pageNumber === pageNumber);
 	}
 
 	function isOwnMark(mark: MarkupMark): boolean {
@@ -455,21 +572,6 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		return Math.max(sizeForText(mark), (mark.text?.length ?? 1) * sizeForText(mark) * 0.54);
 	}
 
-	function textEditorStyle(pageIndex: number): string {
-		// Snapshot to a local const so TS narrows `textEditor` past the guard.
-		const editor = textEditor;
-		if (!editor) return '';
-		const aspect = deps.aspectFor(pageIndex);
-		const canvasWidth = deps.canvasFor(pageIndex)?.getBoundingClientRect().width ?? 720;
-		const fontSize = Math.max(14, Math.round(editor.width * canvasWidth));
-		return [
-			`left: ${editor.x * 100}%`,
-			`top: ${(editor.y / aspect) * 100}%`,
-			`color: ${editor.color}`,
-			`font-size: ${fontSize}px`
-		].join('; ');
-	}
-
 	function openTextEditorForCreate(pageIndex: number, point: [number, number]): void {
 		textEditor = {
 			pageIndex,
@@ -483,7 +585,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		requestTextEditorFocus();
 	}
 
-	function openTextEditorForMark(mark: MarkupMark, pageIndex: number): void {
+	function openTextEditorForMark(mark: PlacedMark, pageIndex: number): void {
 		if (mark.kind !== 'text' || !isMarkInteractive(mark) || mark.x === null || mark.y === null) return;
 		textEditor = {
 			markId: mark.id,
@@ -515,44 +617,25 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 			requestTextEditorFocus();
 			return;
 		}
-		void commitTextEditor();
+		commitTextEditor();
 	}
 
-	async function commitTextEditor(): Promise<void> {
+	function commitTextEditor(): void {
 		const editor = textEditor;
-		const pieceId = deps.pieceId();
-		if (!editor || !pieceId) return;
+		if (!editor) return;
 		const value = editor.value.trim();
 		textEditor = null;
 		if (!value) return;
-		markupError = null;
-		try {
-			if (editor.markId) {
-				const updated = await updateMark(pieceId, editor.markId, {
-					color: editor.color,
-					width: editor.width,
-					text: value,
-					x: editor.x,
-					y: editor.y
-				});
-				marks = marks.map((mark) => (mark.id === updated.id ? updated : mark));
-			} else {
-				const created = await createText(
-					pieceId,
-					editor.pageIndex + 1,
-					editor.color,
-					editor.width,
-					value,
-					editor.x,
-					editor.y,
-					currentScope()
-				);
-				marks = [...marks, created];
-				recentMarkIds = [...recentMarkIds, created.id];
-			}
-		} catch (err) {
-			markupError = markupErrorMessage(err);
+		if (editor.markId) {
+			patchMark(editor.markId, { color: editor.color, width: editor.width, text: value });
+			return;
 		}
+		const position = positionFields(editor.pageIndex, [editor.x, editor.y]);
+		if (!position) return;
+		addMark(
+			{ kind: 'text', color: editor.color, width: editor.width, text: value, ...position },
+			editor.pageIndex
+		);
 	}
 
 	/** Nudge the size of the text in the open editor. Live-updates the editor
@@ -573,12 +656,28 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 	function deleteTextEditorMark(): void {
 		const markId = textEditor?.markId;
 		textEditor = null;
-		if (markId) void removeMark(markId);
+		if (markId) eraseMark(markId);
+	}
+
+	/** Drops the tool and anything half-done with it. */
+	function disarm(): void {
+		tool = null;
+		cancelDrawing();
+		textEditor = null;
+		activeTextDrag = null;
+		activeCueDrag = null;
+		selectedCueId = null;
+	}
+
+	function cancelDrawing(): void {
+		drawing = null;
+		activeStroke = null;
+		activeStrokePage = -1;
 	}
 
 	function setTool(next: MarkupTool): void {
 		tool = tool === next ? null : next;
-		activeStroke = null;
+		cancelDrawing();
 		activeTextDrag = null;
 		activeCueDrag = null;
 		selectedCueId = null;
@@ -594,13 +693,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		if (!annotationMode && !deps.getShowMine()) deps.setShowMine(true);
 		annotationMode = !annotationMode;
 		if (!annotationMode) {
-			tool = null;
-			activeStroke = null;
-			activeStrokePage = -1;
-			textEditor = null;
-			activeTextDrag = null;
-			activeCueDrag = null;
-			selectedCueId = null;
+			disarm();
 			drawTarget = 'mine';
 		}
 	}
@@ -626,93 +719,172 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		drawTarget = target;
 	}
 
-	function markupErrorMessage(err: unknown): string {
-		return err instanceof MarkupApiError ? err.message : m.errors_could_not_reach_server();
+	/** Converts a pointer event into surface coordinates. The overlay's
+	 * `viewBox` is the surface: one unit wide per page width on a PDF (so both
+	 * axes are fractions of the *width*, see `PdfView`'s doc comment), and as
+	 * many units as it needs on the score. */
+	function pointFromEvent(event: PointerEvent, layer = layerOf(event)): Point | null {
+		const rect = layer?.getBoundingClientRect();
+		if (!layer || !rect || rect.width === 0) return null;
+		const unit = rect.width / layer.viewBox.baseVal.width;
+		return [(event.clientX - rect.left) / unit, (event.clientY - rect.top) / unit];
 	}
 
-	/** Converts a pointer event into page-space coordinates: both x *and* y are
-	 * fractions of the page's rendered *width* (not width/height respectively),
-	 * see `PdfView`'s component doc comment for why. */
-	function pointFromEvent(event: PointerEvent, pageIndex: number): [number, number] | null {
-		const canvas = deps.canvasFor(pageIndex);
-		if (!canvas) return null;
-		const rect = canvas.getBoundingClientRect();
-		if (rect.width === 0) return null;
-		return [(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.width];
+	function layerOf(event: PointerEvent): SVGSVGElement | null {
+		const element = event.currentTarget as SVGElement | null;
+		return element?.ownerSVGElement ?? (element as SVGSVGElement | null);
 	}
 
 	function handleMarkupPointerDown(event: PointerEvent, pageIndex: number): void {
+		lastPointerType = event.pointerType;
 		if (!deps.canMarkup() || !annotationMode || !tool) return;
-		const point = pointFromEvent(event, pageIndex);
+		const layer = layerOf(event);
+		if (!layer) return;
+		if (event.pointerType === 'pen' && !penSeen) setFingerDraws(false);
+		if (event.pointerType === 'touch') {
+			// The browser scrolls with this finger (see the layer's
+			// `touch-action`), or it is a palm: either way, not ours.
+			if (!fingerDraws) return;
+			layer.setPointerCapture(event.pointerId);
+			fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+			if (fingers.size === 2) {
+				// A second finger means scroll, not draw: drop what the first
+				// one started.
+				cancelDrawing();
+				fingerScroll = { x: scrollableFrom(layer, 'x'), y: scrollableFrom(layer, 'y') };
+			}
+			if (fingers.size > 1) return;
+		}
+		if (drawing || event.button !== 0) return;
+		const point = pointFromEvent(event, layer);
 		if (!point) return;
-		(event.currentTarget as Element).setPointerCapture(event.pointerId);
+		layer.setPointerCapture(event.pointerId);
+		drawing = {
+			pointerId: event.pointerId,
+			pointerType: event.pointerType,
+			pageIndex,
+			startX: event.clientX,
+			startY: event.clientY
+		};
 		if (tool === 'pen') {
 			activeStrokePage = pageIndex;
 			activeStroke = [point];
-		} else if (tool === 'stamp') {
-			void placeStamp(pageIndex, point);
-		} else if (tool === 'text') {
+		} else {
 			// Suppress the compatibility mouse events a tap fires after
 			// `touchend`: one of them lands on this layer and blurs the text
-			// field we're about to focus, which would commit it empty and close
-			// it before anything could be typed.
+			// field a tap opens, which would commit it empty and close it
+			// before anything could be typed.
 			event.preventDefault();
-			openTextEditorForCreate(pageIndex, point);
-		} else if (tool === 'cue') {
-			event.preventDefault();
-			void placeCue(pageIndex, point);
-		} else if (tool === 'eraser') {
-			eraseNear(pageIndex, point);
 		}
 	}
 
 	function handleMarkupPointerMove(event: PointerEvent, pageIndex: number): void {
-		if (tool === 'pen' && activeStroke !== null && activeStrokePage === pageIndex) {
-			const point = pointFromEvent(event, pageIndex);
-			if (point) activeStroke = [...activeStroke, point];
-		} else if (tool === 'eraser' && event.buttons === 1) {
-			const point = pointFromEvent(event, pageIndex);
+		const finger = fingers.get(event.pointerId);
+		if (finger && fingerScroll) {
+			// Each finger moves the page by its share, so two moving together
+			// carry it exactly along and a pinch leaves it in place.
+			const share = 1 / fingers.size;
+			if (fingerScroll.x) fingerScroll.x.scrollLeft -= (event.clientX - finger.x) * share;
+			if (fingerScroll.y) fingerScroll.y.scrollTop -= (event.clientY - finger.y) * share;
+			finger.x = event.clientX;
+			finger.y = event.clientY;
+			return;
+		}
+		if (drawing?.pointerId !== event.pointerId || drawing.pageIndex !== pageIndex) return;
+		if (tool === 'pen' && activeStroke) {
+			const layer = layerOf(event);
+			// A stylus reports faster than the screen refreshes; without the
+			// in-between points quick curves come out as corners.
+			const samples = event.getCoalescedEvents?.() ?? [];
+			for (const sample of samples.length > 0 ? samples : [event]) {
+				const point = pointFromEvent(sample, layer);
+				const last = activeStroke[activeStroke.length - 1];
+				if (point && Math.hypot(point[0] - last[0], point[1] - last[1]) >= MIN_POINT_GAP) {
+					activeStroke.push(point);
+				}
+			}
+		} else if (tool === 'eraser') {
+			const point = pointFromEvent(event);
 			if (point) eraseNear(pageIndex, point);
 		}
 	}
 
-	async function handleMarkupPointerUp(): Promise<void> {
-		const points = activeStroke;
-		const pageIndex = activeStrokePage;
-		const pieceId = deps.pieceId();
-		activeStroke = null;
-		// A plain tap (no real drag) isn't a stroke worth saving.
-		if (tool !== 'pen' || !points || points.length < 2 || !pieceId) return;
-		markupError = null;
-		try {
-			const created = await createStroke(pieceId, pageIndex + 1, penColor, penWidth, points, currentScope());
-			marks = [...marks, created];
-			recentMarkIds = [...recentMarkIds, created.id];
-		} catch (err) {
-			markupError = markupErrorMessage(err);
-		}
+	/** Lifts `event`'s pointer. Returns what it had been drawing, if it was
+	 * the one drawing. */
+	function releasePointer(event: PointerEvent): typeof drawing {
+		fingers.delete(event.pointerId);
+		if (fingers.size === 0) fingerScroll = null;
+		if (drawing?.pointerId !== event.pointerId) return null;
+		const finished = drawing;
+		drawing = null;
+		return finished;
 	}
 
-	async function placeStamp(pageIndex: number, point: [number, number]): Promise<void> {
-		const pieceId = deps.pieceId();
-		if (!pieceId) return;
-		markupError = null;
-		try {
-			const created = await createStamp(
-				pieceId,
-				pageIndex + 1,
-				penColor,
-				stampType,
-				stampSize,
-				point[0],
-				point[1],
-				currentScope()
-			);
-			marks = [...marks, created];
-			recentMarkIds = [...recentMarkIds, created.id];
-		} catch (err) {
-			markupError = markupErrorMessage(err);
+	function handleMarkupPointerUp(event: PointerEvent): void {
+		const finished = releasePointer(event);
+		if (!finished) return;
+		const { pageIndex } = finished;
+		if (tool === 'pen') {
+			finishStroke(finished.pointerType !== 'touch');
+			return;
 		}
+		const point = pointFromEvent(event);
+		if (!point) return;
+		if (tool === 'eraser') {
+			eraseNear(pageIndex, point);
+			return;
+		}
+		const wandered = Math.hypot(event.clientX - finished.startX, event.clientY - finished.startY);
+		if (wandered > TAP_SLOP_PX) return;
+		if (tool === 'stamp') placeStamp(pageIndex, point);
+		else if (tool === 'text') openTextEditorForCreate(pageIndex, point);
+		else if (tool === 'cue') placeCue(pageIndex, point);
+	}
+
+	function handleMarkupPointerCancel(event: PointerEvent): void {
+		const finished = releasePointer(event);
+		if (!finished) return;
+		// The system took the pointer away. What a stylus had drawn was meant;
+		// a finger that turned into a system gesture was not.
+		if (tool === 'pen' && finished.pointerType === 'pen') finishStroke(false);
+		else cancelDrawing();
+	}
+
+	function finishStroke(dots: boolean): void {
+		const points = activeStroke ? $state.snapshot(activeStroke) : null;
+		const pageIndex = activeStrokePage;
+		cancelDrawing();
+		if (!points) return;
+		if (points.length < 2) {
+			// The dot of an i, or a staccato: worth keeping from a stylus or a
+			// mouse. From a finger it is a stray tap.
+			if (!dots) return;
+			points.push([points[0][0] + 0.0001, points[0][1]]);
+		}
+		const fields = deps.scoreSurface ? deps.scoreSurface.encodeStroke(pageIndex, points) : { points };
+		if (fields) addMark({ kind: 'stroke', width: penWidth, ...fields }, pageIndex);
+	}
+
+	/** Whether the browser must keep its hands off a touch that just started
+	 * on the layer. Needed because with fingers left to scroll, the browser
+	 * would scroll with the stylus too, and with the palm next to it. */
+	function claimsTouch(): boolean {
+		return annotationMode && tool !== null && (lastPointerType === 'pen' || drawing !== null);
+	}
+
+	function scrollableFrom(start: Element, axis: 'x' | 'y'): HTMLElement | null {
+		for (let node = start.parentElement; node; node = node.parentElement) {
+			const style = getComputedStyle(node);
+			const overflow = axis === 'x' ? style.overflowX : style.overflowY;
+			const overflows = axis === 'x' ? node.scrollWidth > node.clientWidth : node.scrollHeight > node.clientHeight;
+			if (overflows && (overflow === 'auto' || overflow === 'scroll')) return node;
+		}
+		return null;
+	}
+
+	function placeStamp(pageIndex: number, point: Point): void {
+		const position = positionFields(pageIndex, point);
+		if (position) addMark({ kind: 'stamp', stampType, width: stampSize, ...position }, pageIndex);
 	}
 
 	/** F22: the cue tool is director-layer only. It needs a usable reference
@@ -727,26 +899,18 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 	 * current playhead. A null playhead (no reference player yet) saves at
 	 * `0`; the mm:ss editor can re-time it afterward. Always saved with
 	 * `scope === 'group'` (the director layer is the only place cues live). */
-	async function placeCue(pageIndex: number, point: [number, number]): Promise<void> {
-		const pieceId = deps.pieceId();
-		if (!pieceId || !cuePlacementAllowed()) return;
-		markupError = null;
-		try {
-			const created = await createCue(
-				pieceId,
-				pageIndex + 1,
-				penColor,
-				point[0],
-				point[1],
-				Math.max(0, Math.round(deps.getReferencePositionMs() ?? 0)),
-				currentScope()
-			);
-			marks = [...marks, created];
-			recentMarkIds = [...recentMarkIds, created.id];
-			selectedCueId = created.id;
-		} catch (err) {
-			markupError = markupErrorMessage(err);
-		}
+	function placeCue(pageIndex: number, point: Point): void {
+		if (!cuePlacementAllowed()) return;
+		const created = addMark(
+			{
+				kind: 'cue',
+				x: point[0],
+				y: point[1],
+				timeMs: Math.max(0, Math.round(deps.getReferencePositionMs() ?? 0))
+			},
+			pageIndex
+		);
+		if (created) selectedCueId = created.id;
 	}
 
 	/** Whether tapping this cue right now should edit it (annotation mode +
@@ -762,7 +926,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		event.stopPropagation();
 		if (!cueIsEditable(mark) || mark.x === null || mark.y === null) return;
 		event.preventDefault();
-		const point = pointFromEvent(event, pageIndex);
+		const point = pointFromEvent(event);
 		if (!point) return;
 		(event.currentTarget as Element).setPointerCapture(event.pointerId);
 		activeCueDrag = {
@@ -778,7 +942,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		const drag = activeCueDrag;
 		if (!drag) return;
 		event.stopPropagation();
-		const point = pointFromEvent(event, drag.pageIndex);
+		const point = pointFromEvent(event);
 		if (!point) return;
 		const nextX = Math.max(0, Math.min(1, drag.origin[0] + point[0] - drag.start[0]));
 		const aspect = deps.aspectFor(drag.pageIndex);
@@ -790,7 +954,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		);
 	}
 
-	async function handleCuePointerUp(event: PointerEvent, mark: MarkupMark): Promise<void> {
+	function handleCuePointerUp(event: PointerEvent, mark: MarkupMark): void {
 		if (mark.kind !== 'cue') return;
 		event.stopPropagation();
 		const drag = activeCueDrag;
@@ -806,18 +970,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 			return;
 		}
 		const current = marks.find((candidate) => candidate.id === mark.id) ?? mark;
-		const pieceId = deps.pieceId();
-		if (!pieceId || current.x === null || current.y === null) return;
-		markupError = null;
-		try {
-			const updated = await updateMark(pieceId, current.id, { x: current.x, y: current.y });
-			marks = marks.map((candidate) => (candidate.id === updated.id ? updated : candidate));
-		} catch (err) {
-			marks = marks.map((candidate) =>
-				candidate.id === mark.id ? { ...candidate, x: drag.origin[0], y: drag.origin[1] } : candidate
-			);
-			markupError = markupErrorMessage(err);
-		}
+		if (current.x !== null && current.y !== null) patchMark(current.id, { x: current.x, y: current.y });
 	}
 
 	function handleCuePointerCancel(mark: MarkupMark): void {
@@ -829,45 +982,38 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		);
 	}
 
-	/** Re-time the cue whose mm:ss editor is open. Optimistic, with a Backend
-	 * round trip that reconciles. */
-	async function setSelectedCueTime(ms: number): Promise<void> {
-		const id = selectedCueId;
-		const pieceId = deps.pieceId();
-		if (!id || !pieceId) return;
-		const safe = Math.max(0, Math.round(ms));
-		marks = marks.map((mark) => (mark.id === id ? { ...mark, timeMs: safe } : mark));
-		markupError = null;
-		try {
-			const updated = await updateMark(pieceId, id, { timeMs: safe });
-			marks = marks.map((mark) => (mark.id === updated.id ? updated : mark));
-		} catch (err) {
-			markupError = markupErrorMessage(err);
-		}
+	/** Re-time the cue whose mm:ss editor is open. */
+	function setSelectedCueTime(ms: number): void {
+		if (selectedCueId) patchMark(selectedCueId, { timeMs: Math.max(0, Math.round(ms)) });
 	}
 
 	function deleteSelectedCue(): void {
 		const id = selectedCueId;
 		selectedCueId = null;
-		if (id) void removeMark(id);
+		if (id) eraseMark(id);
 	}
 
-	function handleTextPointerDown(event: PointerEvent, mark: MarkupMark, pageIndex: number): void {
+	function handleTextPointerDown(event: PointerEvent, mark: PlacedMark, pageIndex: number): void {
 		if (!annotationMode || !isMarkInteractive(mark) || mark.x === null || mark.y === null) return;
+		lastPointerType = event.pointerType;
+		// Another tool is armed: it draws over (or erases) the text.
+		if (tool !== null && tool !== 'text') return;
 		event.stopPropagation();
-		// Same reason as the text-create branch in `handleMarkupPointerDown`:
-		// keep the post-tap compatibility mouse events from blurring the editor
+		// Keep the post-tap compatibility mouse events from blurring the editor
 		// this may open on pointerup.
 		event.preventDefault();
-		const point = pointFromEvent(event, pageIndex);
-		if (!point) return;
+		const stored = marks.find((candidate) => candidate.id === mark.id);
+		const point = pointFromEvent(event);
+		if (!point || !stored || stored.x === null || stored.y === null) return;
 		(event.currentTarget as Element).setPointerCapture(event.pointerId);
 		textEditor = null;
+		// The stored offsets, not the placed position: on the score the two
+		// differ by the anchor, which stays put until the drop.
 		activeTextDrag = {
 			markId: mark.id,
 			pageIndex,
 			start: point,
-			origin: [mark.x, mark.y],
+			origin: [stored.x, stored.y],
 			moved: false
 		};
 	}
@@ -876,47 +1022,46 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		const drag = activeTextDrag;
 		if (!drag) return;
 		event.stopPropagation();
-		const point = pointFromEvent(event, drag.pageIndex);
+		const point = pointFromEvent(event);
 		if (!point) return;
-		const nextX = Math.max(0, Math.min(1, drag.origin[0] + point[0] - drag.start[0]));
-		const aspect = deps.aspectFor(drag.pageIndex);
-		const nextY = Math.max(0, Math.min(aspect, drag.origin[1] + point[1] - drag.start[1]));
+		let nextX = drag.origin[0] + point[0] - drag.start[0];
+		let nextY = drag.origin[1] + point[1] - drag.start[1];
+		if (!deps.scoreSurface) {
+			nextX = Math.max(0, Math.min(1, nextX));
+			nextY = Math.max(0, Math.min(deps.aspectFor(drag.pageIndex), nextY));
+		}
 		const moved = drag.moved || Math.hypot(nextX - drag.origin[0], nextY - drag.origin[1]) > 0.006;
 		activeTextDrag = { ...drag, moved };
 		marks = marks.map((mark) => (mark.id === drag.markId ? { ...mark, x: nextX, y: nextY } : mark));
 	}
 
-	async function handleTextPointerUp(event: PointerEvent, mark: MarkupMark, pageIndex: number): Promise<void> {
+	function handleTextPointerUp(event: PointerEvent, mark: PlacedMark, pageIndex: number): void {
 		const drag = activeTextDrag;
 		if (!drag || drag.markId !== mark.id) return;
 		event.stopPropagation();
 		activeTextDrag = null;
-		const current = marks.find((candidate) => candidate.id === mark.id) ?? mark;
+		// `mark` is where it is on screen now, drag included.
 		if (!drag.moved) {
-			openTextEditorForMark(current, pageIndex);
+			openTextEditorForMark(mark, pageIndex);
 			return;
 		}
-		const pieceId = deps.pieceId();
-		if (!pieceId || current.x === null || current.y === null) return;
-		markupError = null;
-		try {
-			const updated = await updateMark(pieceId, current.id, { x: current.x, y: current.y });
-			marks = marks.map((candidate) => (candidate.id === updated.id ? updated : candidate));
-		} catch (err) {
-			marks = marks.map((candidate) =>
-				candidate.id === mark.id ? { ...candidate, x: drag.origin[0], y: drag.origin[1] } : candidate
-			);
-			markupError = markupErrorMessage(err);
-		}
+		if (mark.x === null || mark.y === null) return;
+		const position = positionFields(pageIndex, [mark.x, mark.y]);
+		if (position) patchMark(mark.id, { x: position.x!, y: position.y!, anchor: position.anchor });
+		else revertTextDrag(drag);
+	}
+
+	function revertTextDrag(drag: NonNullable<ActiveTextDrag>): void {
+		marks = marks.map((mark) =>
+			mark.id === drag.markId ? { ...mark, x: drag.origin[0], y: drag.origin[1] } : mark
+		);
 	}
 
 	function handleTextPointerCancel(mark: MarkupMark): void {
 		const drag = activeTextDrag;
 		if (!drag || drag.markId !== mark.id) return;
 		activeTextDrag = null;
-		marks = marks.map((candidate) =>
-			candidate.id === mark.id ? { ...candidate, x: drag.origin[0], y: drag.origin[1] } : candidate
-		);
+		revertTextDrag(drag);
 	}
 
 	function eraseNear(pageIndex: number, point: [number, number]): void {
@@ -940,27 +1085,35 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 						point[1] <= mark.y + sizeForText(mark) * 1.25 + ERASE_RADIUS * 0.5
 					);
 				}
-				return mark.points !== null && distanceToStroke(mark.points, point) < ERASE_RADIUS;
+				const segments = mark.segments ?? (mark.points ? [mark.points] : []);
+				return segments.some((points) => distanceToStroke(points, point) < ERASE_RADIUS);
 			});
-		if (hit) void removeMark(hit.id);
+		if (hit) eraseMark(hit.id);
 	}
 
-	async function removeMark(id: string): Promise<void> {
+	function removeMark(id: string): void {
 		const pieceId = deps.pieceId();
-		if (!pieceId) return;
-		marks = marks.filter((mark) => mark.id !== id);
-		recentMarkIds = recentMarkIds.filter((recentId) => recentId !== id);
+		const userId = deps.currentUserId();
+		if (!pieceId || !userId) return;
 		markupError = null;
-		try {
-			await deleteMark(pieceId, id);
-		} catch (err) {
-			markupError = markupErrorMessage(err);
-		}
+		marks = marks.filter((mark) => mark.id !== id);
+		queueMarkOp(userId, pieceId, id, { type: 'delete' });
 	}
 
-	function undoLastMark(): void {
-		const lastId = recentMarkIds[recentMarkIds.length - 1];
-		if (lastId) void removeMark(lastId);
+	/** Removes a mark in a way undo can bring back. */
+	function eraseMark(id: string): void {
+		const mark = marks.find((candidate) => candidate.id === id);
+		if (!mark) return;
+		removeMark(id);
+		undoStack = [...undoStack, { type: 'erased', mark }];
+	}
+
+	function undo(): void {
+		const last = undoStack[undoStack.length - 1];
+		if (!last) return;
+		undoStack = undoStack.slice(0, -1);
+		if (last.type === 'erased') insertMark(last.mark);
+		else if (marks.some((mark) => mark.id === last.id)) removeMark(last.id);
 	}
 
 	function setPenColor(color: string): void {
@@ -1047,8 +1200,17 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		get activeStrokePage() {
 			return activeStrokePage;
 		},
-		get recentMarkIds() {
-			return recentMarkIds;
+		get canUndo() {
+			return undoStack.length > 0;
+		},
+		get penSeen() {
+			return penSeen;
+		},
+		get fingerDraws() {
+			return fingerDraws;
+		},
+		get onScore() {
+			return !!deps.scoreSurface;
 		},
 		get markupError() {
 			return markupError;
@@ -1065,7 +1227,6 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		sizeForStamp,
 		sizeForText,
 		textHitWidth,
-		textEditorStyle,
 		openTextEditorForMark,
 		cancelTextEditor,
 		setTextEditorValue,
@@ -1079,6 +1240,7 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		handleMarkupPointerDown,
 		handleMarkupPointerMove,
 		handleMarkupPointerUp,
+		handleMarkupPointerCancel,
 		handleTextPointerDown,
 		handleTextPointerMove,
 		handleTextPointerUp,
@@ -1089,7 +1251,9 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		handleCuePointerCancel,
 		setSelectedCueTime,
 		deleteSelectedCue,
-		undoLastMark,
+		undo,
+		setFingerDraws,
+		claimsTouch,
 		setPenColor,
 		setPenWidth,
 		setStampType,

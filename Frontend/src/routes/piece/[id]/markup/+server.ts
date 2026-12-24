@@ -15,6 +15,7 @@ import type { RequestHandler } from './$types';
  * the rest of the director layer stay members-only. POST stays session-only. */
 export const GET: RequestHandler = async ({ params, locals, fetch, url, cookies }) => {
 	const scope = url.searchParams.get('scope') === 'group' ? 'group' : 'personal';
+	const surface = url.searchParams.get('surface') === 'score' ? 'score' : 'pdf';
 	if (!locals.token) {
 		const code = url.searchParams.get('code');
 		if (!code || scope !== 'group') return new Response(null, { status: 401 });
@@ -33,7 +34,7 @@ export const GET: RequestHandler = async ({ params, locals, fetch, url, cookies 
 	try {
 		const body = await backendJson(
 			locals.token,
-			`/piece-markup?piece_id=${encodeURIComponent(params.id)}&scope=${scope}`,
+			`/piece-markup?piece_id=${encodeURIComponent(params.id)}&scope=${scope}&surface=${surface}`,
 			undefined,
 			fetch
 		);

@@ -12,6 +12,9 @@
 	import { pinchZoom, clampZoom } from '$lib/actions/pinchZoom';
 	import ScoreZoomControls from '$lib/components/score/ScoreZoomControls.svelte';
 	import ScoreRenderBadge from '$lib/components/score/ScoreRenderBadge.svelte';
+	import ScoreMarkupLayer from '$lib/components/score/ScoreMarkupLayer.svelte';
+	import type { ScoreMarkupBinding } from '$lib/components/score/scoreMarkup.svelte';
+	import type { ScoreGeometry, StaffMeasure } from '$lib/components/score/scoreGeometry';
 	import { m } from '$lib/paraglide/messages';
 	// Type-only import: erased at compile time, so it can't trigger a
 	// runtime module resolution during SSR. OSMD manipulates the DOM
@@ -82,7 +85,9 @@
 		autoFitZoom = $bindable(false),
 		rendering = $bindable(false),
 		showBadge = true,
-		showZoomControls = true
+		showZoomControls = true,
+		markup,
+		onLayout
 	}: {
 		xml: string;
 		positionWholeNotes: number;
@@ -119,9 +124,17 @@
 		// False when a parent draws one shared zoom pill over several of
 		// these (`AdaptiveScoreView`). Pinch zoom still works either way.
 		showZoomControls?: boolean;
+		/** Hand-drawn markup over the score; leave out for none. */
+		markup?: ScoreMarkupBinding;
+		/** Where every measure ended up, after each layout. */
+		onLayout?: (geometry: ScoreGeometry) => void;
 	} = $props();
 
 	let container: HTMLDivElement;
+	// OSMD's own element inside `container`: it empties whatever it is given
+	// on some re-renders, which must not take the markup layer with it.
+	let host: HTMLDivElement;
+	let geometry = $state.raw<ScoreGeometry | null>(null);
 	// $state (not a plain `let`): assigned asynchronously below, after
 	// `onMount`'s dynamic import resolves — the effects that read `osmd`
 	// need to re-run once it becomes available, which only happens for
@@ -178,7 +191,7 @@
 	onMount(async () => {
 		const osmdModule = await import('opensheetmusicdisplay');
 		PointF2D = osmdModule.PointF2D;
-		osmd = new osmdModule.OpenSheetMusicDisplay(container, osmdOptions(displayMode, scoreTheme));
+		osmd = new osmdModule.OpenSheetMusicDisplay(host, osmdOptions(displayMode, scoreTheme));
 		quietOsmdLogging(osmd);
 		container.addEventListener('click', handleContainerClick);
 		container.addEventListener('wheel', cancelFollow, { passive: true });
@@ -225,7 +238,9 @@
 	 * that's the same value driving the rendered viewBox. */
 	function handleContainerClick(event: MouseEvent): void {
 		if (!osmd || !PointF2D || !cursorReady) return;
-		const rect = container.getBoundingClientRect();
+		// Drawing on the markup layer is not a tap on the music.
+		if (event.target instanceof Element && event.target.closest('.score-markup')) return;
+		const rect = host.getBoundingClientRect();
 		const unitsPerPixel = 1 / (10 * osmd.Zoom);
 		const clickPosition = new PointF2D(
 			(event.clientX - rect.left) * unitsPerPixel,
@@ -365,6 +380,34 @@
 		showCursor();
 		applyHighlightedStaffTreatment();
 		applyAnnotationMarkers();
+		measureLayout();
+	}
+
+	/** Reads where OSMD put every measure, for the markup layer and for page
+	 * turns. OSMD's unit is one staff space, `10 * Zoom` px. */
+	function measureLayout(): void {
+		const svg = host?.querySelector('svg');
+		if (!osmd || !svg || (!markup && !onLayout)) return;
+		const space = 10 * osmd.Zoom;
+		const measures: StaffMeasure[] = [];
+		osmd.GraphicSheet.MeasureList.forEach((staves, measure) => {
+			staves.forEach((box, staff) => {
+				const line = box?.ParentStaffLine;
+				if (!line) return;
+				measures.push({
+					measure,
+					staff,
+					x: box.PositionAndShape.AbsolutePosition.x * space,
+					width: box.PositionAndShape.Size.width * space,
+					top: line.PositionAndShape.AbsolutePosition.y * space
+				});
+			});
+		});
+		const { width, height } = svg.getBoundingClientRect();
+		// Hidden behind the PDF pane: no size yet, a later layout will do.
+		if (width === 0) return;
+		geometry = { space, width, height, measures };
+		onLayout?.(geometry);
 	}
 
 	function showCursor(): void {
@@ -464,7 +507,7 @@
 		const activeColor = themeFor(displayMode, resolved).music;
 		const inactiveColor = highlightedMutedInk(resolved);
 		const states = staffVisualStates ?? [];
-		const svg = container?.querySelector('svg') ?? null;
+		const svg = host?.querySelector('svg') ?? null;
 		const bands = renderedStaffBands(svg, states, activeColor, inactiveColor);
 		paintSymbolsInMutedBands(
 			svg,
@@ -747,7 +790,14 @@
 		class:annotate-mode={annotateMode}
 		bind:this={container}
 		use:pinchZoom={{ zoom, onZoom: (z) => (zoom = z), onPan: cancelFollow }}
-	></div>
+	>
+		<div class="score-content">
+			<div bind:this={host}></div>
+			{#if markup && geometry}
+				<ScoreMarkupLayer binding={markup} {geometry} />
+			{/if}
+		</div>
+	</div>
 	{#if rendering && showBadge}
 		<ScoreRenderBadge />
 	{/if}
@@ -784,7 +834,12 @@
 		outline-offset: -2px;
 	}
 
-	.score-container :global(svg) {
+	/* The box OSMD's cursors and the markup layer are positioned in. */
+	.score-content {
+		position: relative;
+	}
+
+	.score-container :global(svg:not(.markup-layer)) {
 		display: block;
 		min-width: 100%;
 		background: var(--score-page);

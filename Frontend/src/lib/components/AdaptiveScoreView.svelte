@@ -5,6 +5,8 @@
 	import ScoreZoomControls from './score/ScoreZoomControls.svelte';
 	import ScoreRenderBadge from './score/ScoreRenderBadge.svelte';
 	import type { StaffLayoutSection } from '$lib/musicxml/adaptiveStaffLayout';
+	import type { ScoreMarkup } from './score/scoreMarkup.svelte';
+	import type { ScoreGeometry } from './score/scoreGeometry';
 	import type { DisplayMode } from '$lib/midi/types';
 	import type { ResolvedTheme } from '$lib/theme';
 
@@ -27,7 +29,11 @@
 		autoFitZoom = $bindable(false),
 		rendering = $bindable(false),
 		showBadge = true,
-		renderer = 'osmd'
+		showZoomControls = true,
+		renderer = 'osmd',
+		cursorVisible = true,
+		markup,
+		onLayout
 	}: {
 		sections: StaffLayoutSection[];
 		positionWholeNotes: number;
@@ -44,6 +50,13 @@
 		showBadge?: boolean;
 		/** Which engraver draws each section (`?renderer=engine`). */
 		renderer?: ScoreRenderer;
+		showZoomControls?: boolean;
+		/** False hides the playback cursor in every section. */
+		cursorVisible?: boolean;
+		/** Hand-drawn markup over the score; leave out for none. */
+		markup?: ScoreMarkup;
+		/** Where a section's measures ended up, after each layout. */
+		onLayout?: (section: number, geometry: ScoreGeometry) => void;
 	} = $props();
 
 	let views = $state<
@@ -64,6 +77,8 @@
 				(marker.positionWholeNotes < section.endWholeNotes || index === sections.length - 1))
 			.map((marker) => ({ ...marker, positionWholeNotes: marker.positionWholeNotes - section.startWholeNotes }))
 	));
+	const markupFor = (section: StaffLayoutSection, index: number) =>
+		markup && { markup, section: index, firstMeasure: section.firstMeasure - 1, staffKeys: section.staffKeys };
 	let activeIndex = $derived.by(() => {
 		const index = sections.findIndex((section, i) =>
 			positionWholeNotes >= section.startWholeNotes &&
@@ -98,7 +113,9 @@
 <!-- One zoom pill and one render badge for every section: each inner
 	 ScoreView would otherwise draw its own, stacking up to three of each. -->
 <div class="adaptive-score score-tokens">
-	<ScoreZoomControls bind:zoom />
+	{#if showZoomControls}
+		<ScoreZoomControls bind:zoom />
+	{/if}
 	{#each sections as section, index (section.firstMeasure)}
 		<div class="score-section">
 			{#if renderer === 'engine'}
@@ -116,7 +133,9 @@
 					staffVisualStates={section.staffVisualStates}
 					{scoreTheme}
 					positionWholeNotes={positionWholeNotes - section.startWholeNotes}
-					cursorActive={activeIndex === index}
+					cursorActive={cursorVisible && activeIndex === index}
+					markup={markupFor(section, index)}
+					onLayout={onLayout && ((geometry) => onLayout(index, geometry))}
 					onNoteClick={(position, midiPitch) => onNoteClick?.(position + section.startWholeNotes, midiPitch)}
 					annotations={sectionAnnotations[index]}
 					{annotateMode}
@@ -136,7 +155,9 @@
 					staffVisualStates={section.staffVisualStates}
 					{scoreTheme}
 					positionWholeNotes={positionWholeNotes - section.startWholeNotes}
-					cursorActive={activeIndex === index}
+					cursorActive={cursorVisible && activeIndex === index}
+					markup={markupFor(section, index)}
+					onLayout={onLayout && ((geometry) => onLayout(index, geometry))}
 					onNoteClick={(position, midiPitch) => onNoteClick?.(position + section.startWholeNotes, midiPitch)}
 					annotations={sectionAnnotations[index]}
 					{annotateMode}
@@ -155,7 +176,9 @@
 					staffVisualStates={section.staffVisualStates}
 					{scoreTheme}
 					positionWholeNotes={positionWholeNotes - section.startWholeNotes}
-					cursorActive={activeIndex === index}
+					cursorActive={cursorVisible && activeIndex === index}
+					markup={markupFor(section, index)}
+					onLayout={onLayout && ((geometry) => onLayout(index, geometry))}
 					onNoteClick={(position, midiPitch) => onNoteClick?.(position + section.startWholeNotes, midiPitch)}
 					annotations={sectionAnnotations[index]}
 					{annotateMode}
