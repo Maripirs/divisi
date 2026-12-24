@@ -148,6 +148,10 @@
 
 	let part = $state.raw<GamePart | null>(null);
 	let running = $state(false);
+	/** The how-to line ("Follow the line…, use headphones") shows until the
+	 * first run in this browser starts, then the strip is for news only. */
+	const INTRO_SEEN_KEY = 'divisi:sing-intro-seen';
+	let introSeen = $state(readIntroSeen());
 	let mic = $state<'prompt' | 'requesting' | 'listening' | 'denied' | 'unavailable'>('prompt');
 	let micOpen = $state(false);
 	let beat = $state<{ left: number } | null>(null);
@@ -591,8 +595,24 @@
 		player.seek(restWholes * (part?.msPerWholeNote ?? 0));
 	}
 
+	function readIntroSeen(): boolean {
+		try {
+			return localStorage.getItem(INTRO_SEEN_KEY) === '1';
+		} catch {
+			return false;
+		}
+	}
+
 	async function start() {
 		if (running || !part || !stage) return;
+		if (!introSeen) {
+			introSeen = true;
+			try {
+				localStorage.setItem(INTRO_SEEN_KEY, '1');
+			} catch {
+				// Private browsing: it shows again next visit.
+			}
+		}
 		if (testing) void testMic(false);
 		showResults = false;
 		settingsOpen = false;
@@ -804,7 +824,7 @@
 				{m.sing_suggest({ bars: barsLabel(suggestion) })}
 				<button type="button" class="text-link" onclick={loopSuggestion}>{m.sing_loop_them()}</button>
 			{:else if micOpen}{listeningLabel ?? m.sing_mic_on()}
-			{:else if totals.judged === 0}{m.sing_intro()} {m.sing_headphones()}
+			{:else if totals.judged === 0 && !introSeen}{m.sing_intro()} {m.sing_headphones()}
 			{:else if best}{m.sing_best({ points: best.points })}{/if}
 		</p>
 	{/if}
@@ -1134,11 +1154,18 @@
 		font-weight: 600;
 	}
 
+	/* The counts, inline: a small label beside each number. */
 	dl {
 		display: flex;
-		gap: 1.1rem;
+		flex: none;
+		gap: 0.9rem;
 		margin: 0;
-		text-align: right;
+	}
+
+	dl > div {
+		display: flex;
+		align-items: baseline;
+		gap: 0.3rem;
 	}
 
 	dt {
@@ -1149,8 +1176,8 @@
 
 	dd {
 		margin: 0;
-		min-width: 2.5ch;
-		font-size: 1.25rem;
+		min-width: 1.5ch;
+		font-size: 1rem;
 		font-weight: 800;
 		line-height: 1.2;
 		font-variant-numeric: tabular-nums;
@@ -1689,23 +1716,28 @@
 		padding: 0 calc(0.75rem + env(safe-area-inset-right, 0px)) 0 calc(0.75rem + env(safe-area-inset-left, 0px));
 	}
 
+	/* One slim row: the message, then the counts. `wrap-reverse` drops a
+	   message too long to share the row under the counts, not above. */
 	.embedded .strip {
-		flex-wrap: wrap;
+		flex-wrap: wrap-reverse;
 		justify-content: flex-start;
-		gap: 0.25rem 0.75rem;
+		gap: 0.15rem 0.75rem;
 		max-width: none;
-		padding: 0.35rem 0;
+		min-height: 2.25rem;
+		padding: 0.3rem 0;
 	}
 
 	.embedded dl {
 		margin-left: auto;
 	}
 
-	/* Under the strip on a phone, between part and counts on a wide screen. */
 	.embedded .strip .message {
-		order: 3;
-		flex: 1 0 100%;
+		flex: 1 1 auto;
+		min-width: 0;
 		min-height: 0;
+		place-content: center start;
+		text-align: left;
+		text-wrap: pretty;
 	}
 
 	.embedded footer {
@@ -1730,10 +1762,15 @@
 		}
 	}
 
-	@media (min-width: 900px), (orientation: landscape) and (max-height: 500px) {
+	/* Wide screens keep it to the one row, cutting a long message short. */
+	@media (min-width: 600px) {
 		.embedded .strip .message {
-			order: 0;
-			flex: 1 1 0;
+			flex-basis: 0;
+		}
+		.embedded .strip .message p {
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
 		}
 	}
 
@@ -1754,14 +1791,6 @@
 		select {
 			min-height: 32px;
 			padding-block: 0.1rem;
-		}
-		dl > div {
-			display: flex;
-			align-items: baseline;
-			gap: 0.35rem;
-		}
-		dd {
-			font-size: 1rem;
 		}
 		footer {
 			flex-wrap: nowrap;
