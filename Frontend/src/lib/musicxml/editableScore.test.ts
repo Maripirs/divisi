@@ -8,7 +8,8 @@
 // test environment does not.
 
 import { describe, expect, it } from 'vitest';
-import { EditableScore } from './editableScore';
+import { EditableScore, sameClef } from './editableScore';
+import { EditHistory } from './editHistory';
 
 /** 1 part, 2 measures. Measure 0 carries a full `<attributes>` (divisions,
  * key of 0, 4/4, treble clef); measure 1 is bare (notes only), the shape a
@@ -895,5 +896,172 @@ describe('EditableScore.findByOnset', () => {
 		const hit = score.findByOnset(1, { partId: 'P2' });
 		expect(hit?.partId).toBe('P2');
 		expect(hit?.pitch).toEqual({ step: 'E', alter: 0, octave: 3 });
+	});
+});
+
+/** Tenor + Bass, 4 bars each, key of 1 flat at m0. The tenor reads in bass
+ * clef (the usual scan misread), with a stray mid-bar treble clef in m0 and a
+ * restated bass clef at m2; both parts have a key change to 0 at m3. Note
+ * indices: the tenor's m0 holds 0 and 1, then one note a bar (2, 3, 4); the
+ * bass part's are 5..8. */
+const TENOR_BASS = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>Tenor</part-name></score-part>
+    <score-part id="P2"><part-name>Bass</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><fifths>-1</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note><pitch><step>B</step><alter>-1</alter><octave>3</octave></pitch><duration>2</duration><type>half</type></note>
+      <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><type>half</type></note>
+    </measure>
+    <measure number="2"><note><pitch><step>F</step><octave>3</octave></pitch><duration>4</duration><type>whole</type></note></measure>
+    <measure number="3">
+      <attributes><clef><sign>F</sign><line>4</line></clef></attributes>
+      <note><pitch><step>A</step><octave>3</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+    <measure number="4">
+      <attributes><key><fifths>0</fifths></key></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><fifths>-1</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+    <measure number="2"><note><pitch><step>B</step><alter>-1</alter><octave>2</octave></pitch><duration>4</duration><type>whole</type></note></measure>
+    <measure number="3"><note><pitch><step>F</step><octave>2</octave></pitch><duration>4</duration><type>whole</type></note></measure>
+    <measure number="4">
+      <attributes><key><fifths>0</fifths></key></attributes>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><type>whole</type></note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+const TREBLE_8VB = { sign: 'G', line: 2, octaveChange: -1 };
+const pitches = (score: EditableScore) => score.list().map((n) => n.pitch);
+
+describe('review page clef tool: treble 8vb, ranges and the whole part', () => {
+	it('reads treble 8vb back with its octave change, and tells it apart from treble', () => {
+		const score = new EditableScore(TENOR_BASS);
+		expect(score.setClefRange('P1', 1, 1, 1, TREBLE_8VB)).toBe(true);
+		expect(score.clefAtMeasure('P1', 1, 1)).toEqual(TREBLE_8VB);
+		const clef = measures(roundTrip(score))[1].querySelector(':scope > attributes > clef')!;
+		expect(childTags(clef)).toEqual(['sign', 'line', 'clef-octave-change']);
+		expect(clef.querySelector('clef-octave-change')!.textContent).toBe('-1');
+
+		expect(sameClef(TREBLE_8VB, { sign: 'G', line: 2 })).toBe(false);
+		expect(sameClef({ sign: 'G', line: 2, octaveChange: 0 }, { sign: 'G', line: 2 })).toBe(true);
+		// Treble over 8vb is a real change, and drops the octave change.
+		expect(score.setClefRange('P1', 1, 1, 1, { sign: 'G', line: 2 })).toBe(true);
+		expect(score.clefAtMeasure('P1', 1, 1)).toEqual({ sign: 'G', line: 2 });
+		expect(
+			measures(roundTrip(score))[1].querySelector(':scope > attributes > clef > clef-octave-change')
+		).toBeNull();
+	});
+
+	it('keeps every sounding pitch: notes move on the staff, they do not change', () => {
+		const score = new EditableScore(TENOR_BASS);
+		const before = pitches(score);
+		expect(score.setClefRange('P1', 1, 1, 2, TREBLE_8VB)).toBe(true);
+		expect(score.setClefRange('P1', 1, 0, 3, { sign: 'C', line: 3 })).toBe(true);
+		expect(pitches(score)).toEqual(before);
+	});
+
+	it('the whole part: one clef at the start, every other clef change of that staff gone', () => {
+		const score = new EditableScore(TENOR_BASS);
+		const last = score.measureCount() - 1;
+		expect(score.setClefRange('P1', 1, 0, last, TREBLE_8VB)).toBe(true);
+
+		const doc = roundTrip(score);
+		expect(doc.querySelectorAll('part[id="P1"] clef').length).toBe(1); // the mid-bar G and m2's F are gone
+		for (let i = 0; i <= last; i++) expect(score.clefAtMeasure('P1', 1, i)).toEqual(TREBLE_8VB);
+		// The emptied mid-bar <attributes> goes too; the key change at m3 stays.
+		expect(measures(doc)[0].querySelectorAll(':scope > attributes').length).toBe(1);
+		expect(measures(doc)[3].querySelector(':scope > attributes > key > fifths')!.textContent).toBe('0');
+		// The other part is untouched.
+		expect(score.clefAtMeasure('P2', 1, 2)).toEqual({ sign: 'F', line: 4 });
+		// And it is a no-op the second time.
+		expect(score.setClefRange('P1', 1, 0, last, TREBLE_8VB)).toBe(false);
+	});
+
+	it('clefRunEnd: the bars that show the clef, up to the next real change', () => {
+		const score = new EditableScore(TENOR_BASS);
+		// m1 reads treble (the mid-bar change in m0 carries on); m2 restates bass.
+		expect(score.clefRunEnd('P1', 1, 1)).toBe(1);
+		expect(score.clefRunEnd('P1', 1, 2)).toBe(3);
+		expect(score.clefRunEnd('P2', 1, 0)).toBe(3);
+		// A restated same clef does not end the run.
+		score.setClefRange('P2', 1, 2, 2, { sign: 'F', line: 4 });
+		expect(score.clefRunEnd('P2', 1, 0)).toBe(3);
+		expect(score.clefRunEnd('P9', 1, 0)).toBe(0);
+	});
+
+	it('undo and redo restore a clef edit exactly', () => {
+		const score = new EditableScore(TENOR_BASS);
+		const history = new EditHistory();
+		const original = score.serialize();
+		history.record(original);
+		score.setClefRange('P1', 1, 0, 3, TREBLE_8VB);
+		const edited = score.serialize();
+
+		const undone = history.undo(edited)!;
+		expect(undone).toBe(original);
+		expect(new EditableScore(undone).clefAtMeasure('P1', 1, 2)).toEqual({ sign: 'F', line: 4 });
+		const redone = history.redo(undone)!;
+		expect(new EditableScore(redone).clefAtMeasure('P1', 1, 2)).toEqual(TREBLE_8VB);
+	});
+});
+
+describe('review page key tool: from a bar onward, every part', () => {
+	it('writes the key in every part at that bar, stops at the next key change, keeps pitches', () => {
+		const score = new EditableScore(TENOR_BASS);
+		const before = pitches(score);
+		// Note 2 is the tenor's second bar (measure index 1).
+		expect(score.setKey(2, -2)).toBe(true);
+
+		expect(pitches(score)).toEqual(before);
+		const bass = score.list().find((n) => n.partId === 'P2' && n.measureIndex === 1)!;
+		expect(score.keyAt(bass.index)).toBe(-2); // the other part too
+		const tenorBar3 = score.list().find((n) => n.partId === 'P1' && n.measureIndex === 2)!;
+		expect(score.keyAt(tenorBar3.index)).toBe(-2);
+		const tenorBar4 = score.list().find((n) => n.partId === 'P1' && n.measureIndex === 3)!;
+		expect(score.keyAt(tenorBar4.index)).toBe(0); // the later key change stays
+		expect(score.keyAt(0)).toBe(-1); // bars before are untouched
+	});
+
+	it('nextKeyChange: the bar the key stops applying at, or null', () => {
+		const score = new EditableScore(TENOR_BASS);
+		expect(score.nextKeyChange(0)).toBe(3);
+		expect(score.nextKeyChange(3)).toBeNull();
+		score.setKey(2, 2);
+		expect(score.nextKeyChange(0)).toBe(1);
+		expect(score.nextKeyChange(1)).toBe(3);
+	});
+
+	it('undo and redo restore a key edit exactly', () => {
+		const score = new EditableScore(TENOR_BASS);
+		const history = new EditHistory();
+		const original = score.serialize();
+		history.record(original);
+		score.setKey(0, 3);
+		const edited = score.serialize();
+		const undone = history.undo(edited)!;
+		expect(undone).toBe(original);
+		expect(new EditableScore(undone).keyAt(0)).toBe(-1);
+		expect(new EditableScore(history.redo(undone)!).keyAt(0)).toBe(3);
 	});
 });

@@ -79,10 +79,21 @@ const ACCIDENTAL_TOKEN: Record<string, string> = {
 	'2': 'double-sharp'
 };
 
-/** A clef the toolbar can set, as its `<sign>` + `<line>` pair. */
+/** A clef the toolbar can set, as its `<sign>` + `<line>` pair plus an
+ * optional `<clef-octave-change>`: `-1` on a G/2 clef is the vocal tenor's
+ * treble 8vb. Absent and `0` mean the same plain clef. A clef only says
+ * where pitches sit on the staff: MusicXML `<pitch>` is the sounding pitch,
+ * so changing a clef never changes what the notes sound. */
 export interface ClefSpec {
 	sign: string;
 	line: number;
+	octaveChange?: number;
+}
+
+/** Whether two clefs are the same, `octaveChange` 0 and absent alike. */
+export function sameClef(a: ClefSpec | null | undefined, b: ClefSpec | null | undefined): boolean {
+	if (!a || !b) return false;
+	return a.sign === b.sign && a.line === b.line && (a.octaveChange || 0) === (b.octaveChange || 0);
 }
 
 /** The five note values the duration editor offers. Tuplets and rarer
@@ -768,20 +779,23 @@ export class EditableScore {
 	}
 
 	/** Set the clef for the selected note's part **and staff only** (unlike a
-	 * key, a clef is a per-staff choice). `spec` is a `<sign>` + `<line>` pair;
-	 * the toolbar's presets are Treble G/2, Bass F/4, Alto C/3, Tenor C/4.
+	 * key, a clef is a per-staff choice). `spec` is a `<sign>` + `<line>` pair,
+	 * plus an optional octave change; the review page's presets are Treble G/2,
+	 * Treble 8vb G/2/-1, Bass F/4 and Alto C/3.
 	 *
 	 * In the selected note's own measure, a find-or-created `<attributes>` gets
 	 * a find-or-created `<clef>` for this staff: the `number` attribute is used
 	 * (and matched on) only when the part has more than one staff, so a
 	 * single-staff part keeps its unnumbered `<clef>`. `<sign>` and `<line>`
-	 * are set in DTD order (`sign, line, clef-octave-change`) and any
-	 * `<clef-octave-change>` is removed (the presets are all plain clefs).
+	 * are set in DTD order (`sign, line, clef-octave-change`), with a
+	 * `<clef-octave-change>` written for a nonzero `octaveChange` and removed
+	 * otherwise. Pitches are left alone, so the notes keep their sound and
+	 * move on the staff.
 	 * Measure 0 edits the initial clef; a later measure inserts a clef change
 	 * from that bar onward.
 	 *
 	 * Returns `false` without mutating on a no-op (that staff's clef in effect
-	 * is already this sign + line).
+	 * is already this clef).
 	 */
 	setClef(index: number, spec: ClefSpec): boolean {
 		const note = this.notes[index];
@@ -791,8 +805,7 @@ export class EditableScore {
 		const part = noteEl.closest('part');
 		if (!measure || !part) return false;
 
-		const current = this.clefAt(index);
-		if (current && current.sign === spec.sign && current.line === spec.line) return false;
+		if (sameClef(this.clefAt(index), spec)) return false;
 
 		this.applyClefToMeasure(measure, part, note.staff, spec);
 		this.reindex();
@@ -800,12 +813,14 @@ export class EditableScore {
 	}
 
 	/** Set the clef for one `part` + `staff` across the inclusive 0-based measure
-	 * range `startMeasureIndex..endMeasureIndex` (the editor's Measures mode).
-	 * Like `setClef` this touches a single part + staff: a clef is a per-staff
-	 * choice.
+	 * range `startMeasureIndex..endMeasureIndex` (the review page's clef tool,
+	 * over a picked bar range or the whole part). Like `setClef` this touches a
+	 * single part + staff: a clef is a per-staff choice. Pitches are left
+	 * alone, as in `setClef`.
 	 *
 	 * The clef is written at the range start; any *other* explicit `<clef>` for
-	 * this staff inside the range is removed so the whole span reads as one clef;
+	 * this staff inside the range (a mid-bar change in the start bar included)
+	 * is removed so the whole span reads as one clef;
 	 * and, so bars *after* the range keep the clef they had, whatever clef was in
 	 * effect just past the range is re-asserted at `endMeasureIndex + 1`: unless
 	 * that measure already carries its own clef change, the restored clef equals
@@ -829,8 +844,7 @@ export class EditableScore {
 		const end = Math.max(startMeasureIndex, endMeasureIndex);
 		if (start < 0 || end >= measures.length) return false;
 
-		const sameSpec = (c: ClefSpec | null): boolean =>
-			c != null && c.sign === spec.sign && c.line === spec.line;
+		const sameSpec = (c: ClefSpec | null): boolean => sameClef(c, spec);
 
 		// The clef bars after the range currently render with: captured before
 		// any mutation so it can be re-asserted past the range end.
@@ -839,10 +853,25 @@ export class EditableScore {
 		// No-op: the range already starts on this clef and carries no other
 		// explicit clef change inside it (one *at* the start equal to `spec` is
 		// what we would write anyway).
-		if (
-			sameSpec(this.clefInEffectAt(part, staff, start)) &&
-			this.explicitClefsForStaff(measures, start + 1, end, staff).length === 0
-		) {
+		// A mid-bar clef change in the start bar: every clef for this staff in
+		// that bar except the one `applyClefToMeasure` reuses (the first
+		// `<attributes>`).
+		const startBarLater = (): Element[] => {
+			const first = measures[start].querySelector(':scope > attributes');
+			const found: Element[] = [];
+			for (const attr of Array.from(measures[start].querySelectorAll(':scope > attributes'))) {
+				if (attr === first) continue;
+				const clef = this.clefForStaffIn(attr, staff);
+				if (clef) found.push(clef);
+			}
+			return found;
+		};
+		const strays = (): Element[] => [
+			...startBarLater(),
+			...this.explicitClefsForStaff(measures, start + 1, end, staff)
+		];
+
+		if (sameSpec(this.clefInEffectAt(part, staff, start)) && strays().length === 0) {
 			return false;
 		}
 
@@ -850,7 +879,7 @@ export class EditableScore {
 
 		// Drop any other explicit clef for this staff inside the range so the
 		// span is unambiguously `spec`.
-		for (const clef of this.explicitClefsForStaff(measures, start + 1, end, staff)) {
+		for (const clef of strays()) {
 			const attributes = clef.parentElement;
 			clef.remove();
 			if (attributes && attributes.children.length === 0) attributes.remove();
@@ -891,7 +920,8 @@ export class EditableScore {
 
 	/** The shared body of `setClef` / `setClefRange`: find-or-create the
 	 * `<attributes>` and the `<clef>` for `staff` in `measure`, then write
-	 * `<sign>`/`<line>` in DTD order and drop any `<clef-octave-change>`. */
+	 * `<sign>`/`<line>` in DTD order, then the `<clef-octave-change>` (written
+	 * when nonzero, dropped otherwise). */
 	private applyClefToMeasure(measure: Element, part: Element, staff: number, spec: ClefSpec): void {
 		const multiStaff = this.stavesCount(part) > 1;
 		const attributes = this.findOrCreateAttributes(measure);
@@ -906,10 +936,11 @@ export class EditableScore {
 			this.insertInAttributes(attributes, clef, ['staff-details', 'transpose']);
 		}
 		// <clef> order: sign, line?, clef-octave-change?: keep <line> ahead of
-		// any octave-shift child, then drop the octave shift entirely.
+		// any octave-shift child.
 		this.setChild(clef, 'sign', spec.sign, 'line');
 		this.setChild(clef, 'line', String(spec.line), 'clef-octave-change');
-		clef.querySelector(':scope > clef-octave-change')?.remove();
+		if (spec.octaveChange) this.setChild(clef, 'clef-octave-change', String(spec.octaveChange));
+		else clef.querySelector(':scope > clef-octave-change')?.remove();
 	}
 
 	/** The `<fifths>` in effect for the selected note: scan its part's measures
@@ -970,7 +1001,9 @@ export class EditableScore {
 				const sign = text(clef.querySelector(':scope > sign'));
 				if (!sign) continue;
 				const lineText = text(clef.querySelector(':scope > line'));
+				const octaveChange = Number(text(clef.querySelector(':scope > clef-octave-change')) || '0');
 				result = { sign, line: lineText === '' ? 0 : Number(lineText) };
+				if (octaveChange) result.octaveChange = octaveChange;
 			}
 		}
 		return result;
@@ -997,12 +1030,50 @@ export class EditableScore {
 
 	/** The clef in effect for a part + staff at a 0-based measure index, keyed by
 	 * part id rather than by a selected note (`clefAt` needs one; the editor's
-	 * Measures mode has a bar range instead). `null` on an unknown part or when
-	 * no clef is found. Feeds the Measures-mode toolbar's active-clef state. */
+	 * clef tool has a bar range instead). `null` on an unknown part or when
+	 * no clef is found. */
 	clefAtMeasure(partId: string, staff: number, measureIndex: number): ClefSpec | null {
 		const part = this.partById(partId);
 		if (!part) return null;
 		return this.clefInEffectAt(part, staff, measureIndex);
+	}
+
+	/** The last 0-based measure index of the run of bars, from `measureIndex`
+	 * on, that `staff` of the part reads in the clef in effect at
+	 * `measureIndex`: the bar before the next real clef change (a restated
+	 * same clef does not end it), or the part's last bar. The clef tool's
+	 * default range, so fixing a misread clef covers exactly the bars that
+	 * show it. `measureIndex` itself on an unknown part or index. */
+	clefRunEnd(partId: string, staff: number, measureIndex: number): number {
+		const part = this.partById(partId);
+		if (!part) return measureIndex;
+		const measures = Array.from(part.querySelectorAll(':scope > measure'));
+		if (measureIndex < 0 || measureIndex >= measures.length) return measureIndex;
+		const clef = this.clefInEffectAt(part, staff, measureIndex);
+		for (let i = measureIndex + 1; i < measures.length; i++) {
+			if (this.explicitClefsForStaff(measures, i, i, staff).length === 0) continue;
+			if (!sameClef(this.clefInEffectAt(part, staff, i), clef)) return i - 1;
+		}
+		return measures.length - 1;
+	}
+
+	/** The first 0-based measure index after `measureIndex` where any part
+	 * states a `<key>`, or `null` when none does: where a `setKey` at
+	 * `measureIndex` stops applying, since it leaves later key changes alone.
+	 * Lets the key tool say "until bar N" rather than promise "to the end". */
+	nextKeyChange(measureIndex: number): number | null {
+		let next: number | null = null;
+		for (const part of Array.from(this.doc.querySelectorAll('score-partwise > part'))) {
+			const measures = Array.from(part.querySelectorAll(':scope > measure'));
+			const stop = next ?? measures.length;
+			for (let i = measureIndex + 1; i < measures.length && i < stop; i++) {
+				if (measures[i].querySelector(':scope > attributes > key')) {
+					next = i;
+					break;
+				}
+			}
+		}
+		return next;
 	}
 
 	/** The number of measures in the longest part: the measure count of a
@@ -1015,7 +1086,7 @@ export class EditableScore {
 	}
 
 	/** The display name of a part (`<score-part><part-name>`), or `''` if none : 
-	 * for the Measures-mode status line, since a clef edit is per part + staff. */
+	 * for the editor's labels, since a clef edit is per part + staff. */
 	partName(partId: string): string {
 		for (const sp of Array.from(
 			this.doc.querySelectorAll('score-partwise > part-list > score-part')
@@ -1027,9 +1098,8 @@ export class EditableScore {
 		return '';
 	}
 
-	/** How many staves a part declares: exposed so the editor's Measures mode
-	 * can tell a single-staff part (any click targets its one staff) from a
-	 * multi-staff one (the clicked staff matters). */
+	/** How many staves a part declares: exposed so the editor's clef tool
+	 * can name the staff ("Piano, staff 2") only when there is a choice. */
 	staffCount(partId: string): number {
 		const part = this.partById(partId);
 		return part ? this.stavesCount(part) : 1;
