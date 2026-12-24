@@ -116,9 +116,10 @@ Full review with ranked proposals, a design-system table and quick wins in
 `docs/ui-review/`). Done: proposal 1 (one name per concept: Homework,
 Pieces, About, Score | PDF, Mix; admin mode never renames tabs) and 2 (sliders
 icon for Practice Setup, Review & edit as an admin row in that drawer, pen
-z-index bug). Open: Sing settings still has its own sliders button (it is a
-different drawer, see the review). Next: shared `ui/` primitives (Segmented,
-IconButton, TabStrip) before the dock and group header.
+z-index bug). Sing's own sliders button and drawer are gone: in Sing mode
+Practice Setup has a Sing section (loop, count-in, strictness, mic test).
+Next: shared `ui/` primitives (Segmented, IconButton, TabStrip) before the
+dock and group header.
 
 ### Practice modes [ ]
 
@@ -291,8 +292,10 @@ mounted underneath so leaving is instant; the page's header stays. The game
 follows the drawer voice (`partId`, no part menu of its own), the page's tempo
 (`tempo`) and the page's mixer (no My part / Other parts sliders of its own;
 own part audible, echo-cancelling mic), and opens at the bar practice was on.
-Its own strip names the part and opens Sing settings (loop, count-in,
-strictness, mic test, trail timing); the page's mode switch sits in its bottom
+Its own strip shows only the message and the counts; its settings (loop,
+count-in, strictness, mic test) are a Sing section of the page's Practice
+Setup (`SingSettings`, handed up as `settingsPanel`), and trail timing is
+hidden behind `SING_TIMING_VISIBLE`. The page's mode switch sits in its bottom
 bar (`dock`). Leaving goes back to the score at the bar where singing stopped.
 `/piece/[id]/sing` is now only a redirect to `/piece/[id]?mode=sing` (a join
 `code` is kept; the old `part` and `at` are not), and `?mode=sing` opens the

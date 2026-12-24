@@ -7,8 +7,10 @@
 	// Sing mode (`embedded`) and the standalone test page.
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 	import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from '$lib/audio/tempo';
-	import { clampZoom, pinchZoom } from '$lib/actions/pinchZoom';
+	import { pinchZoom } from '$lib/actions/pinchZoom';
 	import ScoreZoomControls from '$lib/components/score/ScoreZoomControls.svelte';
+	import SingSettings from '$lib/components/SingSettings.svelte';
+	import { SING_TIMING_VISIBLE } from '$lib/features';
 	import type { MixPart, ParsedMIDI } from '$lib/midi/types';
 	import { m } from '$lib/paraglide/messages';
 	import { CountInPlayer, countInBeats } from '$lib/practice/game/countIn';
@@ -23,6 +25,7 @@
 		type JudgedNote
 	} from '$lib/practice/game/gameScore';
 	import { barAt, fitLoop, LOOP_BARS, loopSpan, suggestLoop, type BarRange } from '$lib/practice/game/practiceLoop';
+	import { saveSettings, storedSettings, STRICTNESS, type Settings, type SingSettingsPanel } from '$lib/practice/game/singSettings';
 	import { trailOffsetMs, type SungMoment } from '$lib/practice/game/timing';
 	import { nearestNote } from '$lib/audio/pitch/notes';
 	import { midiNoteName } from '$lib/practice/micTracker';
@@ -63,9 +66,15 @@
 		/** Where to start, whole notes: the bar it is in. */
 		initialWholes?: number;
 		/** Inside a page that has its own header, Practice Setup (part, tempo,
-		 * mix) and mode dock: no title, part menu, tempo or mix of its own,
-		 * and it fills its box instead of the screen. */
+		 * mix) and mode dock: no title, part menu, tempo, mix or settings
+		 * drawer of its own, and it fills its box instead of the screen. The
+		 * host shows `settingsPanel` in its drawer instead. */
 		embedded?: boolean;
+		/** Whether the settings drawer is open: embedded, the host's, which
+		 * the game opens to test the mic and closes to sing. */
+		settingsOpen?: boolean;
+		/** Set by the game: its settings, for the host's drawer. */
+		settingsPanel?: SingSettingsPanel | null;
 		/** The host's controls, first in the bottom bar (the piece page's
 		 * mode switch). */
 		dock?: Snippet;
@@ -76,7 +85,7 @@
 		micHelp?: Snippet;
 		/** Shown while listening, for a host that listens to something else. */
 		listeningLabel?: string;
-		/** Extra sections for the settings drawer. */
+		/** Extra sections for the standalone settings drawer. */
 		moreSettings?: Snippet;
 	}
 
@@ -91,6 +100,8 @@
 		partId = null,
 		initialWholes = 0,
 		embedded = false,
+		settingsOpen = $bindable(false),
+		settingsPanel = $bindable(null),
 		dock,
 		onBack,
 		fontUrl,
@@ -98,52 +109,6 @@
 		listeningLabel,
 		moreSettings
 	}: Props = $props();
-
-	const SETTINGS_KEY = 'divisi:sing-settings';
-	const STRICTNESS = {
-		easy: { toleranceCents: 50, amberCents: 80 },
-		normal: { toleranceCents: 35, amberCents: 60 },
-		hard: { toleranceCents: 20, amberCents: 40 }
-	} as const;
-	type Strictness = keyof typeof STRICTNESS;
-	const COUNT_INS = ['off', 'start', 'always'] as const;
-	type CountInWhen = (typeof COUNT_INS)[number];
-
-	interface Settings {
-		guide: number;
-		others: number;
-		strictness: Strictness;
-		/** When a bar is counted in: never, only from the top, or every time. */
-		countIn: CountInWhen;
-		anyOctave: boolean;
-		/** Extra delay on top of the estimated latency, ms. */
-		timingMs: number;
-		zoom: number;
-	}
-	// The singer hears their own part as loud as the others, as on the piece
-	// page; the mic's echo cancellation (`createSingAlongTracker`) keeps a
-	// speaker's guide from being scored as sung, and the slider can still
-	// take it away.
-	const DEFAULTS: Settings = { guide: 0.6, others: 0.6, strictness: 'normal', countIn: 'start', anyOctave: true, timingMs: 0, zoom: 1 };
-
-	function storedSettings(): Settings {
-		try {
-			const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') ?? {};
-			const number = (value: unknown, low: number, high: number, fallback: number) =>
-				typeof value === 'number' && value >= low && value <= high ? value : fallback;
-			return {
-				guide: number(stored.guide, 0, 1, DEFAULTS.guide),
-				others: number(stored.others, 0, 1, DEFAULTS.others),
-				strictness: stored.strictness in STRICTNESS ? stored.strictness : DEFAULTS.strictness,
-				countIn: COUNT_INS.includes(stored.countIn) ? stored.countIn : DEFAULTS.countIn,
-				anyOctave: typeof stored.anyOctave === 'boolean' ? stored.anyOctave : DEFAULTS.anyOctave,
-				timingMs: number(stored.timingMs, -200, 400, DEFAULTS.timingMs),
-				zoom: clampZoom(number(stored.zoom, 0, 10, DEFAULTS.zoom))
-			};
-		} catch {
-			return DEFAULTS;
-		}
-	}
 
 	// The page mounts a fresh game per piece, so these never change under it.
 	const choices = untrack(() => partChoices(parsed));
@@ -195,7 +160,6 @@
 	let leans = $derived(leaning(notes));
 	let suggestion = $derived(part ? suggestLoop(barStarts, part.steps, notes) : null);
 	let progress = $state(0);
-	let settingsOpen = $state(false);
 	let showResults = $state(false);
 	let newBest = $state(false);
 	let best = $state.raw<BestResult | null>(null);
@@ -354,8 +318,16 @@
 			testing = false;
 		}
 	}
+	// Settings change between runs: opening them (the host's drawer too)
+	// pauses, and closing them ends a microphone test.
 	$effect(() => {
-		if (!settingsOpen && untrack(() => testing)) void testMic(false);
+		const open = settingsOpen;
+		untrack(() => {
+			if (open) {
+				pause();
+				showResults = false;
+			} else if (testing) void testMic(false);
+		});
 	});
 
 	/** Every pitch sung at the current timing, to see whether the trail as a
@@ -363,7 +335,8 @@
 	let sung: SungMoment[] = [];
 	let lateMs = $state<number | null>(null);
 	function checkTiming() {
-		if (!part) return;
+		// Hidden for now (`SING_TIMING_VISIBLE`): no notice to fill.
+		if (!SING_TIMING_VISIBLE || !part) return;
 		lateMs = trailOffsetMs(sung, part.steps, part.msPerWholeNote * (player.baseBPM / player.tempoBPM), settings.anyOctave);
 	}
 	function fixTiming() {
@@ -445,6 +418,49 @@
 	const barsLabel = (range: BarRange) =>
 		range.from === range.to ? m.sing_bar({ bar: barNumbers[range.from] }) : m.sing_bars({ from: barNumbers[range.from], to: barNumbers[range.to] });
 
+	// Read live by the settings panel, wherever the drawer is.
+	settingsPanel = {
+		get settings() {
+			return settings;
+		},
+		get ready() {
+			return ready && barStarts.length > 0;
+		},
+		get barNumbers() {
+			return barNumbers;
+		},
+		get loop() {
+			return loop;
+		},
+		get suggestion() {
+			return suggestion;
+		},
+		get loopRange() {
+			const from = barAt(barStarts, restWholes);
+			return loop ?? suggestion ?? { from, to: from + LOOP_BARS - 1 };
+		},
+		barsLabel,
+		setLoop,
+		change(change: Partial<Settings>) {
+			pause();
+			setSettings(change);
+		},
+		setTiming,
+		get mic() {
+			return mic;
+		},
+		get testing() {
+			return testing;
+		},
+		get meter() {
+			return meter;
+		},
+		get heardNote() {
+			return heardNote;
+		},
+		testMic: (on: boolean) => void testMic(on)
+	};
+
 	onMount(() => {
 		const observer = new ResizeObserver(() => stage?.resize(stageEl.clientWidth, stageEl.clientHeight));
 		void (async () => {
@@ -473,6 +489,7 @@
 		stopWatch();
 		cancelAnimationFrame(frame);
 		controller.stop();
+		tester?.stop();
 		heldMic.release();
 		void wakeLock?.release().catch(() => {});
 	});
@@ -511,11 +528,7 @@
 	function setSettings(change: Partial<Settings>) {
 		settings = { ...settings, ...change };
 		applyVolumes();
-		try {
-			localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-		} catch {
-			// Private browsing: settings last for this visit.
-		}
+		saveSettings(settings);
 	}
 
 	/** Zooming leaves a run going: only the notes' size changes. */
@@ -733,8 +746,6 @@
 	}
 
 	function openSettings() {
-		pause();
-		showResults = false;
 		settingsOpen = true;
 	}
 
@@ -783,7 +794,7 @@
 			{:else if unheard}
 				<strong role="alert">{unheard === 'dead' ? m.sing_mic_dead() : m.sing_mic_quiet()}</strong>
 				{#if !running}<button type="button" class="text-link" onclick={openMicTest}>{m.sing_mic_test()}</button>{/if}
-			{:else if !running && lateMs !== null}
+			{:else if SING_TIMING_VISIBLE && !running && lateMs !== null}
 				{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
 				<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
 			{:else if loop}
@@ -825,15 +836,8 @@
 		{/if}
 		<div class="strip">
 			{#if embedded}
-				<!-- The host's drawer picks the part, so the strip doesn't name it again. -->
-				<button type="button" class="icon-btn" onclick={openSettings} aria-label={m.sing_settings()} title={m.sing_settings()} aria-expanded={settingsOpen}>
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
-						<circle cx="16" cy="6" r="2" />
-						<circle cx="10" cy="12" r="2" />
-						<circle cx="18" cy="18" r="2" />
-					</svg>
-				</button>
+				<!-- The host's drawer picks the part and holds the settings, so
+				     the strip has only the message and the counts. -->
 				<div class="message">{@render message()}</div>
 			{:else if choices.length > 0}
 				<select aria-label={m.sing_part()} value={choiceKey} onchange={(e) => choosePart(e.currentTarget.value)}>
@@ -948,168 +952,52 @@
 		</div>
 	</footer>
 
-	{#if settingsOpen}
-		{@const name = embedded ? m.sing_settings() : m.piece_practice_setup()}
-		{@const close = embedded ? m.sing_settings_close() : m.piece_close_practice_setup()}
-		<button type="button" class="backdrop" onclick={() => (settingsOpen = false)} aria-label={close}></button>
-		<aside class="drawer" aria-label={name}>
+	<!-- Embedded, the settings are a section of the host's Practice Setup
+	     (`settingsPanel`), beside its tempo and mix. -->
+	{#if settingsOpen && !embedded}
+		<button type="button" class="backdrop" onclick={() => (settingsOpen = false)} aria-label={m.piece_close_practice_setup()}></button>
+		<aside class="drawer" aria-label={m.piece_practice_setup()}>
 			<div class="drawer-head">
-				<h2>{name}</h2>
-				<button type="button" class="icon-btn" onclick={() => (settingsOpen = false)} aria-label={close}>
+				<h2>{m.piece_practice_setup()}</h2>
+				<button type="button" class="icon-btn" onclick={() => (settingsOpen = false)} aria-label={m.piece_close_practice_setup()}>
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
 				</button>
 			</div>
-			<!-- Embedded, tempo and mix are the host's Practice Setup's. -->
-			{#if !embedded}
-				<section>
-					<h3>{m.piece_tempo()}</h3>
-					<div class="tempo-row">
-						<button type="button" class="step-btn" disabled={tempoBpm <= MIN_TEMPO_BPM} aria-label={m.piece_decrease_tempo()} onclick={() => stepTempo(-1)}>
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
-						</button>
-						<span>{tempoBpm} BPM ({asPercent(tempoBpm / baseTempo)})</span>
-						<button type="button" class="step-btn" disabled={tempoBpm >= MAX_TEMPO_BPM} aria-label={m.piece_increase_tempo()} onclick={() => stepTempo(1)}>
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-						</button>
-					</div>
-					{#if tempoBpm !== baseTempo}
-						<button type="button" class="text-link" onclick={() => stepTempo(baseTempo - tempoBpm)}>{m.piece_reset_to_default({ bpm: baseTempo })}</button>
-					{/if}
-				</section>
-			{/if}
 			<section>
-				<h3>{m.sing_loop()}</h3>
-				{#if ready && barStarts.length > 0}
-					{@const range = loop ?? suggestion ?? { from: barAt(barStarts, restWholes), to: barAt(barStarts, restWholes) + LOOP_BARS - 1 }}
-					<div class="bars">
-						<label>
-							{m.sing_loop_from()}
-							<select value={String(range.from)} onchange={(e) => setLoop({ from: Number(e.currentTarget.value), to: Math.max(range.to, Number(e.currentTarget.value)) })}>
-								{#each barNumbers as number, bar (bar)}<option value={String(bar)}>{number}</option>{/each}
-							</select>
-						</label>
-						<label>
-							{m.sing_loop_to()}
-							<select
-								value={String(Math.min(range.to, barStarts.length - 1))}
-								onchange={(e) => setLoop({ from: Math.min(range.from, Number(e.currentTarget.value)), to: Number(e.currentTarget.value) })}
-							>
-								{#each barNumbers as number, bar (bar)}<option value={String(bar)}>{number}</option>{/each}
-							</select>
-						</label>
-						<button type="button" class="btn" class:btn-primary={!loop} onclick={() => setLoop(loop ? null : range)}>
-							{loop ? m.sing_loop_stop() : m.sing_loop_start()}
-						</button>
-					</div>
-					{#if suggestion && (suggestion.from !== loop?.from || suggestion.to !== loop?.to)}
-						<p>
-							{m.sing_suggest({ bars: barsLabel(suggestion) })}
-							<button type="button" class="text-link" onclick={() => setLoop(suggestion)}>{m.sing_loop_them()}</button>
-						</p>
-					{:else if !suggestion}
-						<p>{m.sing_loop_hint()}</p>
-					{/if}
+				<h3>{m.piece_tempo()}</h3>
+				<div class="tempo-row">
+					<button type="button" class="step-btn" disabled={tempoBpm <= MIN_TEMPO_BPM} aria-label={m.piece_decrease_tempo()} onclick={() => stepTempo(-1)}>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+					</button>
+					<span>{tempoBpm} BPM ({asPercent(tempoBpm / baseTempo)})</span>
+					<button type="button" class="step-btn" disabled={tempoBpm >= MAX_TEMPO_BPM} aria-label={m.piece_increase_tempo()} onclick={() => stepTempo(1)}>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+					</button>
+				</div>
+				{#if tempoBpm !== baseTempo}
+					<button type="button" class="text-link" onclick={() => stepTempo(baseTempo - tempoBpm)}>{m.piece_reset_to_default({ bpm: baseTempo })}</button>
 				{/if}
 			</section>
-			{#if !embedded}
-				<section>
-					<h3>{m.piece_mix()}</h3>
-					{#each [{ key: 'guide', label: m.sing_guide() }, { key: 'others', label: m.sing_others() }] as const as row (row.key)}
-						<div class="balance-row">
-							<label for="sing-{row.key}" class:active={row.key === 'guide'}>{row.label}</label>
-							<input
-								id="sing-{row.key}"
-								type="range"
-								min="0"
-								max="1"
-								step="0.05"
-								value={settings[row.key]}
-								oninput={(e) => setSettings({ [row.key]: Number(e.currentTarget.value) })}
-							/>
-							<output>{asPercent(settings[row.key])}</output>
-						</div>
-					{/each}
-				</section>
-			{/if}
 			<section>
-				<h3 id="sing-count-in">{m.sing_count_in()}</h3>
-				<div class="segmented" role="group" aria-labelledby="sing-count-in">
-					{#each [['off', m.sing_count_in_off()], ['start', m.sing_count_in_start()], ['always', m.sing_count_in_always()]] as [value, label] (value)}
-						<button
-							type="button"
-							class:active={settings.countIn === value}
-							aria-pressed={settings.countIn === value}
-							onclick={() => {
-								pause();
-								setSettings({ countIn: value as CountInWhen });
-							}}>{label}</button
-						>
-					{/each}
-				</div>
+				<h3>{m.piece_mix()}</h3>
+				{#each [{ key: 'guide', label: m.sing_guide() }, { key: 'others', label: m.sing_others() }] as const as row (row.key)}
+					<div class="balance-row">
+						<label for="sing-{row.key}" class:active={row.key === 'guide'}>{row.label}</label>
+						<input
+							id="sing-{row.key}"
+							type="range"
+							min="0"
+							max="1"
+							step="0.05"
+							value={settings[row.key]}
+							oninput={(e) => setSettings({ [row.key]: Number(e.currentTarget.value) })}
+						/>
+						<output>{asPercent(settings[row.key])}</output>
+					</div>
+				{/each}
 			</section>
-			<section>
-				<h3 id="sing-strict">{m.sing_strictness()}</h3>
-				<div class="segmented" role="group" aria-labelledby="sing-strict">
-					{#each [['easy', m.sing_strict_easy()], ['normal', m.sing_strict_normal()], ['hard', m.sing_strict_hard()]] as [value, label] (value)}
-						<button
-							type="button"
-							class:active={settings.strictness === value}
-							aria-pressed={settings.strictness === value}
-							onclick={() => {
-								pause();
-								setSettings({ strictness: value as Strictness });
-							}}>{label}</button
-						>
-					{/each}
-				</div>
-				<label class="check">
-					<input
-						type="checkbox"
-						checked={settings.anyOctave}
-						onchange={(e) => {
-							pause();
-							setSettings({ anyOctave: e.currentTarget.checked });
-						}}
-					/>{m.piece_pitch_any_octave()}
-				</label>
-			</section>
-			<section>
-				<h3>{m.sing_mic()}</h3>
-				<div class="mic-test">
-					<button type="button" class="btn" aria-pressed={testing} onclick={() => void testMic(!testing)}>
-						{testing ? m.sing_mic_test_stop() : m.sing_mic_test()}
-					</button>
-					{#if testing}
-						<div class="meter" role="meter" aria-label={m.sing_mic_level()} aria-valuemin={0} aria-valuemax={1} aria-valuenow={meter}>
-							<div style:width="{meter * 100}%"></div>
-						</div>
-						<output data-testid="mic-note">
-							{#if heardNote}{heardNote.name} <small>{heardNote.cents > 0 ? '+' : ''}{heardNote.cents}</small>{:else}–{/if}
-						</output>
-					{/if}
-				</div>
-				{#if mic === 'denied'}<p role="alert">{m.piece_pitch_mic_denied()}</p>
-				{:else if mic === 'unavailable'}<p role="alert">{m.piece_pitch_mic_unavailable()}</p>
-				{:else}<p>{m.sing_mic_test_hint()}</p>{/if}
-			</section>
-			<section>
-				<h3>{m.sing_timing()}</h3>
-				<div class="balance-row wide">
-					<input
-						type="range"
-						aria-label={m.sing_timing()}
-						min="-200"
-						max="400"
-						step="10"
-						value={settings.timingMs}
-						onchange={(e) => setTiming(Number(e.currentTarget.value))}
-					/>
-					<output>{m.sing_ms({ ms: settings.timingMs })}</output>
-				</div>
-				<p>{m.sing_timing_hint()}</p>
-			</section>
+			{#if settingsPanel}<SingSettings game={settingsPanel} />{/if}
 			{@render moreSettings?.()}
-			<p>{m.sing_drag_hint()}</p>
 		</aside>
 	{/if}
 
@@ -1137,7 +1025,7 @@
 				{#if totals.stars === 0 && !anySung}
 					<p>{m.sing_mic_quiet()}</p>
 					<button type="button" class="btn btn-primary" onclick={openMicTest}>{m.sing_mic_test()}</button>
-				{:else if lateMs !== null}
+				{:else if SING_TIMING_VISIBLE && lateMs !== null}
 					<p>
 						{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
 						<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
@@ -1390,43 +1278,6 @@
 		background: var(--off);
 		box-shadow: 0 0 0 calc(var(--level, 0) * 6px) color-mix(in srgb, var(--off) 30%, transparent);
 		transition: box-shadow 0.08s linear;
-	}
-
-	.mic-test {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr) 4.5rem;
-		align-items: center;
-		gap: 0.75rem;
-	}
-
-	.mic-test .btn {
-		min-height: 36px;
-	}
-
-	.mic-test output {
-		font-size: 1.125rem;
-		font-weight: 800;
-		color: var(--text);
-	}
-
-	.mic-test small {
-		font-size: 0.75rem;
-		font-weight: 600;
-		color: var(--text-muted);
-	}
-
-	.meter {
-		height: 8px;
-		overflow: hidden;
-		border-radius: var(--radius-full);
-		background: var(--surface-2);
-	}
-
-	.meter div {
-		height: 100%;
-		border-radius: inherit;
-		background: var(--in-tune);
-		transition: width 0.08s linear;
 	}
 
 	button {
@@ -1693,34 +1544,12 @@
 		stroke-linecap: round;
 	}
 
-	.bars {
-		display: grid;
-		grid-template-columns: 1fr 1fr auto;
-		align-items: end;
-		gap: 0.6rem;
-	}
-
-	.bars label {
-		display: grid;
-		gap: 0.25rem;
-		font-size: 0.8125rem;
-		color: var(--text-muted);
-	}
-
-	.bars .btn {
-		min-height: 36px;
-	}
-
 	.balance-row {
 		display: grid;
 		grid-template-columns: 6rem minmax(0, 1fr) 3rem;
 		align-items: center;
 		gap: 0.6rem;
 		padding: 0.4rem 0;
-	}
-
-	.balance-row.wide {
-		grid-template-columns: minmax(0, 1fr) 3.5rem;
 	}
 
 	.balance-row label {
@@ -1733,58 +1562,9 @@
 		color: var(--accent);
 	}
 
-	.drawer p {
-		margin: 0.6rem 0 0;
-		font-size: 0.8125rem;
-		line-height: 1.4;
-		color: var(--text-muted);
-	}
-
 	.drawer input[type='range'] {
 		display: block;
 		margin: 0;
-	}
-
-	.segmented {
-		display: flex;
-		gap: 2px;
-		padding: 3px;
-		border-radius: var(--radius-full);
-		background: var(--surface-2);
-	}
-
-	.segmented button {
-		flex: 1;
-		min-height: 34px;
-		padding: 0.4rem 0.5rem;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		color: var(--text-muted);
-		font-size: 0.8125rem;
-		font-weight: 600;
-	}
-
-	.segmented .active {
-		background: var(--accent);
-		color: var(--accent-contrast);
-	}
-
-	.check {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		min-height: 36px;
-		margin-top: 0.5rem;
-		font-size: 0.875rem;
-		cursor: pointer;
-	}
-
-	.check input {
-		width: 18px;
-		height: 18px;
-		margin: 0;
-		accent-color: var(--accent);
 	}
 
 	.results {

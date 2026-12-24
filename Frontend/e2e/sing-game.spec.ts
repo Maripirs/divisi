@@ -54,6 +54,9 @@ test('sings to the end of the piece in place of the score and shows the result',
 	await expect(page.getByTestId('sing-stage')).toHaveAttribute('data-part', /soprano/i);
 	await expect(page.getByRole('heading', { name: 'Lacrymosa' })).toBeVisible();
 	expect(await page.locator('header.top-bar').boundingBox()).toEqual(header);
+	// One settings button, the page's: Sing's settings are a section of it.
+	await expect(page.getByRole('button', { name: 'Open Practice Setup' })).toHaveCount(1);
+	await expect(page.getByRole('button', { name: /sing settings/i })).toHaveCount(0);
 
 	const position = page.getByRole('slider', { name: 'Position in the piece' });
 	await position.fill('0.9');
@@ -89,12 +92,14 @@ test('loops the chosen bars round and round', async ({ page }) => {
 	await openPiece(page);
 	await chooseSing(page);
 
-	await page.getByRole('button', { name: 'Sing settings' }).click();
-	// Tempo and mix stay in the page's own Practice Setup.
-	await expect(page.getByRole('button', { name: 'Decrease tempo' })).toHaveCount(0);
+	// Sing's settings are a section of the page's Practice Setup.
+	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
+	const setup = page.getByRole('complementary', { name: 'Practice Setup' });
+	await expect(setup.getByRole('heading', { name: 'Sing', exact: true })).toBeVisible();
+	await expect(setup.getByRole('button', { name: 'Decrease tempo' })).toBeVisible();
 	await page.getByLabel('From bar').selectOption({ index: 4 });
 	await page.getByLabel('To bar').selectOption({ index: 4 });
-	await page.getByRole('button', { name: 'Close sing settings' }).last().click();
+	await page.getByRole('button', { name: 'Close Practice Setup' }).last().click();
 	const position = page.getByRole('slider', { name: 'Position in the piece' });
 	const start = Number(await position.inputValue());
 	expect(start).toBeGreaterThan(0);
@@ -105,6 +110,20 @@ test('loops the chosen bars round and round', async ({ page }) => {
 	await page.getByRole('button', { name: 'Practice loop' }).click();
 	await expect(page.getByRole('button', { name: 'Keep singing' })).toBeVisible();
 	await expect(page.getByText(/^Looping/)).toBeHidden();
+});
+
+test('tests the microphone in Practice Setup until it closes', async ({ page }) => {
+	await openPiece(page);
+	await chooseSing(page);
+	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
+	await page.getByRole('button', { name: 'Test microphone' }).click();
+	await expect(page.getByRole('meter', { name: 'Microphone level' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop test' })).toBeVisible();
+	// Closing Practice Setup ends the test.
+	await page.getByRole('button', { name: 'Close Practice Setup' }).last().click();
+	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
+	await expect(page.getByRole('button', { name: 'Test microphone' })).toBeVisible();
+	await expect(page.getByRole('meter', { name: 'Microphone level' })).toHaveCount(0);
 });
 
 test('follows the drawer voice, starts at the bar practised, and leaves at the bar sung', async ({ page }) => {

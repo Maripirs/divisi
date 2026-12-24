@@ -54,7 +54,9 @@
 	} from '$lib/practice/stepSequence';
 	import { StepSession, stepSoundMs, stepSounds, type StepSessionState } from '$lib/practice/stepSession';
 	import { createSingAlongTracker } from '$lib/practice/pitchTracker';
+	import type { SingSettingsPanel } from '$lib/practice/game/singSettings';
 	import SingGame from '$lib/components/SingGame.svelte';
+	import SingSettings from '$lib/components/SingSettings.svelte';
 	import type { NoteId, OnsetIndex, Score as EngineScore } from 'notation-engine';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
@@ -466,6 +468,8 @@
 	// player and piece, and where it opens (whole notes, the bar practice
 	// was on). Null outside Sing mode.
 	let singing = $state.raw<{ player: MidiPlayer; parsed: ParsedMIDI; from: number } | null>(null);
+	/** The game's settings, a section of Practice Setup while singing. */
+	let singPanel = $state.raw<SingSettingsPanel | null>(null);
 	// Step mode marks its current step in the selection colour.
 	let currentStepNoteIds = $derived.by(() => {
 		if (practiceMode === 'step' && stepState) return stepSession?.steps[stepState.stepIndex]?.noteIds ?? [];
@@ -1921,6 +1925,8 @@
 					initialWholes={singing.from}
 					createTracker={createSingAlongTracker}
 					dock={practiceDock}
+					bind:settingsOpen={menuOpen}
+					bind:settingsPanel={singPanel}
 				/>
 			</div>
 		{/if}
@@ -2063,6 +2069,12 @@
 						</div>
 					{/if}
 				</section>
+				{/if}
+
+				{#if singing && singPanel}
+					<!-- Sing's own settings (loop, count-in, strictness, mic
+					     test), right under the part it sings. -->
+					<SingSettings game={singPanel} />
 				{/if}
 
 				{#if availableViewModes.length > 1}
