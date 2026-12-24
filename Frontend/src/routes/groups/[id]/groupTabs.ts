@@ -90,38 +90,51 @@ export function assertUngated<T extends { group?: GroupOut; user?: SessionUser |
  * `mode === 'admin'` bypasses every built-in page's member-visibility gate
  * (mirrors the Backend's own admin-always-passes rule) — see `+page.svelte`'s
  * own comment on why admin mode is a *view*, not tied to the caller's real
- * role. */
-export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin'): GroupTabEntry[] {
+ * role.
+ *
+ * `onlyActivePages` is the admin view's opt-in "Show only active pages"
+ * option (remembered per browser, see `adminPagesPref.ts`): with it, admin
+ * mode drops every page whose real B12 setting is off, Tracks included
+ * (unlike member mode, where Tracks is unconditional), so the strip matches
+ * the handful of pages the group actually uses. About always stays, since
+ * that's where the pages get turned back on. Ignored in member mode, which
+ * already filters by those same settings. */
+export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin', onlyActivePages = false): GroupTabEntry[] {
+	const bypass = mode === 'admin' && !onlyActivePages;
 	const builtins: { key: BuiltinTabKey; visible: boolean; label: string }[] = [
 		{
 			key: 'primary',
-			visible: mode === 'admin' || realEnabled(data, 'homework', data.homeworkEnabled),
+			visible: bypass || realEnabled(data, 'homework', data.homeworkEnabled),
 			label: mode === 'admin' ? m.groups_assignments() : m.homework_tab_title()
 		},
-		{ key: 'tracks', visible: true, label: mode === 'admin' ? m.groups_tracks() : m.tracks_tab_title() },
+		{
+			key: 'tracks',
+			visible: mode === 'member' || bypass || realEnabled(data, 'tracks', true),
+			label: mode === 'admin' ? m.groups_tracks() : m.tracks_tab_title()
+		},
 		{
 			key: 'weeklyNotes',
-			visible: mode === 'admin' || realEnabled(data, 'weekly_notes', data.weeklyNotesEnabled),
+			visible: bypass || realEnabled(data, 'weekly_notes', data.weeklyNotesEnabled),
 			label: m.weekly_notes_tab_title()
 		},
 		{
 			key: 'members',
-			visible: mode === 'admin' || realEnabled(data, 'members', data.membersEnabled),
+			visible: bypass || realEnabled(data, 'members', data.membersEnabled),
 			label: m.groups_members_tab_title()
 		},
 		{
 			key: 'responsibilities',
-			visible: mode === 'admin' || realEnabled(data, 'responsibilities', data.responsibilitiesEnabled),
+			visible: bypass || realEnabled(data, 'responsibilities', data.responsibilitiesEnabled),
 			label: m.responsibilities_tab_title()
 		},
 		{
 			key: 'carpool',
-			visible: mode === 'admin' || realEnabled(data, 'carpool', data.carpoolEnabled),
+			visible: bypass || realEnabled(data, 'carpool', data.carpoolEnabled),
 			label: m.carpool_tab_title()
 		},
 		{
 			key: 'teams',
-			visible: mode === 'admin' || realEnabled(data, 'teams', data.teamsEnabled),
+			visible: bypass || realEnabled(data, 'teams', data.teamsEnabled),
 			label: m.teams_tab_title()
 		}
 	];
@@ -136,7 +149,9 @@ export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin'): 
  * this viewer; anything else (hidden by page settings, disabled, a typo)
  * quietly falls back to the default landing tab instead of erroring:
  * Homework while there's active homework to do, otherwise Rehearsal
- * Tracks (also when Homework itself is hidden). */
+ * Tracks (also when Homework itself is hidden), or the first visible tab
+ * when Tracks is hidden too (only possible in the admin view's "only
+ * active pages" strip, see `computeGroupTabs`). */
 export function pickInitialTab(
 	requested: string | null,
 	visible: readonly BuiltinTabKey[],
@@ -144,5 +159,6 @@ export function pickInitialTab(
 ): BuiltinTabKey {
 	const match = visible.find((key) => key === requested);
 	if (match) return match;
-	return hasActiveHomework && visible.includes('primary') ? 'primary' : 'tracks';
+	if (hasActiveHomework && visible.includes('primary')) return 'primary';
+	return visible.includes('tracks') ? 'tracks' : (visible[0] ?? 'about');
 }

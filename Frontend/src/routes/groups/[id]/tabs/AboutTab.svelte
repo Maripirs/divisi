@@ -11,7 +11,21 @@
 	import { assertUngated } from '../groupTabs';
 	import type { PageData, ActionData } from '../$types';
 
-	let { data, form, mode }: { data: PageData; form: ActionData; mode: 'member' | 'admin' } = $props();
+	let {
+		data,
+		form,
+		mode,
+		onlyActivePages,
+		onOnlyActivePagesChange
+	}: {
+		data: PageData;
+		form: ActionData;
+		mode: 'member' | 'admin';
+		/** Admin view's "Show only active pages" option, owned by
+		 * `+page.svelte` (it drives the tab strip there). */
+		onlyActivePages: boolean;
+		onOnlyActivePagesChange: (on: boolean) => void;
+	} = $props();
 	// This tab only ever mounts from `+page.svelte`'s non-gate branch, so
 	// `data.group`/`data.user` are always genuinely defined here: see
 	// `groupTabs.ts`'s `assertUngated` doc comment for why they're typed
@@ -450,6 +464,20 @@
 				{savingPageSettings ? m.reset_password_saving() : m.groups_save_page_settings()}
 			</button>
 		</form>
+
+		<!-- Outside the form on purpose: a per-browser display preference
+		     for this admin's own tab strip, applied instantly, never saved
+		     to the group. It follows the *saved* settings above, not the
+		     unsaved checkboxes. -->
+		<label class="checkline admin-pages-pref">
+			<input
+				type="checkbox"
+				checked={onlyActivePages}
+				onchange={(e) => onOnlyActivePagesChange(e.currentTarget.checked)}
+			/>
+			<span>{m.groups_admin_only_active_pages()}</span>
+		</label>
+		<p class="card-note">{m.groups_admin_only_active_pages_note()}</p>
 	</section>
 
 	<!-- Danger zone, kept last on purpose. Every category but "archive
@@ -631,6 +659,12 @@
 
 	.page-setting-row select {
 		flex: 0 0 auto;
+	}
+
+	.admin-pages-pref {
+		margin-top: 0.75rem;
+		padding-top: 0.75rem;
+		border-top: 1px solid var(--border);
 	}
 
 	.danger-zone {

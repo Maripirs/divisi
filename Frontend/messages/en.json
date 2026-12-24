@@ -528,6 +528,8 @@
 	"groups_save_password": "Save password",
 	"groups_page_visibility": "Page visibility",
 	"groups_page_visibility_note": "Turn a page off entirely, or choose whether it's members-only or open to guests with the join code. Admins can always see every page regardless of these settings.",
+	"groups_admin_only_active_pages": "Show only active pages in my admin view",
+	"groups_admin_only_active_pages_note": "Trims your tab strip here to the pages turned on above, plus Settings. Only on this device; members aren't affected.",
 	"groups_members_only": "Members only",
 	"groups_everyone_guests_too": "Everyone (guests too)",
 	"groups_save_page_settings": "Save page settings",

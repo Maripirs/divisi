@@ -528,6 +528,8 @@
 	"groups_save_password": "Guardar contraseña",
 	"groups_page_visibility": "Visibilidad de páginas",
 	"groups_page_visibility_note": "Desactiva una página por completo, o elige si es solo para miembros o abierta a invitados con el código de grupo. Los administradores siempre ven todas las páginas sin importar esta configuración.",
+	"groups_admin_only_active_pages": "Mostrar solo las páginas activas en mi vista de administrador",
+	"groups_admin_only_active_pages_note": "Reduce tus pestañas aquí a las páginas activadas arriba, más Ajustes. Solo en este dispositivo; no afecta a los miembros.",
 	"groups_members_only": "Solo miembros",
 	"groups_everyone_guests_too": "Todos (invitados también)",
 	"groups_save_page_settings": "Guardar visibilidad de páginas",

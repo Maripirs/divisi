@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
 	import AppHeader from '$lib/components/AppHeader.svelte';
@@ -13,6 +14,7 @@
 	import TeamsTab from './tabs/TeamsTab.svelte';
 	import AboutTab from './tabs/AboutTab.svelte';
 	import { computeGroupTabs, pickInitialTab, type BuiltinTabKey } from './groupTabs';
+	import { readOnlyActivePages, writeOnlyActivePages } from './adminPagesPref';
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -70,9 +72,15 @@
 	// inside a ternary.
 	const isAdmin = data.gate ? false : data.group!.role === 'admin';
 
+	// Admin view's "Show only active pages" option (About tab's page
+	// visibility card): off until `onMount` reads this browser's saved
+	// choice, since localStorage doesn't exist during SSR. So the strip can
+	// briefly show every tab on first paint before trimming itself.
+	let onlyActivePages = $state(false);
+
 	// F31/B31: the ordered, filtered, labeled built-in tab list. See
 	// `groupTabs.ts`.
-	let tabs = $derived(data.gate ? [] : computeGroupTabs(data, mode));
+	let tabs = $derived(data.gate ? [] : computeGroupTabs(data, mode, onlyActivePages));
 
 	// Homework (the "primary" tab) is the default landing tab only while
 	// there's active homework (no due date, or due today or later: the same
@@ -105,6 +113,37 @@
 	// join code and quick next actions; shown as a dismissable banner here
 	// rather than a separate route, since a brand-new group is otherwise
 	// just this same admin view.
+	// Deep links into a page the saved option now hides (`?tab=teams` with
+	// Teams off) fall back the same way a member's hidden-tab link does
+	// (`pickInitialTab`), rather than opening a tab the strip doesn't show:
+	// the admin chose the trimmed strip, and About (always shown) is one
+	// click from turning the option off again.
+	onMount(() => {
+		if (data.gate || !readOnlyActivePages(data.group!.id)) return;
+		onlyActivePages = true;
+		const visible = tabs.map((t) => t.key);
+		if (!visible.includes(tab)) {
+			tab = pickInitialTab(
+				requestedTab,
+				visible,
+				data.homework.some((hw) => hw.due_date === null || !isPastDueDate(hw.due_date))
+			);
+		}
+	});
+
+	function setOnlyActivePages(on: boolean) {
+		onlyActivePages = on;
+		writeOnlyActivePages(data.group!.id, on);
+	}
+
+	// With the option on, the active tab can drop out of the strip later
+	// too: switching back from member view onto a page that's off, or a
+	// page settings save. Land on the first visible tab instead of showing
+	// one the strip doesn't highlight. Member view keeps today's behavior.
+	$effect(() => {
+		if (mode === 'admin' && onlyActivePages && !tabs.some((t) => t.key === tab)) tab = tabs[0].key;
+	});
+
 	let showCreatedBanner = $state(page.url.searchParams.get('created') === '1');
 
 	/** Tab strip click. On a nicknamed group this also rewrites the address
@@ -191,7 +230,7 @@
 	{:else if tab === 'teams'}
 		<TeamsTab {data} {form} {mode} />
 	{:else}
-		<AboutTab {data} {form} {mode} />
+		<AboutTab {data} {form} {mode} {onlyActivePages} onOnlyActivePagesChange={setOnlyActivePages} />
 	{/if}
 </main>
 {/if}

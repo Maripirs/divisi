@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { memberTabFromPath } from '$lib/cleanUrls';
+import type { GroupPage } from '$lib/server/backendTypes';
 import { computeGroupTabs, pickInitialTab, type GroupTabData } from './groupTabs';
 
 const allEnabled: GroupTabData = {
@@ -145,6 +146,56 @@ describe('computeGroupTabs', () => {
 	});
 });
 
+describe('computeGroupTabs with onlyActivePages', () => {
+	const setting = (page: GroupPage, enabled: boolean) => ({
+		page,
+		enabled,
+		audience: 'members' as const,
+		min_identity: 'anyone' as const
+	});
+	// An admin's own `*Enabled` flags always read true (Backend bypass), so
+	// only the real `pageSettings` rows say what's actually on.
+	const fourPages: GroupTabData = {
+		...allEnabled,
+		pageSettings: [
+			setting('homework', true),
+			setting('tracks', true),
+			setting('weekly_notes', false),
+			setting('members', true),
+			setting('about', true),
+			setting('responsibilities', false),
+			setting('carpool', true),
+			setting('teams', false)
+		]
+	};
+
+	it('admin view shows only the enabled pages, plus About', () => {
+		const tabs = computeGroupTabs(fourPages, 'admin', true);
+		expect(tabs.map((t) => t.key)).toEqual(['primary', 'tracks', 'members', 'carpool', 'about']);
+	});
+
+	it('admin view still shows every tab with the option off (the default)', () => {
+		expect(computeGroupTabs(fourPages, 'admin').map((t) => t.key)).toEqual(
+			computeGroupTabs(allEnabled, 'admin').map((t) => t.key)
+		);
+		expect(computeGroupTabs(fourPages, 'admin', false)).toHaveLength(8);
+	});
+
+	it('hides Tracks too when its page setting is off, but never About', () => {
+		const data: GroupTabData = {
+			...allEnabled,
+			pageSettings: (
+				['homework', 'tracks', 'weekly_notes', 'members', 'about', 'responsibilities', 'carpool', 'teams'] as const
+			).map((p) => setting(p, false))
+		};
+		expect(computeGroupTabs(data, 'admin', true).map((t) => t.key)).toEqual(['about']);
+	});
+
+	it('does not change member view', () => {
+		expect(computeGroupTabs(fourPages, 'member', true)).toEqual(computeGroupTabs(fourPages, 'member'));
+	});
+});
+
 describe('pickInitialTab', () => {
 	const visible = computeGroupTabs(allEnabled, 'member').map((t) => t.key);
 
@@ -167,5 +218,10 @@ describe('pickInitialTab', () => {
 		const noHomework = computeGroupTabs({ ...allEnabled, homeworkEnabled: false }, 'member').map((t) => t.key);
 		expect(pickInitialTab(null, noHomework, true)).toBe('tracks');
 		expect(pickInitialTab(memberTabFromPath('/sfcc/homework'), noHomework, true)).toBe('tracks');
+	});
+
+	it('falls back to the first visible tab when Tracks is hidden too', () => {
+		expect(pickInitialTab('weeklyNotes', ['members', 'carpool', 'about'], true)).toBe('members');
+		expect(pickInitialTab(null, ['about'], false)).toBe('about');
 	});
 });
