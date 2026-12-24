@@ -172,7 +172,7 @@
 	let frame = 0;
 	let wakeLock: { release(): Promise<void> } | null = null;
 
-	const heldMic = untrack(() => new HeldMic(createTracker, (open) => (micOpen = open), hearFrame, disconnected));
+	const heldMic = untrack(() => new HeldMic(createTracker, (open) => (micOpen = open), hearFrame, () => disconnected('mic')));
 	const counted = untrack(
 		() =>
 			new CountInPlayer(
@@ -213,6 +213,7 @@
 					const active = state.status === 'starting' || state.status === 'running';
 					if (running && !active) ended(state.endReason);
 					running = active;
+					if (active && state.mic === 'listening') watchRoute();
 				}
 			})
 	);
@@ -266,14 +267,24 @@
 
 	/** Headphones (or their mic) went away: pause at once, never carry on out
 	 * loud. The next run opens whatever microphone is there then. */
-	let cutOff = $state(false);
+	let cutOff = $state<'headphones' | 'mic' | null>(null);
 	let stopWatching: (() => void) | null = null;
-	function disconnected() {
+	function watchRoute() {
+		stopWatching ??= watchAudioRoute({
+			onLost: () => disconnected('headphones'),
+			outputLatencyMs: () => (player.isPlaying ? (player.outputLatencyMs ?? null) : null)
+		});
+	}
+	function stopWatch() {
+		stopWatching?.();
+		stopWatching = null;
+	}
+	function disconnected(what: 'headphones' | 'mic') {
 		if (testing) void testMic(false);
 		if (!running) return;
 		pause();
 		heldMic.release();
-		cutOff = true;
+		cutOff = what;
 	}
 
 	/** The microphone test in Practice Setup. */
@@ -410,7 +421,7 @@
 
 	onDestroy(() => {
 		destroyed = true;
-		stopWatching?.();
+		stopWatch();
 		cancelAnimationFrame(frame);
 		controller.stop();
 		heldMic.release();
@@ -533,11 +544,8 @@
 		lateMs = null;
 		controller.setSettings({ ...STRICTNESS[settings.strictness], anyOctave: settings.anyOctave, vibratoMs: VIBRATO_MS });
 		void keepAwake();
-		cutOff = false;
-		stopWatching?.();
-		stopWatching = watchAudioRoute({ onLost: disconnected, outputLatencyMs: () => (player.isPlaying ? (player.outputLatencyMs ?? null) : null) });
+		cutOff = null;
 		await controller.start();
-		if (!running) stopWatching?.();
 	}
 
 	function pause() {
@@ -546,7 +554,7 @@
 
 	function ended(reason: string | null) {
 		beat = null;
-		stopWatching?.();
+		stopWatch();
 		checkTiming();
 		// Held open, a silent microphone would stay silent: open it afresh next time.
 		if (unheard === 'dead') heldMic.release();
@@ -772,7 +780,7 @@
 				<p>
 					{#if micOpen}<i role="img" aria-label={m.sing_mic_on()} style:--level={meter}></i>{/if}
 					{#if cutOff}
-						<strong role="alert">{m.sing_disconnected()}</strong>
+						<strong role="alert">{cutOff === 'headphones' ? m.sing_disconnected() : m.sing_mic_cut()}</strong>
 					{:else if unheard}
 						<strong role="alert">{unheard === 'dead' ? m.sing_mic_dead() : m.sing_mic_quiet()}</strong>
 						{#if !running}<button type="button" class="text-link" onclick={openMicTest}>{m.sing_mic_test()}</button>{/if}

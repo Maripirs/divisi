@@ -1,6 +1,7 @@
 // A small Web Audio stand-in for `MidiPlayer`: soft organ-like voices, no
 // soundfont or worklet, so the page is self-contained.
 
+import { wakeContext } from '$lib/audio/wakeContext';
 import type { MixPart, ParsedMIDI } from '$lib/midi/types';
 import { midiToFrequency } from '$lib/audio/pitch/notes';
 
@@ -37,6 +38,7 @@ export class SimplePlayer {
 			...parsed.notes.map((n) => ({ startMs: n.startMs, durationMs: n.durationMs, midi: n.pitch, part: n.partId })),
 			...parsed.backingNotes.map((n) => ({ startMs: n.startMs, durationMs: n.durationMs, midi: n.pitch, part: accompaniment }))
 		].sort((a, b) => a.startMs - b.startMs);
+		if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => document.hidden && this.#discard());
 		this.duration = this.#sounds.reduce((end, s) => Math.max(end, s.startMs + s.durationMs), 0);
 	}
 
@@ -58,11 +60,24 @@ export class SimplePlayer {
 	#ensure() {
 		if (this.#audio) return this.#audio;
 		const context = new AudioContext();
+		// A call or Siri takes the audio without hiding the page.
+		context.onstatechange = () => {
+			if (context === this.#audio?.context && context.state !== 'running') this.pause();
+		};
 		const out = context.createDynamicsCompressor();
 		out.connect(context.destination);
 		const wave = context.createPeriodicWave(new Float32Array([0, 1, 0.45, 0.3, 0.12, 0.08, 0.04]), new Float32Array(7));
 		this.#audio = { context, out, wave, parts: new Map() };
 		return this.#audio;
+	}
+
+	/** Drops the audio context: the next sound makes a new one. iOS may not
+	 * give an old one back after the page has been in the background. */
+	#discard(): void {
+		this.pause();
+		const old = this.#audio?.context;
+		this.#audio = null;
+		void old?.close().catch(() => {});
 	}
 
 	unlock(): void {
@@ -80,10 +95,16 @@ export class SimplePlayer {
 		return start.done;
 	}
 
-	async #start(start: object): Promise<void> {
-		const { context } = this.#ensure();
-		await context.resume();
+	async #start(start: { done: Promise<void> }): Promise<void> {
+		let awake = await wakeContext(this.#ensure().context);
 		if (this.#starting !== start) return;
+		if (!awake) {
+			this.#discard();
+			this.#starting = start;
+			awake = await wakeContext(this.#ensure().context);
+			if (this.#starting !== start || !awake) return;
+		}
+		const { context } = this.#ensure();
 		this.#startedAt = context.currentTime + 0.05;
 		this.#next = this.#sounds.findIndex((s) => s.startMs + s.durationMs > this.#restMs + 1);
 		if (this.#next < 0) this.#next = this.#sounds.length;

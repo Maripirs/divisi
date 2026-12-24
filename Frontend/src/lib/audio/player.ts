@@ -1,3 +1,4 @@
+import { wakeContext } from './wakeContext';
 import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from './tempo';
 import { get } from 'svelte/store';
 import { buildPlaybackMidi } from '../midi/playbackMidiBuilder.ts';
@@ -291,7 +292,8 @@ export class MidiPlayer {
 		this.synth.setPlayerTempo(window.JSSynth.Constants.PlayerSetTempoType.ExternalBpm, this.currentTempoBPM);
 	}
 
-	/** Resolves once playing, or without playing when paused meanwhile. A
+	/** Resolves once playing, or without playing when paused meanwhile or when
+	 * the phone will not give the audio back. A
 	 * second call while starting waits for the same start. */
 	async play(): Promise<void> {
 		if (this.destroyed) return;
@@ -312,9 +314,12 @@ export class MidiPlayer {
 		// invoked this method — iOS Safari's autoplay gate requires that,
 		// not just that a gesture happened *somewhere* earlier in the chain.
 		const resumeAudioEl = this.audioEl ? this.audioEl.play().catch(() => {}) : Promise.resolve();
-		const resumeContext = this.context.state === 'suspended' ? this.context.resume() : Promise.resolve();
-		await Promise.all([resumeAudioEl, resumeContext]);
+		const [awake] = await Promise.all([wakeContext(this.context), resumeAudioEl]);
 		if (this.starting !== start) return;
+		if (!awake) {
+			this.audioEl?.pause();
+			return;
+		}
 		this.synth.seekPlayer(this.msToTick(this.pausedAtMs));
 		await this.synth.playPlayer();
 		if (this.starting !== start) {
@@ -405,7 +410,7 @@ export class MidiPlayer {
 		}
 		if (keys.size === 0) return;
 		if (this.audioEl?.paused) void this.audioEl.play().catch(() => {});
-		if (this.context.state === 'suspended') void this.context.resume().catch(() => {});
+		if (this.context.state !== 'running') void this.context.resume().catch(() => {});
 		this.endPreviewNote();
 		this.cancelPreviewPause();
 		this.synth.midiControl(PREVIEW_CHANNEL, 7, 127);
@@ -441,7 +446,7 @@ export class MidiPlayer {
 	unlock(): void {
 		if (this.destroyed || this.playing) return;
 		if (this.audioEl?.paused) void this.audioEl.play().catch(() => {});
-		if (this.context.state === 'suspended') void this.context.resume().catch(() => {});
+		if (this.context.state !== 'running') void this.context.resume().catch(() => {});
 		this.cancelPreviewPause();
 		this.previewPauseTimeout = setTimeout(() => {
 			this.previewPauseTimeout = undefined;

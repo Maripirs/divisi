@@ -28,10 +28,13 @@ export function recordAudio(player: { readonly outputLatencyMs: number | null; r
 		add('devicechange');
 		void look();
 	};
+	const shown = () => add(document.hidden ? 'page hidden' : 'page back');
+	document.addEventListener('visibilitychange', shown);
 	navigator.mediaDevices?.addEventListener('devicechange', changed);
 	const timer = setInterval(look, 300);
 	return () => {
 		clearInterval(timer);
+		document.removeEventListener('visibilitychange', shown);
 		navigator.mediaDevices?.removeEventListener('devicechange', changed);
 	};
 }

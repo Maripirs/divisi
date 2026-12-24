@@ -11,7 +11,10 @@ function sleepy() {
 	const waiting: (() => void)[] = [];
 	const context = {
 		state: 'suspended',
-		currentTime: 0,
+		get currentTime() {
+			return context.state === 'running' ? performance.now() / 1000 : 0;
+		},
+		suspend: async () => {},
 		resume: vi.fn(() => (context.state === 'running' ? Promise.resolve() : new Promise<void>((resolve) => waiting.push(resolve))))
 	};
 	wake = () => {

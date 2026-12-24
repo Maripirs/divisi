@@ -30,7 +30,7 @@ describe('watchAudioRoute', () => {
 
 	it('reports headphones leaving at once, and only once', async () => {
 		const { state, onLost, change, polls } = make([phone, buds]);
-		await polls(1);
+		await polls(4);
 		state.list = [phone];
 		change();
 		await vi.advanceTimersByTimeAsync(0);
@@ -41,17 +41,17 @@ describe('watchAudioRoute', () => {
 
 	it('notices without the event, soon after', async () => {
 		const { state, onLost, polls } = make([phone, buds]);
-		await polls(1);
+		await polls(4);
 		state.list = [phone];
 		await polls(1);
 		expect(onLost).toHaveBeenCalledTimes(1);
 	});
 
 	it('ignores the list filling in, new headphones, cameras and errors', async () => {
-		const { state, onLost, polls } = make([{ kind: 'audioinput', deviceId: '' }]);
+		const { state, onLost, polls } = make([{ kind: 'audioinput', deviceId: 'default' }]);
 		await polls(1);
 		state.list = [phone, { kind: 'videoinput', deviceId: 'front' }];
-		await polls(1);
+		await polls(5);
 		state.list = [phone, buds];
 		await polls(1);
 		state.list = [];

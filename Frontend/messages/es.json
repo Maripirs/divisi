@@ -991,12 +991,13 @@
 	"sing_mic_test_stop": "Parar prueba",
 	"sing_mic_test_hint": "Canta una nota: la barra debería moverse y aparecer el nombre de la nota.",
 	"sing_mic_level": "Nivel del micrófono",
-	"sing_mic_quiet": "No te oigo. Canta más fuerte o acércate.",
+	"sing_mic_quiet": "No se detecta voz. Canta más fuerte o acércate.",
 	"sing_mic_dead": "No llega sonido del micrófono. Pausa y prueba otra vez.",
 	"sing_trail_late": "Tu línea llega unos {ms} ms tarde.",
 	"sing_trail_early": "Tu línea llega unos {ms} ms antes.",
 	"sing_trail_fix": "Corregir",
 	"sing_result_low": "Tus notas casi afinadas quedaron un poco bajas.",
 	"sing_result_high": "Tus notas casi afinadas quedaron un poco altas.",
-	"sing_disconnected": "Auriculares desconectados: pausé la música."
+	"sing_disconnected": "Auriculares desconectados",
+	"sing_mic_cut": "Dispositivo de audio desconectado"
 }

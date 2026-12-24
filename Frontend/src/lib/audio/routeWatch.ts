@@ -23,13 +23,17 @@ export const BLUETOOTH_DROP_MS = 60;
 /** Polls before the latency counts as settled, and that a fall must last. */
 const SETTLE_POLLS = 8;
 const FALL_POLLS = 2;
+/** Opening the microphone itself changes the list on iOS, so what is there is
+ * only taken as given after this many polls. */
+const LIST_POLLS = 3;
 
-/** Starts watching. Returns how to stop. */
+/** Starts watching, best once the microphone is open. Returns how to stop. */
 export function watchAudioRoute(options: RouteWatchOptions): () => void {
 	const devices = options.devices ?? (typeof navigator === 'undefined' ? undefined : navigator.mediaDevices);
 	const known = new Set<string>();
 	const latencies: number[] = [];
 	let low = 0;
+	let polls = 0;
 	let stopped = false;
 
 	const stop = () => {
@@ -51,6 +55,7 @@ export function watchAudioRoute(options: RouteWatchOptions): () => void {
 			const now = new Set(list.filter((d) => d.deviceId && d.kind !== 'videoinput').map((d) => `${d.kind}:${d.deviceId}`));
 			// An empty list is permission gone or a hiccup, not every device.
 			if (now.size === 0) return;
+			if (polls < LIST_POLLS) known.clear();
 			for (const id of known) if (!now.has(id)) return lost('device');
 			for (const id of now) known.add(id);
 		} catch {
@@ -72,6 +77,7 @@ export function watchAudioRoute(options: RouteWatchOptions): () => void {
 
 	devices?.addEventListener?.('devicechange', look);
 	const timer = setInterval(() => {
+		polls++;
 		listen();
 		if (!stopped) void look();
 	}, ROUTE_POLL_MS);

@@ -974,7 +974,7 @@
 	"sing_loop_to": "To bar",
 	"sing_loop_start": "Loop",
 	"sing_loop_stop": "Stop loop",
-	"sing_loop_hint": "Sing a few bars round and round. After you sing, this suggests the bars you missed most.",
+	"sing_loop_hint": "Sing a few bars round and round. The bars you miss most are suggested here.",
 	"sing_bar": "bar {bar}",
 	"sing_bars": "bars {from}–{to}",
 	"sing_looping": "Looping {bars}.",
@@ -991,12 +991,13 @@
 	"sing_mic_test_stop": "Stop test",
 	"sing_mic_test_hint": "Sing a note: the bar should move and the note's name appear.",
 	"sing_mic_level": "Microphone level",
-	"sing_mic_quiet": "I can't hear you. Sing louder or move closer.",
+	"sing_mic_quiet": "No voice detected. Sing louder or move closer.",
 	"sing_mic_dead": "No sound from the microphone. Pause and try again.",
 	"sing_trail_late": "Your trail lands about {ms} ms late.",
 	"sing_trail_early": "Your trail lands about {ms} ms early.",
 	"sing_trail_fix": "Fix timing",
 	"sing_result_low": "Your close notes were mostly a little low.",
 	"sing_result_high": "Your close notes were mostly a little high.",
-	"sing_disconnected": "Headphones disconnected, so I paused."
+	"sing_disconnected": "Headphones disconnected",
+	"sing_mic_cut": "Audio device disconnected"
 }
