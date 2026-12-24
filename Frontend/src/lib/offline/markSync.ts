@@ -34,6 +34,9 @@ let flushing = false;
 let currentUser: string | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let counter = 0;
+/** Changes known to be in IndexedDB. One that is gone from there again was
+ * sent by another tab. */
+const stored = new Set<string>();
 const rejectionListeners = new Set<(op: MarkOp, message: string) => void>();
 
 function mine(): MarkOp[] {
@@ -58,6 +61,7 @@ export function startMarkSync(userId: string): Promise<void> {
 		loading = dbAll<MarkOp>('outbox').then(
 			(saved) => {
 				const known = new Set(outbox.map((op) => op.seq));
+				for (const op of saved) stored.add(op.seq);
 				outbox = [...saved.filter((op) => !known.has(op.seq)), ...outbox];
 			},
 			() => {
@@ -91,7 +95,10 @@ export function queueMarkOp(userId: string, pieceId: string, markId: string, cha
 	const op: MarkOp = { seq: nextSeq(), userId, pieceId, markId, ...change };
 	outbox.push(op);
 	publish();
-	void dbPut('outbox', op.seq, op).catch(() => {});
+	void dbPut('outbox', op.seq, op).then(
+		() => stored.add(op.seq),
+		() => {}
+	);
 	void startMarkSync(userId).then(flush);
 }
 
@@ -165,28 +172,49 @@ async function rememberLanded(op: MarkOp): Promise<void> {
 	}
 }
 
+/** Whether another tab got to this change first. Sending it again could bring
+ * back a mark erased since. */
+async function sentElsewhere(op: MarkOp): Promise<boolean> {
+	if (!stored.has(op.seq)) return false;
+	return dbGet('outbox', op.seq).then(
+		(found) => found === undefined,
+		() => false
+	);
+}
+
+/** One tab sends at a time, where the browser can arrange that. */
 async function flush(): Promise<void> {
 	if (flushing) return;
 	flushing = true;
-	if (retryTimer !== undefined) clearTimeout(retryTimer);
-	retryTimer = undefined;
 	try {
-		for (let op = mine()[0]; op; op = mine()[0]) {
-			const sent = op;
-			const { status, message } = await send(sent);
-			const outcome = opOutcome(sent.type, status);
-			if (outcome === 'retry') {
-				publish(true);
-				retryTimer = setTimeout(() => void flush(), RETRY_MS);
-				return;
-			}
-			if (outcome === 'done') await rememberLanded(sent).catch(() => {});
-			outbox = outbox.filter((other) => other !== sent);
-			await dbDelete('outbox', sent.seq).catch(() => {});
-			publish(false);
-			if (outcome === 'reject') for (const listener of rejectionListeners) listener(sent, message);
-		}
+		if (navigator.locks) await navigator.locks.request('divisi-mark-sync', sendQueue);
+		else await sendQueue();
 	} finally {
 		flushing = false;
+	}
+}
+
+async function sendQueue(): Promise<void> {
+	if (retryTimer !== undefined) clearTimeout(retryTimer);
+	retryTimer = undefined;
+	for (let op = mine()[0]; op; op = mine()[0]) {
+		const sent = op;
+		if (await sentElsewhere(sent)) {
+			outbox = outbox.filter((other) => other !== sent);
+			publish(false);
+			continue;
+		}
+		const { status, message } = await send(sent);
+		const outcome = opOutcome(sent.type, status);
+		if (outcome === 'retry') {
+			publish(true);
+			retryTimer = setTimeout(() => void flush(), RETRY_MS);
+			return;
+		}
+		if (outcome === 'done') await rememberLanded(sent).catch(() => {});
+		outbox = outbox.filter((other) => other !== sent);
+		await dbDelete('outbox', sent.seq).catch(() => {});
+		publish(false);
+		if (outcome === 'reject') for (const listener of rejectionListeners) listener(sent, message);
 	}
 }

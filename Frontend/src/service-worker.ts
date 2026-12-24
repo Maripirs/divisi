@@ -35,7 +35,7 @@ async function refreshPages(): Promise<void> {
 	for (const { url } of await pages.keys()) {
 		if (url.endsWith('/__data.json')) continue;
 		const fresh = await fetch(url, { cache: 'no-store' });
-		if (!fresh.ok) throw new Error(`${url}: ${fresh.status}`);
+		if (!fresh.ok || fresh.redirected) throw new Error(`${url}: ${fresh.status}`);
 		await pages.put(url, fresh);
 	}
 }

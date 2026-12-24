@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import '$lib/styles/shell.css';
 	import { lh } from '$lib/i18n';
 	import { savedSetLists, type SavedSetList } from '$lib/offline/setLists';
@@ -7,7 +8,7 @@
 
 	// Where the service worker sends any page it can't show offline.
 	let saved = $state<SavedSetList[] | null>(null);
-	onMount(async () => (saved = await savedSetLists()));
+	onMount(async () => (saved = await savedSetLists(page.data.user?.id)));
 </script>
 
 <svelte:head><title>{m.perform_saved_title()}</title></svelte:head>

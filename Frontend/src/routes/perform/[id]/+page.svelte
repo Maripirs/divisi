@@ -105,10 +105,7 @@
 	}
 
 	async function savedCopy(): Promise<SavedSetList | undefined> {
-		const user = page.data.user?.id;
-		return (await savedSetLists()).find(
-			(saved) => saved.setList.id === data.id && (!user || saved.userId === user)
-		);
+		return (await savedSetLists(page.data.user?.id)).find(({ setList }) => setList.id === data.id);
 	}
 
 	// --- Offline copy ---
@@ -186,7 +183,7 @@
 
 	let views = $state<Record<string, PerformPiece | undefined>>({});
 	const view = $derived(current && views[current.id]);
-	let position = $state({ page: 1, pages: 1 });
+	let position = $state({ page: 0, pages: 0 });
 	let chrome = $state(true);
 	let listOpen = $state(false);
 
@@ -225,10 +222,10 @@
 	function turn(direction: 1 | -1): void {
 		if (!view) return;
 		listOpen = false;
+		if (!view.isDrawing()) chrome = false;
 		if (direction === 1) {
 			if (!view.next()) void goToPiece(index + 1, 'start');
 		} else if (!view.previous()) void goToPiece(index - 1, 'end');
-		if (!view.isDrawing()) chrome = false;
 	}
 
 	function handleKey(event: KeyboardEvent): void {
@@ -475,7 +472,7 @@
 			<!-- The pen takes over the taps, so turning needs buttons then. -->
 			<nav>
 				<button type="button" class="tool" onclick={() => turn(-1)} aria-label={m.perform_previous()}>‹</button>
-				<span aria-label={m.perform_page_of(position)}>{position.page} / {position.pages}</span>
+				<span aria-label={m.perform_page_of(position)}>{position.pages > 0 ? `${position.page} / ${position.pages}` : '…'}</span>
 				<button type="button" class="tool" onclick={() => turn(1)} aria-label={m.perform_next()}>›</button>
 			</nav>
 		{/if}

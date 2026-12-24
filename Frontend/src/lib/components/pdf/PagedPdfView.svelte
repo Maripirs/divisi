@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+	import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
 	import type { Block } from '$lib/perform/paging';
 	import { m } from '$lib/paraglide/messages';
 	import { openPdf } from './openPdf';
+	import { createPageDrawer } from './pageDrawer';
 	import PdfMarkupLayer from './PdfMarkupLayer.svelte';
 	import type { PdfMarkupController } from './pdfMarkup.svelte';
 
 	/**
 	 * A PDF laid out for page turns: whole pages in the parent's scroller, each
 	 * fitted to the screen (or to its width, when a whole page would come out
-	 * too small to read). Drawn at the screen's full resolution, and only near
-	 * what is showing: an iPad gives a page's canvases a fixed amount of
-	 * memory, and a long score at full resolution runs out of it.
+	 * too small to read). Only the pages near the screen are drawn, see
+	 * `createPageDrawer`.
 	 */
 	let {
 		pdfUrl,
@@ -21,7 +21,8 @@
 		scrollTop,
 		zoom = 1,
 		markup,
-		onBlocks
+		onBlocks,
+		failed = $bindable(false)
 	}: {
 		pdfUrl: string;
 		/** The scroller's visible size and position. */
@@ -33,12 +34,12 @@
 		markup: PdfMarkupController;
 		/** Where the pages are, whenever that changes. */
 		onBlocks: (blocks: Block[]) => void;
+		/** Whether the PDF could not be loaded. */
+		failed?: boolean;
 	} = $props();
 
 	/** Below this share of the width, a whole page is too small to sing from. */
 	const MIN_WHOLE_PAGE = 0.7;
-	/** iOS refuses canvases with more pixels than this. */
-	const MAX_CANVAS_PIXELS = 16_000_000;
 	/** How much to keep drawn above and below, in screens. */
 	const MARGIN = 1.6;
 
@@ -46,7 +47,6 @@
 	let doc = $state.raw<PDFDocumentProxy | null>(null);
 	/** Height / width of each page. */
 	let aspects = $state.raw<number[]>([]);
-	let failed = $state(false);
 	let attempt = $state(0);
 	const canvases: (HTMLCanvasElement | undefined)[] = $state([]);
 
@@ -56,6 +56,7 @@
 		let stale = false;
 		doc = null;
 		aspects = [];
+		drawer.reset();
 		failed = false;
 		void (async () => {
 			try {
@@ -104,11 +105,12 @@
 
 	// --- Drawing the pages near the screen ---
 
-	const running = new Map<number, RenderTask>();
-	/** The width each canvas is drawn for. */
-	const drawn = new Map<number, number>();
-	let busy = false;
-	let destroyed = false;
+	const drawer = createPageDrawer({
+		doc: () => doc,
+		canvas: (i) => canvases[i],
+		width: (i) => layout[i]?.width ?? 0,
+		wanted
+	});
 
 	function wanted(): number[] {
 		const from = scrollTop - viewHeight * MARGIN;
@@ -128,70 +130,10 @@
 		layout;
 		scrollTop;
 		canvases.length;
-		void draw();
+		void drawer.draw();
 	});
 
-	async function draw(): Promise<void> {
-		if (busy) return;
-		busy = true;
-		try {
-			for (;;) {
-				const pdf = doc;
-				if (!pdf || destroyed) return;
-				const pages = wanted();
-				for (const [i] of drawn) {
-					const canvas = canvases[i];
-					if (pages.includes(i) || !canvas) continue;
-					// Zero size gives the memory back at once.
-					canvas.width = canvas.height = 0;
-					drawn.delete(i);
-				}
-				const next = pages.find((i) => canvases[i] && drawn.get(i) !== layout[i].width);
-				if (next === undefined) return;
-				await drawPage(pdf, next);
-			}
-		} finally {
-			busy = false;
-		}
-	}
-
-	async function drawPage(pdf: PDFDocumentProxy, i: number): Promise<void> {
-		const { width } = layout[i];
-		// Before the first await, so a page that can't be drawn isn't retried
-		// for ever.
-		drawn.set(i, width);
-		try {
-			const page = await pdf.getPage(i + 1);
-			const cssScale = width / page.getViewport({ scale: 1 }).width;
-			const wantedRatio = window.devicePixelRatio || 1;
-			const ratio = Math.min(wantedRatio, Math.sqrt(MAX_CANVAS_PIXELS / (width * width * aspects[i])));
-			const viewport = page.getViewport({ scale: cssScale * ratio });
-			// Drawn aside and copied over when done: a page being redrawn for a
-			// new size keeps showing the old picture until then.
-			const buffer = document.createElement('canvas');
-			buffer.width = Math.floor(viewport.width);
-			buffer.height = Math.floor(viewport.height);
-			const task = page.render({ canvas: buffer, viewport });
-			running.set(i, task);
-			await task.promise;
-			const canvas = canvases[i];
-			if (canvas && drawn.get(i) === width) {
-				canvas.width = buffer.width;
-				canvas.height = buffer.height;
-				canvas.getContext('2d')?.drawImage(buffer, 0, 0);
-			}
-			buffer.width = buffer.height = 0;
-		} catch (error) {
-			if ((error as { name?: string })?.name !== 'RenderingCancelledException') console.warn('PDF page failed', error);
-		} finally {
-			running.delete(i);
-		}
-	}
-
-	onDestroy(() => {
-		destroyed = true;
-		for (const render of running.values()) render.cancel();
-	});
+	onDestroy(() => drawer.destroy());
 </script>
 
 {#if failed}
@@ -205,7 +147,7 @@
 	{#each layout as page, i (i)}
 		<div class="slot" style:height="{page.slot}px" style:min-width="{page.width}px">
 			<div class="page" style:width="{page.width}px" style:height="{page.height}px">
-				<canvas bind:this={canvases[i]}></canvas>
+				<canvas width="0" height="0" bind:this={canvases[i]}></canvas>
 				<PdfMarkupLayer pageIndex={i} viewHeight={aspects[i]} {markup} canMarkup={true} />
 			</div>
 		</div>

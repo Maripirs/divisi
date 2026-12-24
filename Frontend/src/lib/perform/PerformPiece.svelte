@@ -67,6 +67,7 @@
 		panel: boolean;
 		/** First laid out, so the neighbours may start loading. */
 		onReady?: () => void;
+		/** Zeros while its pages aren't known yet. */
 		onPosition?: (page: number, pages: number) => void;
 	} = $props();
 
@@ -123,7 +124,7 @@
 	});
 
 	$effect(() => {
-		if (active && stops.length > 0) onPosition?.(stopIndex(stops, scrollTop) + 1, stops.length);
+		if (active) onPosition?.(stops.length > 0 ? stopIndex(stops, scrollTop) + 1 : 0, stops.length);
 	});
 
 	function goTo(top: number): void {
@@ -147,13 +148,19 @@
 		return true;
 	}
 
+	/** Still on its way: an impatient tap must not skip the whole piece. One
+	 * that failed to load can be stepped over. */
+	function loading(): boolean {
+		return stops.length === 0 && !(surface === 'pdf' ? pdfFailed : failed);
+	}
+
 	/** Turns the page. False at the end of the piece. */
 	export function next(): boolean {
-		return turnTo(nextStop(stops, scrollTop));
+		return loading() || turnTo(nextStop(stops, scrollTop));
 	}
 
 	export function previous(): boolean {
-		return turnTo(previousStop(stops, scrollTop));
+		return loading() || turnTo(previousStop(stops, scrollTop));
 	}
 
 	export function toStart(): void {
@@ -191,6 +198,7 @@
 
 	let parsed = $state.raw<ParsedMIDI | null>(null);
 	let failed = $state(false);
+	let pdfFailed = $state(false);
 	let destroyed = false;
 	onDestroy(() => (destroyed = true));
 
@@ -316,6 +324,7 @@
 					{zoom}
 					markup={pdfMarkup}
 					onBlocks={setBlocks}
+					bind:failed={pdfFailed}
 				/>
 			{:else if failed}
 				<div class="status">

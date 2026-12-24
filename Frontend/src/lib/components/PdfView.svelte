@@ -5,8 +5,9 @@
 	// than a static top-level one: both are DOM/worker-dependent packages
 	// SvelteKit's SSR can't statically import, and this route already
 	// disables SSR (`+page.ts`) for exactly this reason.
-	import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+	import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
 	import { openPdf } from '$lib/components/pdf/openPdf';
+	import { createPageDrawer } from '$lib/components/pdf/pageDrawer';
 	import PdfMarkupLayer from '$lib/components/pdf/PdfMarkupLayer.svelte';
 	import PdfMarkupPanel from '$lib/components/pdf/PdfMarkupPanel.svelte';
 	import { createPdfMarkupController } from '$lib/components/pdf/pdfMarkup.svelte';
@@ -111,7 +112,7 @@
 	let container: HTMLDivElement;
 	let pageCount = $state(0);
 	let canvasRefs: HTMLCanvasElement[] = $state([]);
-	let doc: PDFDocumentProxy | undefined;
+	let doc = $state.raw<PDFDocumentProxy | null>(null);
 	// `getDocument()` returns this *loading task*, distinct from the
 	// `PDFDocumentProxy` its `.promise` resolves to — `.destroy()` (for
 	// cleanup) only exists on the task, not the resolved proxy.
@@ -120,18 +121,20 @@
 	// zoom=1 — recomputed on load and on container resize, same "fit then
 	// zoom from there" idea as ScoreView's OSMD `autoResize`.
 	let baseScale = $state(1);
+	/** Whether `baseScale` comes from a real width yet. */
+	let fitted = $state(false);
 	let loadedUrl: string | undefined;
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
-	let renderToken = 0;
-	/** `height / width` of each page's rendered canvas, at whatever scale it
-	 * was last drawn at — since both dimensions scale by the same factor on
-	 * zoom, this ratio stays constant regardless of zoom level, and is what
-	 * lets the markup overlay's `viewBox` exactly match the page's true shape
-	 * (see the component doc comment above for the point-space). Populated in
-	 * `renderAllPages`, once real page dimensions are known, and read by the
-	 * markup controller through its `aspectFor` dep. */
-	let pageAspects = $state<number[]>([]);
+	let loadToken = 0;
+	/** Each page's own size, in PDF points. Page 1's stands in for a page
+	 * whose size isn't known yet. */
+	let pageSizes = $state.raw<{ width: number; height: number }[]>([]);
+	/** `height / width` of each page: what lets the markup overlay's `viewBox`
+	 * exactly match the page's true shape (see the component doc comment above
+	 * for the point-space). Read by the markup controller through its
+	 * `aspectFor` dep. */
+	const pageAspects = $derived(pageSizes.map(({ width, height }) => height / width));
 
 	// Resolves once page 1 has rendered at least once — `getArtworkDataUrl`
 	// (below) awaits this so a caller asking for lock-screen artwork right
@@ -183,7 +186,7 @@
 
 	onMount(() => {
 		const resizeObserver = new ResizeObserver(() => {
-			if (doc) void computeBaseScaleAndRender(doc);
+			if (doc && !loading) fitWidth(doc);
 		});
 		resizeObserver.observe(container);
 		return () => {
@@ -208,36 +211,39 @@
 		firstPageRendered = new Promise((resolve) => {
 			resolveFirstPageRendered = resolve;
 		});
-		const token = ++renderToken;
+		const token = ++loadToken;
 		const previousTask = loadingTask;
 		try {
 			const task = await openPdf(url);
-			if (token !== renderToken) {
+			if (token !== loadToken) {
 				void task.destroy();
 				return;
 			}
 			loadingTask = task;
 			const loaded = await task.promise;
-			if (token !== renderToken) {
+			if (token !== loadToken) {
 				void task.destroy();
 				return;
 			}
 			void previousTask?.destroy();
+			const first = (await loaded.getPage(1)).getViewport({ scale: 1 });
+			if (token !== loadToken) {
+				void task.destroy();
+				return;
+			}
+			drawer.reset();
 			doc = loaded;
+			pageSizes = Array.from({ length: loaded.numPages }, () => ({ width: first.width, height: first.height }));
 			pageCount = loaded.numPages;
 			canvasRefs = [];
-			// The {#each} that creates the <canvas> elements only mounts once
-			// `loading` is false (see the template's {#if loading}/{:else}) —
-			// so `loading` has to flip first, then `tick()` waits for that DOM
-			// update to actually land, before `canvasRefs` has anything real
-			// in it to render into. Doing this in the other order (as before)
-			// left every page's `canvasRefs[i]` undefined on first load, so
-			// `renderAllPages` silently skipped all of them and the PDF only
-			// appeared once some later action (e.g. a zoom click) re-ran it.
+			// The canvases only mount once `loading` is false, so that has to
+			// flip before anything can be measured or drawn.
 			loading = false;
 			await tick();
-			await computeBaseScaleAndRender(loaded);
+			fitWidth(loaded);
+			await measurePages(loaded);
 		} catch (e) {
+			if (token !== loadToken) return;
 			loadError = String(e);
 			loading = false;
 			// Nothing will ever render page 1 for this load — unblock any
@@ -260,18 +266,27 @@
 	// that. Retrying a few frames instead of bailing once covers it either
 	// way. `attempt` bounds it (~0.5s) rather than risking a runaway loop if
 	// the container is genuinely, persistently zero-width.
-	async function computeBaseScaleAndRender(pdf: PDFDocumentProxy, attempt = 0): Promise<void> {
-		if (!container.clientWidth) {
+	function fitWidth(pdf: PDFDocumentProxy, attempt = 0): void {
+		if (!container?.clientWidth) {
 			if (attempt >= 30) return;
 			requestAnimationFrame(() => {
-				if (doc === pdf) void computeBaseScaleAndRender(pdf, attempt + 1);
+				if (doc === pdf) fitWidth(pdf, attempt + 1);
 			});
 			return;
 		}
-		const firstPage = await pdf.getPage(1);
-		const naturalWidth = firstPage.getViewport({ scale: 1 }).width;
-		baseScale = container.clientWidth / naturalWidth;
-		await renderAllPages(pdf);
+		baseScale = container.clientWidth / pageSizes[0].width;
+		fitted = true;
+	}
+
+	/** The pages' real sizes, for a PDF whose pages aren't all alike. */
+	async function measurePages(pdf: PDFDocumentProxy): Promise<void> {
+		const sizes: { width: number; height: number }[] = [];
+		for (let i = 1; i <= pdf.numPages; i++) {
+			const { width, height } = (await pdf.getPage(i)).getViewport({ scale: 1 });
+			if (doc !== pdf) return;
+			sizes.push({ width, height });
+		}
+		pageSizes = sizes;
 	}
 
 	/** F16: scroll a 1-based page into view within the pane — the editor
@@ -294,56 +309,51 @@
 		return canvas ? cropPageArtwork(canvas) : undefined;
 	}
 
-	// Load/resize/zoom/the `active` transition can all independently decide
-	// a render pass is needed, and on a fast (e.g. cache-served) reload
-	// several of those can fire within the same tick. The `token` check
-	// below only ever runs *between* pages, so it doesn't stop two calls
-	// racing on the *same* page: pdf.js throws if `page.render()` is called
-	// again on a canvas that already has one in flight, which silently
-	// killed everything after whatever page was mid-render — "only the
-	// first page/segment shows" and stays that way, since nothing retries a
-	// call that died to an uncaught rejection. Tracking (and cancelling) any
-	// in-flight `RenderTask` per canvas before starting a new one on it
-	// closes that race properly, rather than just reducing how often it's
-	// hit.
-	let activeRenderTasks: (RenderTask | undefined)[] = [];
+	/** How much to keep drawn above and below what is showing, in screens. */
+	const MARGIN = 1.5;
 
-	async function renderAllPages(pdf: PDFDocumentProxy): Promise<void> {
-		const token = ++renderToken;
-		const scale = baseScale * zoom;
-		for (let i = 0; i < pdf.numPages; i++) {
-			if (token !== renderToken) return;
-			const page = await pdf.getPage(i + 1);
-			const viewport = page.getViewport({ scale });
-			const canvas = canvasRefs[i];
-			if (!canvas) continue;
-			activeRenderTasks[i]?.cancel();
-			canvas.width = viewport.width;
-			canvas.height = viewport.height;
-			// Ratio is scale-invariant (both dimensions scale together), but
-			// recomputing here rather than once at load keeps it correct even
-			// if a future change ever varies scale per-page.
-			pageAspects[i] = viewport.height / viewport.width;
-			const ctx = canvas.getContext('2d');
-			if (!ctx) continue;
-			const task = page.render({ canvasContext: ctx, viewport, canvas });
-			activeRenderTasks[i] = task;
-			try {
-				await task.promise;
-			} catch (e) {
-				if ((e as { name?: string })?.name !== 'RenderingCancelledException') throw e;
-			} finally {
-				if (activeRenderTasks[i] === task) activeRenderTasks[i] = undefined;
-			}
-			if (i === 0) resolveFirstPageRendered();
-		}
+	function widthOf(index: number): number {
+		return Math.floor((pageSizes[index]?.width ?? 0) * baseScale * zoom);
 	}
 
+	/** Page 1 always (lock-screen artwork is cut from it), then the pages near
+	 * the screen, nearest first. */
+	function wantedPages(): number[] {
+		if (!fitted || !container?.clientWidth) return drawnPages;
+		const view = container.getBoundingClientRect();
+		const near = canvasRefs
+			.map((canvas, index) => {
+				const page = canvas?.getBoundingClientRect();
+				return { index, away: page ? Math.max(view.top - page.bottom, page.top - view.bottom, 0) : Infinity };
+			})
+			.filter(({ away }) => away <= view.height * MARGIN)
+			.sort((a, b) => a.away - b.away)
+			.map(({ index }) => index);
+		drawnPages = near.includes(0) ? near : [...near, 0];
+		return drawnPages;
+	}
+	/** The last answer, which stands while the pane is hidden and has no size. */
+	let drawnPages: number[] = [];
+
+	const drawer = createPageDrawer({
+		doc: () => doc,
+		canvas: (index) => canvasRefs[index],
+		width: widthOf,
+		wanted: wantedPages,
+		onDrawn: (index) => {
+			if (index === 0) resolveFirstPageRendered();
+		}
+	});
+	onDestroy(() => drawer.destroy());
+
+	// After the canvases have taken their new size, which says what is near.
 	$effect(() => {
-		const level = zoom;
-		level;
-		if (!doc || loading) return;
-		void renderAllPages(doc);
+		doc;
+		pageSizes;
+		baseScale;
+		zoom;
+		fitted;
+		if (!loading) void tick().then(() => drawer.draw());
 	});
 
 	// See the `active` prop doc above: retry the layout-dependent
@@ -356,7 +366,8 @@
 	$effect(() => {
 		const isActive = active;
 		if (isActive && !wasActive && doc && !loading) {
-			void computeBaseScaleAndRender(doc);
+			fitWidth(doc);
+			void drawer.draw();
 		}
 		wasActive = isActive;
 	});
@@ -423,6 +434,7 @@
 		class="pdf-container"
 		class:panning
 		bind:this={container}
+		onscroll={() => void drawer.draw()}
 		onpointerdown={handlePanPointerDown}
 		onpointermove={handlePanPointerMove}
 		onpointerup={endPan}
@@ -441,8 +453,12 @@
 		{:else}
 			{#each Array.from({ length: pageCount }) as _, i (i)}
 				<div class="pdf-page">
-					<div class="page-inner">
-						<canvas bind:this={canvasRefs[i]}></canvas>
+					<div
+						class="page-inner"
+						style:width="{widthOf(i)}px"
+						style:height="{Math.floor(widthOf(i) * (pageAspects[i] ?? 1.4142))}px"
+					>
+						<canvas width="0" height="0" bind:this={canvasRefs[i]}></canvas>
 						<PdfMarkupLayer
 							pageIndex={i}
 							viewHeight={pageAspects[i] ?? 1.4142}
@@ -499,18 +515,19 @@
 		padding: 0.5rem 0;
 	}
 
-	.pdf-page :global(canvas) {
-		max-width: none;
+	/* Sized from outside: the canvas and its markup overlay both fill it, and
+	   the canvas itself holds as many pixels as the screen can show. */
+	.page-inner {
+		position: relative;
+		flex: none;
+		background: #fff;
 		box-shadow: var(--shadow);
 	}
 
-	/* Wraps canvas + its markup overlay so the overlay's `inset: 0` lines up
-	   exactly with the canvas's own box — `display: table` shrink-wraps to
-	   the canvas's intrinsic size the same way `inline-block` would, but
-	   without `inline-block`'s baseline-alignment whitespace quirks. */
-	.page-inner {
-		position: relative;
-		display: table;
+	.page-inner > canvas {
+		display: block;
+		width: 100%;
+		height: 100%;
 	}
 
 	.status-card {

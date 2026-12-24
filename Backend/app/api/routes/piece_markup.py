@@ -75,8 +75,11 @@ def create_mark(
         existing = db.get(PieceMarkupMark, str(payload.id))
         if existing is not None:
             # A retry of a create that already landed: hand back the saved
-            # mark. Anyone else's id is a conflict, never a peek at it.
-            if existing.user_id == current_user.id and existing.piece_id == piece.id:
+            # mark. Anyone else's id is a conflict, never a peek at it. On the
+            # group layer `user_id` is only the last editor, and this caller
+            # was just checked to be an admin of it.
+            same_place = existing.piece_id == piece.id and existing.scope == payload.scope
+            if same_place and (payload.scope == "group" or existing.user_id == current_user.id):
                 return existing
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Mark id already in use")
     mark = PieceMarkupMark(

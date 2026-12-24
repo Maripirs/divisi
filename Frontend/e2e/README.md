@@ -28,6 +28,18 @@ engraving, and a real Backend round-trip.
     `positionMs / msPerWholeNote`, never ahead.
   - plus the drag-to-seek gesture on the playhead bar.
 
+- `perform.spec.ts` — the performance view: turning pages by tap and pedal,
+  running on into the next piece, drawing on the engraved score. Its set list
+  and markup are answered by the test and its files are the bundled demo, so
+  it needs no Backend. Offline use is not covered: the service worker needs a
+  production build.
+- `pdf-view.spec.ts` — the piece page's PDF pane draws at the screen's own
+  resolution, and only the pages near the screen. No Backend needed either:
+
+  ```sh
+  npx playwright test perform pdf-view step-mode --no-deps
+  ```
+
 - `_diagnose.spec.ts` / `_profile.spec.ts` — opt-in investigation tools,
   tagged `@tools` and excluded from the default run. `_diagnose` reports
   rAF/`setInterval` cadence and long-task timing during playback;

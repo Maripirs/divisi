@@ -25,9 +25,16 @@ export function offlineSupported(): boolean {
 	return 'serviceWorker' in navigator && 'caches' in window && 'indexedDB' in window;
 }
 
-/** The saved lists, by name. A browser without storage has none. */
-export async function savedSetLists(): Promise<SavedSetList[]> {
-	const saved = await dbAll<SavedSetList>('sets').catch(() => []);
+/** `userId`'s saved lists, by name; everyone's on this device when nobody is
+ * known to be signed in. A browser without storage has none. */
+export async function savedSetLists(userId?: string): Promise<SavedSetList[]> {
+	const all = await dbAll<SavedSetList>('sets').catch(() => []);
+	// Two singers sharing a device may both have saved the same list.
+	const saved = all.filter(
+		(one, i) =>
+			(!userId || one.userId === userId) &&
+			(userId || all.findIndex(({ setList }) => setList.id === one.setList.id) === i)
+	);
 	return saved.sort((a, b) => a.setList.name.localeCompare(b.setList.name));
 }
 

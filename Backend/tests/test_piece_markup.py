@@ -568,3 +568,21 @@ def test_resending_a_mark_with_the_same_id_saves_it_once(client):
     # Undoing an erase brings the mark back under its old id.
     client.delete(f"/piece-markup/{mark_id}", headers=headers)
     assert client.post("/piece-markup", json=_stroke(piece_id, id=mark_id), headers=headers).status_code == 201
+
+
+def test_resending_a_group_mark_after_another_admin_moved_it_is_not_a_conflict(client):
+    admin_a = _register_and_login(client, "retry-a@example.com")
+    admin_b = _register_and_login(client, "retry-b@example.com")
+    group_id, piece_id = _make_group_piece(client, admin_a, ["retry-b@example.com"])
+    _promote_to_admin(client, admin_a, group_id, "retry-b@example.com")
+    body = {**_stamp_body(piece_id, scope="group"), "id": "0b6f3c0e-7c57-4f0b-9d0e-3f2f6f1f9a12"}
+    client.post("/piece-markup", json=body, headers=admin_a)
+    client.patch(f"/piece-markup/{body['id']}", json={"x": 0.9}, headers=admin_b)
+
+    # Admin A never heard back, and sends it again.
+    again = client.post("/piece-markup", json=body, headers=admin_a)
+    assert again.status_code == 201
+    assert again.json()["x"] == 0.9
+    # The same id on the personal layer is still a conflict.
+    personal = {**_stamp_body(piece_id), "id": body["id"]}
+    assert client.post("/piece-markup", json=personal, headers=admin_a).status_code == 409
