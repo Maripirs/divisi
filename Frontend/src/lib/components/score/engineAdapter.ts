@@ -3,15 +3,15 @@
 // notation-engine's note-id based model, for `EngineScoreView.svelte`.
 //
 // Type-only imports from the engine on purpose: the engine is loaded with a
-// dynamic `import()` inside the view's `onMount` so it stays out of the OSMD
-// path's bundle and out of SSR. Anything here that needed an engine runtime
+// dynamic `import()` inside the view's `onMount` so it stays out of the
+// bundles of pages without a score, and out of SSR. Anything here that needed an engine runtime
 // value would pull the whole engine into whichever chunk imports this file.
 
 import type { LaidOutScore, NoteId, OnsetIndex, Pitch, Rect } from 'notation-engine';
 import type { VisualState } from '$lib/midi/types';
 
 // Whole notes. Far below the shortest real note (a 1/128 is ~0.008), far
-// above float rounding error; same slack as ScoreView's cursor stepping.
+// above float rounding error.
 const EPSILON = 1e-6;
 
 /** The slice of an engine `Score` the onset grouping walks. Structural so
@@ -31,9 +31,9 @@ export interface OnsetGroup {
 /** Groups every non-grace note by its written onset (the engine's
  * `OnsetIndex.onsetWholes`), sorted by time. The engine's own
  * `notesSoundingAt` answers "what is sounding now", which includes notes
- * held over from earlier onsets and skips rests; OSMD's cursor instead sits
- * on the most recent onset, rests included, and that is what Divisi's
- * cursor, clicks and markers are built around. Grace notes share their
+ * held over from earlier onsets and skips rests; Divisi's cursor instead
+ * sits on the most recent onset, rests included, and its clicks and
+ * markers are built around that. Grace notes share their
  * principal's onset, so they add nothing a cursor could land on. */
 export function buildOnsetGroups(score: OnsetSource, index: Pick<OnsetIndex, 'onsetWholes'>): OnsetGroup[] {
 	const byOnset = new Map<number, NoteId[]>();
@@ -55,8 +55,8 @@ export function buildOnsetGroups(score: OnsetSource, index: Pick<OnsetIndex, 'on
 		.sort((a, b) => a.wholes - b.wholes);
 }
 
-/** Index of the last group at or before `wholes` (OSMD cursor semantics:
- * the cursor sits on the most recent onset, never between two), or -1
+/** Index of the last group at or before `wholes` (the cursor sits on the
+ * most recent onset, never between two), or -1
  * before the first one. `wholes` usually comes back from a ms round trip,
  * so an onset a rounding error ahead still counts as reached. */
 export function groupIndexAt(groups: readonly OnsetGroup[], wholes: number): number {
@@ -76,21 +76,19 @@ export function groupIndexAt(groups: readonly OnsetGroup[], wholes: number): num
 const STEP_SEMITONES: Record<Pitch['step'], number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
 /** An engine note's MIDI number (middle C, C4, is 60), or `null` for a rest.
- * The engine equivalent of `midiPitchForOsmdNote`; written out rather than
- * calling the engine's `toMidi` so this module needs no engine runtime (see
+ * Written out rather than calling the engine's `toMidi` so this module needs no engine runtime (see
  * the file comment). The test checks it agrees with `toMidi`. */
 export function midiPitchForEngineNote(note: { readonly pitch: Pitch | null }): number | null {
 	const pitch = note.pitch;
 	if (!pitch) return null;
 	const midi = 12 * (pitch.octave + 1) + STEP_SEMITONES[pitch.step] + pitch.alter;
-	// Defensive, as for OSMD: never send an out-of-range key to the synth.
+	// Defensive: never send an out-of-range key to the synth.
 	if (!Number.isFinite(midi) || midi < 0 || midi > 127) return null;
 	return midi;
 }
 
 /** The number `onMeasureClick` reports: MusicXML's printed `<measure
- * number>` (the engine keeps it verbatim as `Measure.number`), the same
- * value OSMD's `MeasureNumberXML` gives. A label like "12a" reports 12; a
+ * number>` (the engine keeps it verbatim as `Measure.number`). A label like "12a" reports 12; a
  * measure without one falls back to its 1-based position. */
 export function printedMeasureNumber(measure: { readonly index: number; readonly number?: string }): number {
 	const printed = parseInt(measure.number ?? '', 10);
@@ -99,8 +97,8 @@ export function printedMeasureNumber(measure: { readonly index: number; readonly
 
 /** Ink per staff for `renderer.setStaffColors`: muted staves in
  * `mutedInk`, the rest in `activeInk`. `states` is per engraved staff, top
- * to bottom, indexed round-robin when there are more staves than states,
- * the same reading ScoreView's `renderedStaffBands` gives them. `null`
+ * to bottom, indexed round-robin when there are more staves than states.
+ * `null`
  * (every staff in the renderer's own foreground) when there are no states. */
 export function staffInkMap(
 	staffCount: number,
@@ -133,8 +131,8 @@ export function layoutToContainer(region: Rect, box: Rect): LayoutToContainer {
 
 /** Top and bottom (layout y) of the staves of the system holding
  * `measureIndex`: from a space above the top staff's top line to a space
- * below the bottom staff's bottom line, i.e. the span OSMD's playback cursor
- * covers. `null` for a measure no system holds. */
+ * below the bottom staff's bottom line, i.e. the span the playback cursor
+ * bar covers. `null` for a measure no system holds. */
 export function systemStaffExtent(
 	layout: Pick<LaidOutScore, 'systems' | 'staffSpacePx'>,
 	measureIndex: number
@@ -150,8 +148,7 @@ export function systemStaffExtent(
 
 /** The entry whose box centre is nearest `x` horizontally: given the notes
  * of the clicked measure, the one a click in empty staff space meant (the
- * engine's `hitTest` has no tolerance, where OSMD's `GetNearestNote` has
- * one). `null` when `boxes` is empty. */
+ * engine's `hitTest` has no tolerance for a near miss). `null` when `boxes` is empty. */
 export function nearestByX<T extends { readonly box: Rect }>(boxes: readonly T[], x: number): T | null {
 	let best: T | null = null;
 	let bestDistance = Infinity;

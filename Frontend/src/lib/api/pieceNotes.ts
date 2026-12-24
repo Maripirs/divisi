@@ -13,7 +13,7 @@ import { parsePartScope, serializePartScope } from '$lib/notes/sections';
  *                 it). Stored as a Backend B5 `Annotation` with the
  *                 reserved position {@link PERSONAL_NOTE_POSITION} — a
  *                 "not pinned to a spot in the score" sentinel — so the
- *                 score-marker layer (`ScoreView`) skips it.
+ *                 score-marker layer (`EngineScoreView`) skips it.
  *
  * All calls go through existing authenticated proxy routes
  * (`routes/piece/[id]/notes/**` for the group source,
@@ -38,7 +38,8 @@ export interface PieceNote {
 
 /** Reserved `Annotation.position` for a personal note that isn't tied to a
  * score position. Real score annotations are always `>= 0` whole notes, so
- * `-1` can't collide; `ScoreView`'s marker list filters these out. */
+ * `-1` can't collide; `EngineScoreView`'s marker list skips these (no
+ * onset sits at a negative position). */
 export const PERSONAL_NOTE_POSITION = -1;
 
 interface GroupNoteResponse {

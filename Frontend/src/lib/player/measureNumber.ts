@@ -2,7 +2,7 @@ import type { MIDITimeSignature } from '$lib/midi/types';
 
 /**
  * The printed measure number at a score position given in whole notes (the
- * unit OSMD's cursor and stored annotation positions both use). Kept pure
+ * unit the score cursor and stored annotation positions both use). Kept pure
  * and out of `annotations.svelte.ts` so it can be unit tested without the
  * Svelte runtime.
  *

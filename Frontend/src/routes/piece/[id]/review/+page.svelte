@@ -1,16 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { enhance } from '$app/forms';
-	import { page } from '$app/state';
 	import AppHeader from '$lib/components/AppHeader.svelte';
 	import { MidiPlayer } from '$lib/audio/player';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import ConfirmPartsPanel, { type PartChoice } from '$lib/components/ConfirmPartsPanel.svelte';
 	import PdfView from '$lib/components/PdfView.svelte';
-	import ScoreView from '$lib/components/ScoreView.svelte';
 	import EngineScoreView from '$lib/components/EngineScoreView.svelte';
-	import { scoreRendererFromUrl, showRenderSources } from '$lib/components/score/scoreRenderer';
-	import RenderSourceBadge from '$lib/components/score/RenderSourceBadge.svelte';
 	import '$lib/styles/shell.css';
 	import { resolvedTheme } from '$lib/theme';
 	import { withSubmitting } from '$lib/utils/enhance';
@@ -33,14 +29,10 @@
 
 	// Client-side re-parse of the draft/live version's own MusicXML, purely
 	// to surface `ambiguousParts` here -- the score itself still renders via
-	// `ScoreView`'s own separate rendering path below, untouched by this.
+	// `EngineScoreView`'s own separate rendering path below, untouched by this.
 	// Wrapped defensively: `data.xml` is always real content the Backend
 	// already accepted, but a parse failure here should just hide the
 	// confirm-parts panel rather than break the whole review page.
-	// `?renderer=engine`: draw the score with notation-engine instead of
-	// OSMD (see `EngineScoreView`), for A/B testing the measure picker too.
-	let scoreRenderer = $derived(scoreRendererFromUrl(page.url));
-	let renderSourcesShown = $derived(showRenderSources(page.url));
 
 	let parsed = $derived.by(() => {
 		try {
@@ -89,12 +81,12 @@
 		return applyPartNameAssignments(data.xml, partAssignments);
 	});
 
-	// `ScoreView`'s own built-in zoom pill is hidden here (see the
+	// `EngineScoreView`'s own built-in zoom pill is hidden here (see the
 	// `pane-score` style block below) and this one substituted instead --
 	// its default styling (bordered/tinted buttons, an `!important`-pinned
 	// solid "100%") is its own look, tuned for the full-width top bar it's
 	// normally part of, and fighting that with more `!important` overrides
-	// was worse than just driving `ScoreView`'s already-bindable `zoom`
+	// was worse than just driving `EngineScoreView`'s already-bindable `zoom`
 	// directly from a pill built the same way `PdfView`'s already is (same
 	// `$lib/actions/pinchZoom` step/clamp both already share).
 	let scoreZoom = $state(1);
@@ -208,12 +200,6 @@
 
 <AppHeader title={data.pieceTitle} />
 
-<!-- Labels the score pane's renderer (the PDF pane is always pdf.js) and the
-     synth that plays it, in `?renderer=` test sessions only. -->
-{#if renderSourcesShown}
-	<RenderSourceBadge audio={player ? 'synth' : null} visual={scoreRenderer} />
-{/if}
-
 <!-- Deliberately not `<main class="shell">` (every other page's normal-flow,
      scrolls-with-the-document container) -- this page must fill exactly the
      viewport below the fixed header with no page-level scroll at all, only
@@ -309,8 +295,8 @@
 		{/if}
 		<!-- `pane-score`: unlike `PdfView` (which scrolls its own content
 		     internally and keeps its zoom pill fixed outside that scroll),
-		     `ScoreView` relies on an ancestor to scroll (see its own
-		     `nearestScrollable` doc comment) and renders its zoom controls
+		     `EngineScoreView` relies on an ancestor to scroll (see its own
+		     `scrollAncestor` doc comment) and renders its zoom controls
 		     as part of that same scrolling content, sticky-top by default.
 		     `.pane-score-scroll` is that scrolling ancestor; `.pane-score`
 		     itself stays non-scrolling so the zoom pill (repositioned
@@ -320,17 +306,7 @@
 		     escape `PdfView` gets for free from its own internal structure. -->
 		<div class="pane pane-score">
 			<div class="pane-score-scroll">
-				{#if scoreRenderer === 'engine'}
-					<EngineScoreView
-						xml={data.xml}
-						positionWholeNotes={0}
-						scoreTheme={$resolvedTheme}
-						showBadge={false}
-						onMeasureClick={handleMeasureClick}
-						bind:zoom={scoreZoom}
-					/>
-				{:else}
-				<ScoreView
+				<EngineScoreView
 					xml={data.xml}
 					positionWholeNotes={0}
 					scoreTheme={$resolvedTheme}
@@ -338,11 +314,10 @@
 					onMeasureClick={handleMeasureClick}
 					bind:zoom={scoreZoom}
 				/>
-				{/if}
 			</div>
 			<!-- Sibling of `.pane-score-scroll`, not inside it -- see this
 			     component's own script-block comment on why this exists
-			     instead of `ScoreView`'s built-in one, and why it has to
+			     instead of `EngineScoreView`'s built-in one, and why it has to
 			     live outside the scrolling wrapper to float free of it,
 			     same reasoning as `.pane-score`'s own doc comment above. -->
 			<div class="zoom-pill">
@@ -853,10 +828,10 @@
 		min-height: 0;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-lg);
-		/* `ScoreView`'s own `.score-container` only ever handles horizontal
-		   scroll itself (`overflow-x: auto`) -- vertical scroll is meant to
-		   happen on whichever ancestor actually has `overflow-y: auto` (see
-		   `ScoreView.svelte`'s `nearestScrollable` doc comment; the player
+		/* `EngineScoreView`'s own `.score-container` never scrolls itself
+		   when an ancestor can -- vertical scroll is meant to happen on
+		   whichever ancestor actually has `overflow-y: auto` (see
+		   `EngineScoreView.svelte`'s `scrollAncestor` doc comment; the player
 		   page uses `.score-area` for that role). This pane (the PDF one --
 		   `.pane-score` below overrides this back to `hidden`, see its own
 		   comment) is that ancestor here, so it must scroll, not clip. */
@@ -883,11 +858,11 @@
 		overflow: auto;
 	}
 
-	/* `ScoreView`'s own built-in zoom controls (a full-width bar, sticky to
+	/* `EngineScoreView`'s own built-in zoom controls (a full-width bar, sticky to
 	   the top of whatever scrolls it, with its own bordered/tinted button
 	   styling) are hidden here -- `.zoom-pill` below substitutes for it, a
 	   direct copy of `PdfView.svelte`'s own `.zoom-controls`/button/
-	   `.zoom-level` rules, driving `ScoreView`'s already-bindable `zoom`
+	   `.zoom-level` rules, driving `EngineScoreView`'s already-bindable `zoom`
 	   prop instead of fighting its built-in styling with `!important`
 	   overrides. See this component's script-block comment for the fuller
 	   reasoning. */

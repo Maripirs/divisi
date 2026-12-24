@@ -1,5 +1,5 @@
 // F4: annotations. Private-by-default notes pinned to a score position
-// (e.g. "breathe here"), rendered as markers by `ScoreView` and managed
+// (e.g. "breathe here"), rendered as markers by `EngineScoreView` and managed
 // through `AnnotationSheet`. See `$lib/api/annotations.ts` for the Backend
 // shape (B5) this all round-trips through.
 //

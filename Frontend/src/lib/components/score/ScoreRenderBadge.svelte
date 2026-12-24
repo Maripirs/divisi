@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages';
 
-	/** The "updating score" badge shown while OSMD re-engraves. Shared by
-	 * `ScoreView` and `AdaptiveScoreView` (one badge for all of its
+	/** The "updating score" badge shown while the engine lays a score out.
+	 * Shared by `EngineScoreView` and `AdaptiveScoreView` (one badge for all of its
 	 * sections). Colors come from the `.score-tokens` custom properties on
 	 * an ancestor. */
 </script>

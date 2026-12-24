@@ -1,5 +1,5 @@
-// Builds notation-engine (the from-scratch MusicXML engraving engine that
-// `?renderer=engine` renders scores with) and vendors its build output into
+// Builds notation-engine (the from-scratch MusicXML engraving engine every
+// score view renders with) and vendors its build output into
 // `vendor/notation-engine/`, which `package.json` depends on as
 // `file:./vendor/notation-engine`.
 //

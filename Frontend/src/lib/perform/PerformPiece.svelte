@@ -3,13 +3,11 @@
 	import { get } from 'svelte/store';
 	import AdaptiveScoreView from '$lib/components/AdaptiveScoreView.svelte';
 	import EngineScoreView from '$lib/components/EngineScoreView.svelte';
-	import ScoreView from '$lib/components/ScoreView.svelte';
 	import PagedPdfView from '$lib/components/pdf/PagedPdfView.svelte';
 	import PdfMarkupPanel from '$lib/components/pdf/PdfMarkupPanel.svelte';
 	import { createPdfMarkupController } from '$lib/components/pdf/pdfMarkup.svelte';
 	import { systemRanges, type ScoreGeometry } from '$lib/components/score/scoreGeometry';
 	import { createScoreMarkup } from '$lib/components/score/scoreMarkup.svelte';
-	import type { ScoreRenderer } from '$lib/components/score/scoreRenderer';
 	import { convertVisualParts } from '$lib/midi/musicXmlConverter';
 	import type { MixPart, ParsedMIDI, VisualState } from '$lib/midi/types';
 	import { buildAdaptiveStaffSections, type StaffLayoutSection } from '$lib/musicxml/adaptiveStaffLayout';
@@ -48,7 +46,6 @@
 		userId,
 		isAdmin,
 		showDirector = $bindable(false),
-		renderer,
 		panel,
 		onReady,
 		onPosition
@@ -62,7 +59,6 @@
 		userId: string;
 		isAdmin: boolean;
 		showDirector?: boolean;
-		renderer: ScoreRenderer;
 		/** Whether to offer the drawing tools. */
 		panel: boolean;
 		/** First laid out, so the neighbours may start loading. */
@@ -337,7 +333,6 @@
 				<AdaptiveScoreView
 					sections={rendered.sections}
 					{zoom}
-					{renderer}
 					scoreTheme={$resolvedTheme}
 					positionWholeNotes={0}
 					cursorVisible={false}
@@ -346,8 +341,7 @@
 					onLayout={handleLayout}
 				/>
 			{:else}
-				{@const View = renderer === 'engine' ? EngineScoreView : ScoreView}
-				<View
+				<EngineScoreView
 					xml={rendered.xml}
 					staffVisualStates={rendered.staffStates}
 					{zoom}

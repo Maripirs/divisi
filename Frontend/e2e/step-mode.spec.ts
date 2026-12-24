@@ -1,12 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // Step mode on a real piece: the bundled Lacrymosa demo (SATB + piano),
-// drawn by notation-engine (`?renderer=engine`; Step mode does not exist on
-// OSMD). Bundled, so it needs no Backend: the test runs logged out, which
-// also keeps it independent of whichever Backend `auth.setup.ts` hits.
+// drawn by notation-engine, the only score renderer. Bundled, so it needs
+// no Backend: the test runs logged out, which also keeps it independent of
+// whichever Backend `auth.setup.ts` hits.
 test.use({ storageState: { cookies: [], origins: [] } });
 
-const PIECE_URL = '/piece/lacrymosa?renderer=engine';
+const PIECE_URL = '/piece/lacrymosa';
 
 /** "3 / 104" -> [3, 104]. */
 async function stepCount(page: Page): Promise<[number, number]> {
@@ -93,8 +93,17 @@ test('steps a real piece forward and back in Step mode', async ({ page }) => {
 	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 });
 
-test('offers no Step mode on the OSMD renderer', async ({ page }) => {
-	await page.goto('/piece/lacrymosa');
-	await expect(page.locator('.score-view').first()).toBeVisible({ timeout: 30_000 });
-	await expect(page.getByRole('group', { name: 'Practice mode' })).toHaveCount(0);
+test('ignores the retired renderer switch in old links', async ({ page }) => {
+	// `?renderer=osmd` used to pick OpenSheetMusicDisplay. It is gone, so an
+	// old link still opens the engine view, Practice modes and all.
+	// The dev server has no service worker to register; that rejection is
+	// not this page's doing.
+	const errors: string[] = [];
+	page.on('pageerror', (error) => {
+		if (!error.message.includes('ServiceWorker')) errors.push(error.message);
+	});
+	await page.goto(`${PIECE_URL}?renderer=osmd`);
+	await expect(page.locator('[data-renderer="engine"] canvas')).toBeVisible({ timeout: 30_000 });
+	await expect(page.getByRole('group', { name: 'Practice mode' })).toBeVisible();
+	expect(errors).toEqual([]);
 });

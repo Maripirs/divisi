@@ -146,7 +146,7 @@ export function assertPlayheadTracksTransport(samples: Sample[], maxLagWholeNote
 
 /** The main thread stays responsive during playback. `samplePlayback` runs a
  * `setInterval(intervalMs)` inside the page; when the main thread is starved
- * (OSMD re-engraving the whole sheet every animation frame, say) those
+ * (a score view re-laying the whole sheet out every animation frame, say) those
  * callbacks pile up and far fewer samples land than the window allows. This
  * is the assertion for the "editor playback stalls for ~1-2s at a time" bug
  * that a position-only check sails straight past. */

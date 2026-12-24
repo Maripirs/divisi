@@ -1,8 +1,8 @@
 # End-to-end tests (Playwright)
 
 These cover behaviour the unit suite (vitest, `src/**/*.test.ts`) can't: a
-real browser, real audio (FluidSynth in an AudioWorklet), real OSMD
-engraving, and a real Backend round-trip.
+real browser, real audio (FluidSynth in an AudioWorklet), real
+notation-engine engraving, and a real Backend round-trip.
 
 ## What's here
 

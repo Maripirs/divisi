@@ -90,7 +90,7 @@ test('opens from the piece page and back', async ({ page }) => {
 });
 
 test('opens from Pitch mode on the drawer voice and the bar practised there', async ({ page }) => {
-	await page.goto('/piece/lacrymosa?renderer=engine');
+	await page.goto('/piece/lacrymosa');
 	await expect(page.locator('[data-renderer="engine"] canvas')).toBeVisible({ timeout: 30_000 });
 	// The part comes from the drawer: Pitch mode has no picker of its own.
 	await page.getByRole('button', { name: 'Open Practice Setup' }).click();

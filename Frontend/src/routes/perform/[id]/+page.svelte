@@ -2,7 +2,6 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import '$lib/styles/shell.css';
-	import { scoreRendererFromUrl } from '$lib/components/score/scoreRenderer';
 	import { lh } from '$lib/i18n';
 	import {
 		offlineSupported,
@@ -143,7 +142,6 @@
 
 	// --- How each piece is shown ---
 
-	const renderer = scoreRendererFromUrl(page.url);
 	let prefs = $state<Record<string, PiecePrefs>>({});
 	let showDirector = $state(loadShowDirector());
 	$effect(() => saveShowDirector(showDirector));
@@ -370,7 +368,6 @@
 					userId={setData.userId}
 					isAdmin={setData.isAdmin}
 					bind:showDirector
-					{renderer}
 					panel={chrome}
 					onReady={() => {
 						readyIds.add(item.id);

@@ -40,7 +40,6 @@
 		"js-synthesizer": "^1.13.0",
 		"midi-file": "^1.2.4",
 		"notation-engine": "file:./vendor/notation-engine",
-		"opensheetmusicdisplay": "^2.1.2",
 		"pdfjs-dist": "^6.2.108"
 	}
 }

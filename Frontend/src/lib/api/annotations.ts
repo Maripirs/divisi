@@ -3,7 +3,7 @@ import { ApiError, jsonInit, makeCall } from './client';
 /** F4: client-side calls against `routes/piece/[id]/annotations/**`'s
  * authenticated proxy routes (never the Backend directly — same
  * session-stays-server-side pattern as `remotePiece.ts`'s file/pdf URLs).
- * `positionWholeNotes` is the same unit `ScoreView`'s `positionWholeNotes`
+ * `positionWholeNotes` is the same unit `EngineScoreView`'s `positionWholeNotes`
  * prop and playback cursor already use (whole notes from the piece's
  * start) — stored on the Backend as `Annotation.position`, an opaque
  * string there, so it round-trips through `String(...)`/`Number(...)`

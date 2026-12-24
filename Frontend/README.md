@@ -2,12 +2,13 @@
 
 The Divisi web app, and the primary product in this repo. SvelteKit, Svelte 5
 runes. Core is the practice player: MIDI parsed and synthesized entirely
-client-side, real engraved notation (OpenSheetMusicDisplay) with a cursor
-synced to playback, per-part balance control, and flat/highlighted/solo display
-modes. Around it: login, groups (homework, rehearsal tracks, members,
-responsibilities, weekly notes), per-page visibility settings, guest join
-links, score annotations, freehand PDF markup, a YouTube reference-recording
-audio source, Spanish localization (`/es`), and app-wide error handling.
+client-side, real engraved notation (notation-engine, vendored under
+`vendor/notation-engine`) with a cursor synced to playback, per-part balance
+control, and flat/highlighted/solo display modes. Around it: login, groups
+(homework, rehearsal tracks, members, responsibilities, weekly notes),
+per-page visibility settings, guest join links, score annotations, freehand
+PDF markup, a YouTube reference-recording audio source, Spanish localization
+(`/es`), and app-wide error handling.
 
 The player still runs standalone against a bundled fixture MIDI file with no
 login (see `static/fixtures/`); everything else talks to the `Backend/` service.
@@ -106,7 +107,8 @@ again on a fresh account.
   with deterministic per-part MIDI channels, needed for live per-part volume)
 - `src/lib/audio/player.ts` — Web Audio playback via `js-synthesizer`
   (WASM FluidSynth), driven off `AudioContext.currentTime`, no polling
-- `src/lib/components/ScoreView.svelte` — OSMD embed, cursor sync, zoom;
+- `src/lib/components/EngineScoreView.svelte`: notation-engine score view,
+  cursor sync, zoom (`AdaptiveScoreView.svelte` stacks one per divisi section);
   `PdfView.svelte` — pdf.js viewer + freehand markup overlay
 - `src/lib/api/`, `src/lib/server/backend.ts` — typed clients + the
   authenticated server-side fetch helper for the `Backend/` service

@@ -71,7 +71,7 @@ function divisionsAt(measures: Element[], index: number): number {
 	return 1;
 }
 
-/** A fragment starts a new OSMD document, so restate the clef, key, meter,
+/** A fragment is a document of its own, so restate the clef, key, meter,
  * and divisions in its first measure. Keep a change printed on that very
  * measure (for example Northern Land's key change at measure 21). */
 function seedAttributes(sourceMeasures: Element[], startIndex: number, first: Element): void {

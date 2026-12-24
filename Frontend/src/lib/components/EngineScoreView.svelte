@@ -24,8 +24,8 @@
 	import type { ScoreGeometry, StaffMeasure } from '$lib/components/score/scoreGeometry';
 	import { m } from '$lib/paraglide/messages';
 	// Type-only imports: erased at compile time. The engine itself is loaded
-	// with a dynamic `import()` inside `onMount` (browser-only), the same way
-	// ScoreView loads OSMD, so the OSMD path's bundle never carries it and
+	// with a dynamic `import()` inside `onMount` (browser-only), so it lands
+	// in its own chunk, off the first paint of pages without a score, and
 	// SSR never touches its canvas/DOM code.
 	import type { Measure, Note, NoteId, OnsetIndex, Score, ScoreView as EngineView } from 'notation-engine';
 
@@ -37,24 +37,24 @@
 	}
 
 	/**
-	 * notation-engine's stand-in for `ScoreView.svelte`, behind
-	 * `?renderer=engine` (see `score/scoreRenderer.ts`): the same props and
-	 * the same exported `scrollCursorIntoView`, so a page or
-	 * `AdaptiveScoreView` can swap one for the other.
+	 * The engraved score, drawn by notation-engine (the app's only score
+	 * renderer since OpenSheetMusicDisplay was removed, 2026-12-24), with a
+	 * playback cursor tracking `positionWholeNotes`. Pages use it directly,
+	 * or through `AdaptiveScoreView` for a declared divisi layout (one view
+	 * per section).
 	 *
 	 * The engine draws to a canvas and knows nothing about Divisi's clock,
 	 * so the host-side pieces live here and in `score/engineAdapter.ts`:
 	 * - Cursor: `positionWholeNotes` -> the onset group at or before it (via
 	 *   the engine's `createOnsetIndex`), accented with the renderer's
-	 *   playback-cursor colour, plus a DOM bar and follow-scroll like
-	 *   ScoreView's, since the engine draws no bar of its own.
+	 *   playback-cursor colour, plus a DOM bar and follow-scroll, since the
+	 *   engine draws no bar of its own.
 	 * - Clicks: the note under the tap (the engine's `hitTest`), else the
 	 *   nearest note in the tapped measure, reported as a whole-note
 	 *   timestamp, MIDI pitch and printed measure number (`Measure.number`).
 	 *   The tapped note itself takes the engine's selection colour
 	 *   (`renderer.setSelection`) until the cursor plays past it.
-	 * - Muted staves: `renderer.setStaffColors`, in the same
-	 *   `highlightedMutedInk` ScoreView paints them with.
+	 * - Muted staves: `renderer.setStaffColors`, in `highlightedMutedInk`.
 	 * - Annotation markers: DOM buttons over the score, moved on every
 	 *   `layout` event.
 	 * - Step mode: `practiceNoteIds` replaces the position-driven cursor
@@ -78,7 +78,6 @@
 		onMeasureClick,
 		cursorActive = true,
 		zoom = $bindable(1),
-		autoFitZoom = $bindable(false),
 		rendering = $bindable(false),
 		showBadge = true,
 		showZoomControls = true,
@@ -101,10 +100,6 @@
 		/** False for a section outside the current playback position. */
 		cursorActive?: boolean;
 		zoom?: number;
-		// Accepted for ScoreView parity and cleared after the first load, but
-		// a no-op: the engine casts systems off to the container's width, so
-		// a measure always fits across without zooming out.
-		autoFitZoom?: boolean;
 		// True while the engine imports and lays out a new score.
 		rendering?: boolean;
 		showBadge?: boolean;
@@ -122,14 +117,14 @@
 		onLayout?: (geometry: ScoreGeometry) => void;
 	} = $props();
 
-	// Staff space at zoom 1, matching OSMD's 10 px per unit at `Zoom` 1.
+	// Staff space at zoom 1: 10 px, the scale persisted zoom levels were
+	// saved against, so they still read the same.
 	const STAFF_SPACE_AT_ZOOM_1 = 10;
 	// How long the zoom has to sit still before the real relayout runs.
 	// `setZoom` relays the whole score out (a few hundred ms on a long one),
 	// so a pinch or a run of +/- taps previews with a CSS scale instead.
 	const ZOOM_SETTLE_MS = 250;
-	// Fixed, distinct from the playback accent: same values as ScoreView's
-	// `markerColor`.
+	// Fixed, distinct from the playback accent, in both themes.
 	const MARKER_COLOR = { light: '#b45309', dark: '#fbbf24' } as const;
 
 	let container: HTMLDivElement;
@@ -177,8 +172,9 @@
 	let selectionReached = false;
 	let cursorSelectedId: NoteId | null = null;
 
-	// Same follow policy as ScoreView: recentre on every new system with an
-	// instant jump, until the human scrolls or drags themselves.
+	// Follow policy: recentre on every new system with an instant jump (not
+	// a smooth scroll on every step, which reads as constant motion), until
+	// the human scrolls or drags themselves.
 	let following = $state(true);
 	let lastCursorSystemTop: number | undefined;
 
@@ -211,8 +207,8 @@
 	}
 
 	/** The nearest ancestor set up to scroll vertically, scrolling yet or
-	 * not (at mount the score is not in it yet, so ScoreView's
-	 * `nearestScrollable` test of "overflows now" would miss it). */
+	 * not (at mount the score is not in it yet, so `nearestScrollable`'s
+	 * test of "overflows now" would miss it). */
 	function scrollAncestor(start: HTMLElement | null): HTMLElement | null {
 		let node = start;
 		while (node && node !== document.body && node !== document.documentElement) {
@@ -223,7 +219,8 @@
 		return null;
 	}
 
-	// Same as ScoreView's: lets the "updating score" badge paint before the
+	// Two frames: a single requestAnimationFrame callback runs before the
+	// paint it schedules. Lets the "updating score" badge paint before the
 	// import and layout seize the main thread.
 	function waitForPaint(): Promise<void> {
 		return new Promise((resolve) => {
@@ -275,9 +272,6 @@
 			const score = module.importMusicXml(source);
 			await mount(module, score);
 			if (token !== loadToken || destroyed) return;
-			// See the prop's comment: nothing to fit, just consume the flag so
-			// it behaves like ScoreView's one-shot.
-			if (autoFitZoom) autoFitZoom = false;
 		} catch (e) {
 			if (token === loadToken) loadError = String(e);
 		} finally {
@@ -357,8 +351,8 @@
 		});
 	});
 
-	// Muted staves in `highlightedMutedInk`, the rest in the theme's ink:
-	// what ScoreView's `applyHighlightedStaffTreatment` paints. The renderer
+	// Muted staves in `highlightedMutedInk`, the rest in the theme's ink.
+	// The renderer
 	// keeps the colours across relayouts, so only a new view, new states or
 	// a new theme repaint.
 	$effect(() => {
@@ -484,7 +478,7 @@
 		// The whole onset, selected note included: it places the bar even when
 		// the selection is the onset's only note.
 		const strip = onsetStrip(groupIds);
-		// A few px left of the head, like OSMD's thin-left cursor. Built in a
+		// A few px left of the head, a thin bar. Built in a
 		// local: reading `cursorBox` back here would make this effect depend
 		// on what it just wrote.
 		const box = strip ? { x: strip.x - 5, top: strip.top, height: strip.bottom - strip.top } : null;
@@ -531,8 +525,8 @@
 		for (const { staffIndex, index } of changed) current.renderer.redrawMeasure(index, staffIndex);
 	}
 
-	/** ScoreView's `nearestScrollable`, unchanged: the ancestor that actually
-	 * scrolls on `axis` right now. */
+	/** The ancestor that actually scrolls on `axis` right now (the container
+	 * itself, or one such as `.score-area` on the player page). */
 	function nearestScrollable(start: HTMLElement, axis: 'x' | 'y'): HTMLElement | null {
 		let node: HTMLElement | null = start;
 		while (node) {
@@ -565,7 +559,7 @@
 	}
 
 	/** After every cursor step while following: recentre when the cursor
-	 * reaches a new system, as ScoreView does. */
+	 * reaches a new system. */
 	function followCursorIfNeeded(): void {
 		if (!following || !cursorBox) return;
 		if (cursorBox.top !== lastCursorSystemTop) {
@@ -575,7 +569,7 @@
 	}
 
 	/** Brings the playback cursor back into view and resumes following it
-	 * (the "scroll to cursor" control). Same contract as ScoreView's. */
+	 * (the "scroll to cursor" control). */
 	export function scrollCursorIntoView(): void {
 		following = true;
 		jumpToCursor();
@@ -618,8 +612,8 @@
 			if (index < 0) continue;
 			const strip = onsetStrip(onsets[index].noteIds);
 			if (!strip) continue;
-			// A short mark standing on the top staff, left of the note: OSMD's
-			// `CURSOR_TYPE_MARKER` look.
+			// A short mark standing on the top staff, left of the note, so it
+			// never reads as a second playback cursor.
 			out.push({ id: marker.id, x: strip.x - 3, y: strip.top - height * 0.4, height });
 		}
 		return out;
@@ -628,11 +622,10 @@
 	// --- Clicks ------------------------------------------------------------
 
 	/** A tap on the score: the note under it, else the nearest note in the
-	 * tapped measure (OSMD's `GetNearestNote` tolerates a near miss; the
-	 * engine's `hitTest` does not). Reports exactly what ScoreView's
-	 * `handleContainerClick` does. A `click` rather than the engine's own
-	 * `noteclick`, which fires on `pointerdown`: on touch that would seek on
-	 * the start of every scroll drag. */
+	 * tapped measure (the engine's `hitTest` has no tolerance, and a tap
+	 * between notes should still land somewhere). A `click` rather than the
+	 * engine's own `noteclick`, which fires on `pointerdown`: on touch that
+	 * would seek on the start of every scroll drag. */
 	function handleContainerClick(event: MouseEvent): void {
 		const current = view;
 		const module = engine;
@@ -755,7 +748,7 @@
 					aria-label={m.piece_annotation_marker_title()}
 					onclick={(event) => {
 						// A click on an existing marker opens it, never seeks or
-						// places a new one (same as ScoreView's marker handler).
+						// places a new one.
 						event.stopPropagation();
 						onAnnotationMarkerClick?.(marker.id);
 					}}
@@ -791,7 +784,9 @@
 		cursor: pointer;
 		background: var(--score-page);
 		transform-origin: top center;
-		/* Same as ScoreView: native panning, our own pinch. */
+		/* Native panning, but pinch-zoom goes to our own gesture handler
+		   instead of the browser's whole-page zoom, which would scale the
+		   app's fixed top and bottom bars too. */
 		touch-action: pan-x pan-y;
 	}
 	/* No scrolling ancestor: the engine scrolls the container itself, which
@@ -820,7 +815,7 @@
 		pointer-events: none;
 	}
 
-	/* ScoreView restyles OSMD's cursor to this: a 3px accent pill. */
+	/* The playback cursor: a 3px accent pill. */
 	.cursor-bar {
 		position: absolute;
 		width: 3px;

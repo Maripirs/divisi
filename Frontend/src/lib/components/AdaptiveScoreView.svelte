@@ -1,7 +1,5 @@
 <script lang="ts">
-	import ScoreView from './ScoreView.svelte';
 	import EngineScoreView from './EngineScoreView.svelte';
-	import type { ScoreRenderer } from './score/scoreRenderer';
 	import ScoreZoomControls from './score/ScoreZoomControls.svelte';
 	import ScoreRenderBadge from './score/ScoreRenderBadge.svelte';
 	import type { StaffLayoutSection } from '$lib/musicxml/adaptiveStaffLayout';
@@ -26,11 +24,9 @@
 		onAnnotationPlace,
 		onAnnotationMarkerClick,
 		zoom = $bindable(1),
-		autoFitZoom = $bindable(false),
 		rendering = $bindable(false),
 		showBadge = true,
 		showZoomControls = true,
-		renderer = 'osmd',
 		cursorVisible = true,
 		markup,
 		onLayout
@@ -45,11 +41,8 @@
 		onAnnotationPlace?: (wholeNotes: number) => void;
 		onAnnotationMarkerClick?: (id: string) => void;
 		zoom?: number;
-		autoFitZoom?: boolean;
 		rendering?: boolean;
 		showBadge?: boolean;
-		/** Which engraver draws each section (`?renderer=engine`). */
-		renderer?: ScoreRenderer;
 		showZoomControls?: boolean;
 		/** False hides the playback cursor in every section. */
 		cursorVisible?: boolean;
@@ -64,9 +57,8 @@
 			number,
 			{
 				scrollCursorIntoView(): void;
-				// Engine sections only (see `EngineScoreView`'s keyboard section).
-				stepSelection?(direction: 1 | -1): boolean;
-				stepStaff?(direction: 1 | -1): boolean;
+				stepSelection(direction: 1 | -1): boolean;
+				stepStaff(direction: 1 | -1): boolean;
 			}
 		>
 	>({});
@@ -98,94 +90,46 @@
 		views[activeIndex]?.scrollCursorIntoView();
 	}
 
-	// Engine renderer only: arrow keys move the selected note. Only the
-	// section holding the selection answers `true`; each step stays inside
-	// that section.
+	// Arrow keys move the selected note (see `EngineScoreView`'s keyboard
+	// section). Only the section holding the selection answers `true`; each
+	// step stays inside that section.
 	export function stepSelection(direction: 1 | -1): boolean {
-		return Object.values(views).some((view) => view.stepSelection?.(direction) ?? false);
+		return Object.values(views).some((view) => view.stepSelection(direction));
 	}
 
 	export function stepStaff(direction: 1 | -1): boolean {
-		return Object.values(views).some((view) => view.stepStaff?.(direction) ?? false);
+		return Object.values(views).some((view) => view.stepStaff(direction));
 	}
 </script>
 
 <!-- One zoom pill and one render badge for every section: each inner
-	 ScoreView would otherwise draw its own, stacking up to three of each. -->
+	 EngineScoreView would otherwise draw its own, stacking up to three of each. -->
 <div class="adaptive-score score-tokens">
 	{#if showZoomControls}
 		<ScoreZoomControls bind:zoom />
 	{/if}
 	{#each sections as section, index (section.firstMeasure)}
 		<div class="score-section">
-			{#if renderer === 'engine'}
-				<!-- `autoFitZoom` is a no-op on the engine (see EngineScoreView),
-				     so every section can share the binding. -->
-				<EngineScoreView
-					bind:this={views[index]}
-					bind:zoom
-					bind:autoFitZoom
-					bind:rendering={() => renderingSections[index] ?? false, (value) => (renderingSections[index] = value)}
-					showBadge={false}
-					showZoomControls={false}
-					xml={section.xml}
-					{displayMode}
-					staffVisualStates={section.staffVisualStates}
-					{scoreTheme}
-					positionWholeNotes={positionWholeNotes - section.startWholeNotes}
-					cursorActive={cursorVisible && activeIndex === index}
-					markup={markupFor(section, index)}
-					onLayout={onLayout && ((geometry) => onLayout(index, geometry))}
-					onNoteClick={(position, midiPitch) => onNoteClick?.(position + section.startWholeNotes, midiPitch)}
-					annotations={sectionAnnotations[index]}
-					{annotateMode}
-					onAnnotationPlace={(position) => onAnnotationPlace?.(position + section.startWholeNotes)}
-					{onAnnotationMarkerClick}
-				/>
-			{:else if index === 0}
-				<ScoreView
-					bind:this={views[index]}
-					bind:zoom
-					bind:autoFitZoom
-					bind:rendering={() => renderingSections[index] ?? false, (value) => (renderingSections[index] = value)}
-					showBadge={false}
-					showZoomControls={false}
-					xml={section.xml}
-					{displayMode}
-					staffVisualStates={section.staffVisualStates}
-					{scoreTheme}
-					positionWholeNotes={positionWholeNotes - section.startWholeNotes}
-					cursorActive={cursorVisible && activeIndex === index}
-					markup={markupFor(section, index)}
-					onLayout={onLayout && ((geometry) => onLayout(index, geometry))}
-					onNoteClick={(position, midiPitch) => onNoteClick?.(position + section.startWholeNotes, midiPitch)}
-					annotations={sectionAnnotations[index]}
-					{annotateMode}
-					onAnnotationPlace={(position) => onAnnotationPlace?.(position + section.startWholeNotes)}
-					{onAnnotationMarkerClick}
-				/>
-			{:else}
-				<ScoreView
-					bind:this={views[index]}
-					bind:zoom
-					bind:rendering={() => renderingSections[index] ?? false, (value) => (renderingSections[index] = value)}
-					showBadge={false}
-					showZoomControls={false}
-					xml={section.xml}
-					{displayMode}
-					staffVisualStates={section.staffVisualStates}
-					{scoreTheme}
-					positionWholeNotes={positionWholeNotes - section.startWholeNotes}
-					cursorActive={cursorVisible && activeIndex === index}
-					markup={markupFor(section, index)}
-					onLayout={onLayout && ((geometry) => onLayout(index, geometry))}
-					onNoteClick={(position, midiPitch) => onNoteClick?.(position + section.startWholeNotes, midiPitch)}
-					annotations={sectionAnnotations[index]}
-					{annotateMode}
-					onAnnotationPlace={(position) => onAnnotationPlace?.(position + section.startWholeNotes)}
-					{onAnnotationMarkerClick}
-				/>
-			{/if}
+			<EngineScoreView
+				bind:this={views[index]}
+				bind:zoom
+				bind:rendering={() => renderingSections[index] ?? false, (value) => (renderingSections[index] = value)}
+				showBadge={false}
+				showZoomControls={false}
+				xml={section.xml}
+				{displayMode}
+				staffVisualStates={section.staffVisualStates}
+				{scoreTheme}
+				positionWholeNotes={positionWholeNotes - section.startWholeNotes}
+				cursorActive={cursorVisible && activeIndex === index}
+				markup={markupFor(section, index)}
+				onLayout={onLayout && ((geometry) => onLayout(index, geometry))}
+				onNoteClick={(position, midiPitch) => onNoteClick?.(position + section.startWholeNotes, midiPitch)}
+				annotations={sectionAnnotations[index]}
+				{annotateMode}
+				onAnnotationPlace={(position) => onAnnotationPlace?.(position + section.startWholeNotes)}
+				{onAnnotationMarkerClick}
+			/>
 		</div>
 	{/each}
 	{#if rendering && showBadge}

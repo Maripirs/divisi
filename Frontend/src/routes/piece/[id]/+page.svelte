@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick as svelteTick, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { get } from 'svelte/store';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -41,13 +41,10 @@
 	import { highlightedMutedInk, resolvedTheme } from '$lib/theme';
 	import { getLogoArtworkDataUrl } from '$lib/media/nowPlayingArtwork';
 	import PdfView from '$lib/components/PdfView.svelte';
-	import ScoreView from '$lib/components/ScoreView.svelte';
 	import AdaptiveScoreView from '$lib/components/AdaptiveScoreView.svelte';
 	import EngineScoreView from '$lib/components/EngineScoreView.svelte';
-	import { scoreRendererFromUrl, showRenderSources } from '$lib/components/score/scoreRenderer';
 	import { createScoreMarkup } from '$lib/components/score/scoreMarkup.svelte';
 	import PdfMarkupPanel from '$lib/components/pdf/PdfMarkupPanel.svelte';
-	import RenderSourceBadge from '$lib/components/score/RenderSourceBadge.svelte';
 	import {
 		buildStepSequence,
 		otherStavesSounding,
@@ -367,8 +364,8 @@
 	let durationMs = $state(0);
 	let isPlaying = $state(false);
 	let menuOpen = $state(false);
-	// Bound out of `ScoreView`: true while OSMD re-engraves the score after a
-	// Practice Setup change. Used to dim/disable the drawer controls and show
+	// Bound out of the score view: true while the engine re-lays the score
+	// out after a Practice Setup change. Used to dim/disable the drawer controls and show
 	// an "updating" hint right there, since the re-render blocks the main
 	// thread for a second or two and the tap otherwise looks ignored.
 	let scoreRendering = $state(false);
@@ -389,10 +386,6 @@
 		!piece ? 'player' : !hasPlayer ? 'pdf' : !hasPdfPane ? 'player' : initialDefaults.viewMode
 	);
 	let zoomLevel = $state(1);
-	// Set true in `bootstrap()` only when this piece has no persisted zoom —
-	// `ScoreView` consumes it once (fitting a measure to screen) and flips
-	// it back off itself.
-	let autoFitZoom = $state(false);
 	let pdfZoomLevel = $state(1);
 	// F21: two independent, session-local PDF-markup visibility toggles, both
 	// default off and additive. Driven from the Practice Setup drawer below
@@ -408,24 +401,17 @@
 	let baseTempoBpm = $state(120);
 	let balance = $state<Record<MixPart, number>>(initialDefaults.mix.balance);
 
-	let scoreView: ScoreView | AdaptiveScoreView | EngineScoreView | undefined = $state();
-	// `?renderer=engine` draws the score with notation-engine instead of
-	// OSMD, for A/B testing (see `EngineScoreView`). Read off the URL only,
-	// so it does not survive in-app navigation that drops the query.
-	let scoreRenderer = $derived(scoreRendererFromUrl(page.url));
-	// Same test sessions also label the tools behind the sound and the
-	// picture (`RenderSourceBadge`).
-	let renderSourcesShown = $derived(showRenderSources(page.url));
+	let scoreView: AdaptiveScoreView | EngineScoreView | undefined = $state();
 
 	// --- Practice modes --------------------------------------------------
 	// Listen is the player as it always was. Step walks the score note by
 	// note (see `$lib/practice/stepSequence` and `stepSession`), sounding
 	// each step as it lands; Pitch (mic, "wait for pitch") walks the same
 	// steps as the singer sings them in tune, and shows disabled until a mic
-	// tracker is wired in. Step mode needs the engine renderer's note ids, so
-	// the switch only shows on the plain engine view: not on OSMD, and not on
-	// a declared divisi layout (`AdaptiveScoreView`), whose sections are
-	// separate scores with different staves each. Session-only, never
+	// tracker is wired in. Step mode needs the engine view's note ids, so
+	// the switch only shows on the plain engine view, not on a declared
+	// divisi layout (`AdaptiveScoreView`), whose sections are separate
+	// scores with different staves each. Session-only, never
 	// persisted: a piece always opens in Listen mode.
 	type PracticeMode = 'listen' | 'step' | 'pitch';
 	// How loud the other parts are under a step with "also play the other
@@ -442,7 +428,7 @@
 	let stepSession = null as StepSession<PracticeStep> | null;
 	let stepState = $state.raw<StepSessionState | null>(null);
 	let stepModeAvailable = $derived(
-		scoreRenderer === 'engine' && !adaptiveSections && hasPlayer && viewMode === 'player' && loadState.kind === 'ready'
+		!adaptiveSections && hasPlayer && viewMode === 'player' && loadState.kind === 'ready'
 	);
 	let stepParts = $derived(engineScore ? practiceParts(engineScore.score) : []);
 	// The part Step and Pitch practise: the singer's voice from the Practice
@@ -759,11 +745,9 @@
 		// show — a persisted 'pdf' pick must never win for a piece that
 		// (now) has no PDF, and vice versa.
 		if (stored.viewMode && availableViewModes.includes(stored.viewMode)) viewMode = stored.viewMode;
+		// No persisted zoom (a first-ever open) needs no fitting: the engine
+		// casts systems off to the pane's width, so 100% always fits.
 		if (stored.zoomLevel !== undefined) zoomLevel = Math.min(2, Math.max(0.5, stored.zoomLevel));
-		// No persisted zoom at all == a genuinely first-ever open of this
-		// piece — let `ScoreView` pick a default that fits a measure on
-		// screen instead of always starting at a flat 100%.
-		else autoFitZoom = true;
 		if (stored.pdfZoomLevel !== undefined) pdfZoomLevel = Math.min(2, Math.max(0.5, stored.pdfZoomLevel));
 		// F21: restore the markup layer toggles (the persisted visibility
 		// state, not the transient armed-pencil/tool state).
@@ -990,7 +974,7 @@
 	 * always goes through the synth (`player`), even with the reference
 	 * recording selected, since that's the only thing that can sound an
 	 * arbitrary pitch; no `player` (e.g. it failed to load) just means no
-	 * sound. Annotate mode never gets here (`ScoreView` routes that tap to
+	 * sound. Annotate mode never gets here (the score view routes that tap to
 	 * `onAnnotationPlace` instead), so it stays silent. */
 	function handleNoteClick(wholeNotes: number, midiPitch: number | null) {
 		// Step mode: a tap moves the practice cursor there instead (the step
@@ -1060,16 +1044,10 @@
 			referencePlayer?.pause();
 			audioSource = 'mix';
 		}
-		if (mode === 'player') {
-			// The score view was hidden via CSS (`display: none`), not
-			// unmounted — but OSMD's `autoResize` only recalculates layout on
-			// a real `window` resize event, not a ResizeObserver on its own
-			// container, so it never notices regaining a real width until
-			// one actually fires. A synthetic one nudges it to re-measure
-			// and redraw immediately, instead of leaving a stale/blank
-			// layout until the next incidental resize (e.g. zooming).
-			void svelteTick().then(() => window.dispatchEvent(new Event('resize')));
-		}
+		// No resize nudge needed on the way back to the player: the score
+		// view was only hidden (`display: none`), and the engine watches its
+		// own container with a ResizeObserver, so it re-lays out as soon as
+		// the pane has a width again.
 	}
 
 	let showVoicePrompt = $derived(
@@ -1357,9 +1335,9 @@
 		} else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
 			event.preventDefault();
 			const direction = event.key === 'ArrowRight' ? 1 : -1;
-			// The engine renderer moves a selected note first (its read-mode
-			// stepping, see `EngineScoreView`); with nothing selected, or on
-			// OSMD, the arrows jump a measure as before.
+			// The score view moves a selected note first (its read-mode
+			// stepping, see `EngineScoreView`); with nothing selected the
+			// arrows jump a measure.
 			if (!stepEngineSelection('stepSelection', direction)) seekByMeasure(direction);
 		} else if (
 			(event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
@@ -1371,8 +1349,8 @@
 	}
 
 	function stepEngineSelection(step: 'stepSelection' | 'stepStaff', direction: 1 | -1): boolean {
-		if (scoreRenderer !== 'engine' || viewMode !== 'player' || !scoreView || !(step in scoreView)) return false;
-		return (scoreView as EngineScoreView | AdaptiveScoreView)[step](direction);
+		if (viewMode !== 'player' || !scoreView) return false;
+		return scoreView[step](direction);
 	}
 
 	function measureDurationMs(): number {
@@ -1483,7 +1461,7 @@
 		render();
 	});
 
-	// `zoomLevel` is driven two-way from inside `ScoreView` (buttons + pinch
+	// `zoomLevel` is driven two-way from inside the score view (buttons + pinch
 	// gesture), not through a page-level setter like the other settings, so
 	// it needs its own persist effect. Guarded on `loadState` so it doesn't
 	// fire — and clobber a real stored value with the "1" default — before
@@ -1744,18 +1722,11 @@
 			</section>
 		{/if}
 
-		{#if renderSourcesShown}
-			<RenderSourceBadge
-				audio={audioSource === 'reference' ? 'youtube' : hasPlayer ? 'synth' : null}
-				visual={viewMode === 'pdf' ? 'pdf' : scoreRenderer}
-			/>
-		{/if}
-
 		<div class="score-stage">
 		<main class="score-area">
 			<!-- Both panes stay mounted once shown, toggling only via `hidden` —
 			     switching view modes used to swap them with an {#if}, which tore
-			     down and rebuilt OSMD's whole SVG tree (or re-fetched the PDF)
+			     down and re-laid-out the whole score (or re-fetched the PDF)
 			     on every toggle, stalling the main thread long enough to glitch
 			     the synth's audio callback (js-synthesizer runs on a
 			     ScriptProcessorNode, not an AudioWorklet, so it's not immune to
@@ -1797,7 +1768,6 @@
 							<AdaptiveScoreView
 								bind:this={scoreView}
 								bind:zoom={zoomLevel}
-								bind:autoFitZoom
 								bind:rendering={scoreRendering}
 								showBadge={!menuOpen}
 								sections={adaptiveSections}
@@ -1809,14 +1779,12 @@
 								annotateMode={ann.annotateMode}
 								onAnnotationPlace={ann.openCreate}
 								onAnnotationMarkerClick={ann.openMarker}
-								renderer={scoreRenderer}
 								markup={canAnnotate ? scoreMarkup : undefined}
 							/>
-						{:else if scoreRenderer === 'engine'}
+						{:else}
 							<EngineScoreView
 								bind:this={scoreView}
 								bind:zoom={zoomLevel}
-								bind:autoFitZoom
 								bind:rendering={scoreRendering}
 								showBadge={!menuOpen}
 								{xml}
@@ -1833,25 +1801,6 @@
 								markup={canAnnotate ? scoreMarkupBinding : undefined}
 								onScore={(score, onsets) => (engineScore = { score, onsets })}
 							/>
-						{:else}
-						<ScoreView
-							bind:this={scoreView}
-							bind:zoom={zoomLevel}
-							bind:autoFitZoom
-							bind:rendering={scoreRendering}
-							showBadge={!menuOpen}
-							{xml}
-							{displayMode}
-							staffVisualStates={visibleStaffStates}
-							scoreTheme={$resolvedTheme}
-							positionWholeNotes={msPerWholeNote > 0 ? positionMs / msPerWholeNote : 0}
-							onNoteClick={handleNoteClick}
-							annotations={ann.annotations}
-							annotateMode={ann.annotateMode}
-							onAnnotationPlace={ann.openCreate}
-							onAnnotationMarkerClick={ann.openMarker}
-							markup={canAnnotate ? scoreMarkupBinding : undefined}
-						/>
 						{/if}
 					</div>
 				{/if}
@@ -2033,7 +1982,7 @@
 					</button>
 					{#if canAnnotate}
 						<!-- F4: toggles "tap a note to place a marker there" (see
-						     ScoreView's `annotateMode`) — e.g. marking a breath.
+						     EngineScoreView's `annotateMode`), e.g. marking a breath.
 						     Only offered for a real Backend piece, logged in
 						     (`canAnnotate`); a bundled demo/guest session never
 						     reaches the Backend's annotation endpoints at all. -->

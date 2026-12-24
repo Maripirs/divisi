@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick } from 'svelte';
-	// Type-only import — see ScoreView.svelte's identical comment on why OSMD
-	// (and here, pdf.js) needs a dynamic `import()` inside `onMount` rather
-	// than a static top-level one: both are DOM/worker-dependent packages
+	// Type-only import. See EngineScoreView.svelte's matching comment on why
+	// notation-engine (and here, pdf.js) is loaded with a dynamic `import()`
+	// inside `onMount` rather than a static top-level one: both are
+	// DOM/worker-dependent packages
 	// SvelteKit's SSR can't statically import, and this route already
 	// disables SSR (`+page.ts`) for exactly this reason.
 	import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
@@ -22,9 +23,9 @@
 	 * stripped-down build with no toolbar and no pinch-zoom at all, a platform
 	 * limitation no CSS/JS from outside the iframe can fix. Rendering via
 	 * pdf.js onto canvases gives identical zoom behavior on every platform,
-	 * matching ScoreView's own zoom controls.
+	 * matching the score view's own zoom controls.
 	 *
-	 * Deliberately no two-finger pinch-to-zoom here (ScoreView still has it):
+	 * Deliberately no two-finger pinch-to-zoom here (the score view has it):
 	 * re-rendering every page through pdf.js on each gesture frame left the
 	 * canvases resizing and blanking mid-pinch, which read as the page
 	 * distorting. A two-finger gesture just pans/scrolls the pane natively
@@ -118,8 +119,8 @@
 	// cleanup) only exists on the task, not the resolved proxy.
 	let loadingTask: PDFDocumentLoadingTask | undefined;
 	// The scale that makes one PDF point fill the container's width at
-	// zoom=1 — recomputed on load and on container resize, same "fit then
-	// zoom from there" idea as ScoreView's OSMD `autoResize`.
+	// zoom=1, recomputed on load and on container resize: fit the width,
+	// then zoom from there.
 	let baseScale = $state(1);
 	/** Whether `baseScale` comes from a real width yet. */
 	let fitted = $state(false);

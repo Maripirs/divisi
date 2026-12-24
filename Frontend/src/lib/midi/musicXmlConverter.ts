@@ -18,7 +18,7 @@ import type {
 
 /**
  * Converts one voice part's notes from `ParsedMIDI` into a MusicXML document
- * that OpenSheetMusicDisplay can render. Ported from the iOS app's
+ * that the score view (notation-engine) can render. Ported from the iOS app's
  * `MusicXMLConverter.swift` — same quantization/tie/measure algorithm, same
  * known limitations (see below), now running client-side.
  *
@@ -50,9 +50,9 @@ const DIVISIONS_PER_QUARTER = 4;
 export interface ConvertResult {
 	xml: string;
 	/** How many milliseconds of real time correspond to one whole note at
-	 * this file's tempo. OSMD's cursor iterator reports its position as a
-	 * timestamp in whole notes (`cursor.iterator.currentTimeStamp`), so the
-	 * player converts `currentPositionMs / msPerWholeNote` to drive it — a
+	 * this file's tempo. The score view's cursor takes its position as a
+	 * timestamp in whole notes (`positionWholeNotes`), so the player
+	 * converts `currentPositionMs / msPerWholeNote` to drive it: a
 	 * continuous mapping, not a per-note lookup table, so it works the same
 	 * whether one part or all four are on screen. */
 	msPerWholeNote: number;
@@ -71,9 +71,11 @@ export interface ConvertResult {
 	staffKeys: MixPart[][];
 }
 
-/** Fallback color applied to non-selected notes in highlighted mode
- * — a standard MusicXML `color` attribute, which OSMD renders natively (see
- * `noteXML`). Callers can override it to match the active app theme. */
+/** Fallback color applied to non-selected notes in highlighted mode, as a
+ * standard MusicXML `color` attribute (see `noteXML`). Callers can
+ * override it to match the active app theme. The score view paints muted
+ * staves itself from `staffVisualStates`, so this is for the document's
+ * other readers. */
 export const MUTED_NOTE_COLOR = '#686b7a';
 
 export function convert(parsed: ParsedMIDI, partId: MixPart): ConvertResult {
@@ -672,13 +674,13 @@ function noteXML(
 	}
 	const notationsXML = tiedNotationsXML ? `\n          <notations>${tiedNotationsXML}\n          </notations>` : '';
 	// `color` is a standard MusicXML attribute (present on <note> and
-	// several other elements) that OSMD honors directly when rendering —
-	// no custom CSS/JS needed for the "highlighted" display mode's
-	// notehead tinting.
+	// several other elements), so the "highlighted" display mode's muted
+	// voices carry their tint in the document itself. The score view
+	// paints muted staves from `staffVisualStates` instead.
 	const colorAttrXML = color ? ` color="${color}"` : '';
 
 	// One `<lyric>` per note, MusicXML's standard way to attach sung text —
-	// OSMD renders it under the staff natively, no custom drawing needed.
+	// the score view engraves it under the staff, no custom drawing needed.
 	const lyricXML = lyric
 		? `\n          <lyric number="1">\n            <syllabic>single</syllabic>\n            <text>${escapeXmlText(lyric)}</text>\n          </lyric>`
 		: '';

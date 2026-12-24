@@ -19,7 +19,7 @@ const TICKS_PER_BEAT = 480; // must match `playbackMidiBuilder.ts`'s constant
 // actually used below — it runs FluidSynth's render loop on the dedicated
 // audio-rendering thread via an AudioWorklet, rather than on the main
 // thread via a `ScriptProcessorNode`. That matters because main-thread work
-// (e.g. an OSMD re-render on a display-mode change) can stall a
+// (e.g. a full score relayout on a display-mode change) can stall a
 // `ScriptProcessorNode`'s callback long enough to be audible; an
 // AudioWorkletNode's `process()` runs regardless of main-thread load. See
 // the backlog note this closed in `plan.md`.

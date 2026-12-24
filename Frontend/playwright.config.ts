@@ -27,7 +27,7 @@ const BASE_URL = process.env.E2E_BASE_URL ?? 'https://localhost:5173';
 
 export default defineConfig({
 	testDir: './e2e',
-	// Audio + OSMD engraving + a real Backend round-trip: give each test room.
+	// Audio + engraving + a real Backend round-trip: give each test room.
 	timeout: 60_000,
 	expect: { timeout: 10_000 },
 	fullyParallel: false,

@@ -4,8 +4,8 @@
 
 	/** The floating +/−/reset zoom pill. Sticks to the bottom of the viewport
 	 * for as long as its parent box is on screen, so it has to be the parent's
-	 * first child for that to cover the whole score. Shared by `ScoreView`
-	 * and `AdaptiveScoreView` (one pill over all of its sections). Colors come
+	 * first child for that to cover the whole score. Shared by
+	 * `EngineScoreView` and `AdaptiveScoreView` (one pill over all of its sections). Colors come
 	 * from the `.score-tokens` custom properties on an ancestor. */
 	let { zoom = $bindable(1) }: { zoom?: number } = $props();
 
@@ -56,7 +56,7 @@
 		height: 0;
 		/* `z-index: auto` on a sticky element doesn't reliably paint above a
 		   static sibling in every engine (confirmed empirically: without
-		   this, OSMD's SVG -- a plain static, in-flow sibling -- was still
+		   this, the engraved score -- a plain static, in-flow sibling -- was still
 		   winning hit-testing/paint over this anchor's own sticky content).
 		   An explicit value forces a real stacking context. */
 		z-index: 2;

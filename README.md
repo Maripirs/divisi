@@ -12,7 +12,7 @@ paused/backlogged as of 2026-08-27 and removed from this tree on 2026-09-14
 ## Structure
 
 - `Frontend/` — **SvelteKit web app** (the product). Client-side MIDI parsing +
-  in-browser synthesis, OpenSheetMusicDisplay notation with a playback-synced
+  in-browser synthesis, notation-engine notation with a playback-synced
   cursor, PDF markup, groups/homework/responsibilities, guest join links.
   Deployed to Cloudflare Workers at **https://divisi.maripi.net**. See
   `Frontend/README.md`.

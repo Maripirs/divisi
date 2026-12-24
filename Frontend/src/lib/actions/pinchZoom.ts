@@ -1,18 +1,20 @@
-// Two-finger pinch-to-zoom, shared by `ScoreView` and `PdfView`. Both render
-// their content into a scroll container with our own +/− zoom controls, and
-// both need a pinch gesture that drives the *same* `zoom` number those buttons
-// do — a component-local zoom, never the browser's native pinch. Native
-// pinch-zoom is a whole-page camera pass that would scale the app's anchored
-// top/bottom bars along with the score/PDF, so each container disables it via
-// `touch-action` in its own stylesheet and hands the gesture here instead.
+// Two-finger pinch-to-zoom for the score views (`EngineScoreView`, the sing
+// game). Each renders into a scroll container with our own +/− zoom
+// controls, and needs a pinch gesture that drives the *same* `zoom` number
+// those buttons do: a component-local zoom, never the browser's native
+// pinch. Native pinch-zoom is a whole-page camera pass that would scale the
+// app's anchored top/bottom bars along with the score, so each container
+// disables it via `touch-action` in its own stylesheet and hands the gesture
+// here instead. (`PdfView` shares only the step and clamp below: a pinch
+// there re-rendered every page mid-gesture, see its doc comment.)
 //
 // Commits are throttled to one per animation frame: writing straight into
-// `zoom` on every `touchmove` would trigger a full OSMD / pdf.js re-render
-// dozens of times a second.
+// `zoom` on every `touchmove` would trigger a full score relayout dozens of
+// times a second.
 //
-// `onPan` is optional — `ScoreView` passes it to disengage its auto
+// `onPan` is optional: the score view passes it to disengage its auto
 // cursor-follow the moment a one-finger drag starts (the human is clearly
-// looking elsewhere on purpose); `PdfView` has nothing to disengage and omits
+// looking elsewhere on purpose); a caller with nothing to disengage omits
 // it.
 
 import type { Action } from 'svelte/action';

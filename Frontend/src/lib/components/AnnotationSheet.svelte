@@ -4,7 +4,7 @@
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 
 	/** F4: the create/view/edit/share sheet for one score annotation,
-	 * opened either from `ScoreView`'s "place a marker" tap (mode `create`)
+	 * opened either from `EngineScoreView`'s "place a marker" tap (mode `create`)
 	 * or from clicking an existing marker (mode `view`). Matches B5's real
 	 * semantics — private by default, explicit share-by-email with a peer,
 	 * owner-only edit/delete/share/unshare — not the fixture-era
@@ -210,7 +210,7 @@
 
 	/* This component is mounted from the piece player route, which (unlike
 	   most of the app) doesn't import `$lib/styles/shell.css` — it has its
-	   own bespoke player-shell styling instead, same as `ScoreView.svelte`.
+	   own bespoke player-shell styling instead, same as `EngineScoreView.svelte`.
 	   These mirror shell.css's own `.btn`/`.card-eyebrow` design (tokens,
 	   sizing) rather than assume it's loaded. */
 	.card-eyebrow {

@@ -1,4 +1,4 @@
-"""`ParsedMIDI` -> MusicXML, for OSMD to render.
+"""`ParsedMIDI` -> MusicXML, for the web score view to render.
 
 Ported from the iOS app's `MusicXMLConverter.swift` (root `plan.md` M4) —
 same fixed-grid quantization approach, same tie/measure-splitting logic,
