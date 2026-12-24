@@ -6,6 +6,7 @@
 // One of these serves a whole piece, including one engraved as several
 // sections (`AdaptiveScoreView`), so there is one toolbar and one undo stack.
 
+import { untrack } from 'svelte';
 import { createPdfMarkupController, type PdfMarkupControllerDeps } from '$lib/components/pdf/pdfMarkup.svelte';
 import {
 	encodePoint,
@@ -67,11 +68,13 @@ export function createScoreMarkup(deps: Deps) {
 		get canMarkup() {
 			return deps.canMarkup();
 		},
+		// Called from the layers' effects, which must not re-run on their own
+		// (or each other's) report.
 		setSection(index: number, section: Section): void {
-			sections = { ...sections, [index]: section };
+			sections = { ...untrack(() => sections), [index]: section };
 		},
 		removeSection(index: number): void {
-			const { [index]: _gone, ...rest } = sections;
+			const { [index]: _gone, ...rest } = untrack(() => sections);
 			sections = rest;
 		}
 	};

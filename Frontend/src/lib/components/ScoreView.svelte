@@ -837,6 +837,8 @@
 	/* The box OSMD's cursors and the markup layer are positioned in. */
 	.score-content {
 		position: relative;
+		/* Keeps the layer's z-index in here, below the zoom controls. */
+		isolation: isolate;
 	}
 
 	.score-container :global(svg:not(.markup-layer)) {

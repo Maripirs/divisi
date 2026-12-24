@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { type DisplayMode, type VisualState } from '$lib/midi/types';
 	import { THEME_PALETTES, highlightedMutedInk, type ResolvedTheme } from '$lib/theme';
 	import { pinchZoom } from '$lib/actions/pinchZoom';
@@ -611,7 +611,11 @@
 			zoomTimer = undefined;
 			if (!view || destroyed) return;
 			appliedZoom = level;
-			view.setZoom(STAFF_SPACE_AT_ZOOM_1 * level);
+			// The engine measures where its canvas sits while relaying out, so
+			// the preview scale has to be off the element by then.
+			void tick().then(() => {
+				if (!destroyed && appliedZoom === level) view?.setZoom(STAFF_SPACE_AT_ZOOM_1 * level);
+			});
 		}, ZOOM_SETTLE_MS);
 	});
 
@@ -796,6 +800,8 @@
 	   `overflow` here: the engine casts systems off to this width, so there
 	   is nothing to scroll sideways. */
 	.score-container {
+		/* Keeps the canvas and overlays below the zoom controls. */
+		isolation: isolate;
 		position: relative;
 		width: 100%;
 		cursor: pointer;
