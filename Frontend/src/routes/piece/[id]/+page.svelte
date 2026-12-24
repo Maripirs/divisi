@@ -61,7 +61,7 @@
 	import type { NoteId, OnsetIndex, Score as EngineScore } from 'notation-engine';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
-	import { PIECE_NOTES_VISIBLE } from '$lib/features';
+	import { ANNOTATIONS_VISIBLE, PIECE_NOTES_VISIBLE } from '$lib/features';
 	import { listGuestGroupNotes, type PieceNote } from '$lib/api/pieceNotes';
 	import { listGroupCues } from '$lib/api/pieceMarkup';
 	import { createAnnotationController } from '$lib/player/annotations.svelte';
@@ -1775,7 +1775,7 @@
 								scoreTheme={$resolvedTheme}
 								positionWholeNotes={msPerWholeNote > 0 ? positionMs / msPerWholeNote : 0}
 								onNoteClick={handleNoteClick}
-								annotations={ann.annotations}
+								annotations={ANNOTATIONS_VISIBLE ? ann.annotations : []}
 								annotateMode={ann.annotateMode}
 								onAnnotationPlace={ann.openCreate}
 								onAnnotationMarkerClick={ann.openMarker}
@@ -1793,7 +1793,7 @@
 								scoreTheme={$resolvedTheme}
 								positionWholeNotes={msPerWholeNote > 0 ? positionMs / msPerWholeNote : 0}
 								onNoteClick={handleNoteClick}
-								annotations={ann.annotations}
+								annotations={ANNOTATIONS_VISIBLE ? ann.annotations : []}
 								annotateMode={ann.annotateMode && practiceMode === 'listen'}
 								onAnnotationPlace={ann.openCreate}
 								onAnnotationMarkerClick={ann.openMarker}
@@ -1980,7 +1980,7 @@
 							<path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
 						</svg>
 					</button>
-					{#if canAnnotate}
+					{#if canAnnotate && ANNOTATIONS_VISIBLE}
 						<!-- F4: toggles "tap a note to place a marker there" (see
 						     EngineScoreView's `annotateMode`), e.g. marking a breath.
 						     Only offered for a real Backend piece, logged in
