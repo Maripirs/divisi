@@ -1,3 +1,4 @@
+import { watchAudioRoute } from './routeWatch';
 import { wakeContext } from './wakeContext';
 import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from './tempo';
 import { get } from 'svelte/store';
@@ -179,6 +180,8 @@ export class MidiPlayer {
 	/** A `play()` still waiting for the audio to wake up. Whoever clears it
 	 * (`pause()` above all) calls that start off. */
 	private starting: { done: Promise<void> } | null = null;
+	private stopWatchingRoute: (() => void) | null = null;
+	private lostRoute = false;
 	// The tempo `msToTick` was built against — ticks in the loaded SMF are
 	// spaced for this tempo (see `playbackMidiBuilder.ts`), so it never
 	// changes after `load()` even while `currentTempoBPM` does live.
@@ -206,6 +209,35 @@ export class MidiPlayer {
 		this.synth = synth;
 		this.streamDestination = streamDestination;
 		this.audioEl = audioEl;
+		// Paused from outside the page (a call, unplugged headphones): the
+		// music must not run on unheard, or come back out loud by itself.
+		// `pause()` and a quick `play()` leave a late event behind, hence the
+		// look at how the element stands now.
+		audioEl?.addEventListener('pause', () => {
+			if (this.playing && audioEl.paused) this.pause();
+		});
+	}
+
+	/** True when the last playback stopped because the headphones went away. */
+	get headphonesLost(): boolean {
+		return this.lostRoute;
+	}
+
+	private watchRoute(): void {
+		this.stopWatchingRoute?.();
+		this.stopWatchingRoute = watchAudioRoute({
+			outputLatencyMs: () => this.outputLatencyMs,
+			onLost: () => {
+				if (!this.playing) return;
+				this.pause();
+				this.lostRoute = true;
+			}
+		});
+	}
+
+	private unwatchRoute(): void {
+		this.stopWatchingRoute?.();
+		this.stopWatchingRoute = null;
 	}
 
 	static async create(): Promise<MidiPlayer> {
@@ -330,6 +362,8 @@ export class MidiPlayer {
 		}
 		this.startContextTime = this.context.currentTime - this.pausedAtMs / 1000 / this.rate;
 		this.playing = true;
+		this.lostRoute = false;
+		this.watchRoute();
 	}
 
 	pause(): void {
@@ -339,6 +373,7 @@ export class MidiPlayer {
 			this.audioEl?.pause();
 		}
 		if (!this.playing) return;
+		this.unwatchRoute();
 		this.pausedAtMs = this.positionMs;
 		this.synth.stopPlayer();
 		this.audioEl?.pause();
@@ -348,6 +383,7 @@ export class MidiPlayer {
 	private stop(): void {
 		if (this.destroyed) return;
 		this.starting = null;
+		this.unwatchRoute();
 		this.synth.stopPlayer();
 		this.audioEl?.pause();
 		this.playing = false;
@@ -357,6 +393,7 @@ export class MidiPlayer {
 	destroy(): void {
 		if (this.destroyed) return;
 		this.starting = null;
+		this.unwatchRoute();
 		this.endPreviewNote();
 		this.cancelPreviewPause();
 		this.synth.stopPlayer();

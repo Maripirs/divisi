@@ -51,8 +51,8 @@ export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}, options: Mic
 		inputLatencyMs() {
 			return tracker?.inputLatencyMs ?? null;
 		},
-		live() {
-			return tracker?.live ?? true;
+		health() {
+			return tracker?.health ?? 'ok';
 		}
 	};
 }

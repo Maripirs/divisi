@@ -8,7 +8,7 @@ import type { SingAlongPlayer } from '../singAlong';
 import { CountInPlayer, countInBeats } from './countIn';
 import { buildGamePart, partChoices } from './gamePart';
 import { judge, multiplierFor, totalsOf, type Grade, type JudgedNote } from './gameScore';
-import { HeldMic, MIC_IDLE_MS } from './heldMic';
+import { HeldMic, MIC_IDLE_MS, REOPEN_EVERY_MS } from './heldMic';
 import { MicListener } from '../pitchMode';
 import type { PitchFrame } from '../pitchSession';
 import { placePitch, positionInKey, staffPosition } from './pitchTrail';
@@ -228,16 +228,16 @@ describe('held mic', () => {
 		const feeds: ((frame: PitchFrame) => void)[] = [];
 		const stop = vi.fn();
 		const lost = vi.fn();
-		let live = true;
+		let health: 'ok' | 'stalled' | 'ended' = 'ok';
 		const mic = new HeldMic(() => ({
 			start: (onFrame) => {
 				feeds.push(onFrame);
 				return new Promise<void>((resolve) => opened.push(resolve));
 			},
 			stop,
-			live: () => live
+			health: () => health
 		}), undefined, undefined, lost);
-		return { mic, opened, feeds, stop, lost, die: () => (live = false), frame: { timeMs: 1, frequency: 440, confidence: 1 } };
+		return { mic, opened, feeds, stop, lost, die: () => (health = 'ended'), stall: () => (health = 'stalled'), frame: { timeMs: 1, frequency: 440, confidence: 1 } };
 	};
 
 	it('keeps listening when paused and started again while the mic opens', async () => {
@@ -289,5 +289,25 @@ describe('held mic', () => {
 		feeds[0](frame);
 		expect(lost).toHaveBeenCalledTimes(1);
 		expect(stop).toHaveBeenCalledTimes(1);
+	});
+
+	it('swaps a silenced mic without ending the run', async () => {
+		const { mic, opened, feeds, stall, lost, frame } = slow();
+		const heard = vi.fn();
+		const started = mic.createTracker().start(heard);
+		opened[0]();
+		await started;
+		stall();
+		feeds[0](frame);
+		expect(feeds).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(REOPEN_EVERY_MS);
+		feeds[0](frame);
+		expect(feeds).toHaveLength(2);
+		opened[1]();
+		await vi.advanceTimersByTimeAsync(0);
+		feeds[1](frame);
+		expect(feeds).toHaveLength(2);
+		expect(heard).toHaveBeenCalledTimes(3);
+		expect(lost).not.toHaveBeenCalled();
 	});
 });

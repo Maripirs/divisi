@@ -7,6 +7,8 @@ import type { PitchTracker, PitchTrackerFactory } from '../pitchMode';
 import type { PitchFrame } from '../pitchSession';
 
 export const MIC_IDLE_MS = 20_000;
+/** A mic that stalls mid-run is reopened, but no more often than this. */
+export const REOPEN_EVERY_MS = 5_000;
 
 export class HeldMic {
 	readonly #create: PitchTrackerFactory;
@@ -20,6 +22,7 @@ export class HeldMic {
 	/** The run listening now. Only it may stop the listening: a start given up
 	 * while the mic was opening is cleaned up late, during the next run. */
 	#holder: object | null = null;
+	#openedAt = 0;
 
 	/** `onFrame` gets every frame while the mic is open, run or no run.
 	 * `onLost`: the mic was taken away during a run (headphones unplugged, a
@@ -42,7 +45,7 @@ export class HeldMic {
 		return {
 			start: async (onFrame) => {
 				clearTimeout(this.#idle);
-				if (this.#tracker?.live?.() === false) this.release();
+				if ((this.#tracker?.health?.() ?? 'ok') !== 'ok') this.release();
 				this.#holder = holder;
 				this.#listener = onFrame;
 				await this.#open();
@@ -58,6 +61,17 @@ export class HeldMic {
 		};
 	};
 
+	/** Swaps a silenced mic for a new one without ending the run, as after the
+	 * phone was locked. */
+	#reopen(): void {
+		const holder = this.#holder;
+		const listener = this.#listener;
+		this.release();
+		this.#holder = holder;
+		this.#listener = listener;
+		this.#open().catch(() => this.#onLost());
+	}
+
 	#open(): Promise<void> {
 		if (this.#opening) return this.#opening;
 		const tracker = this.#create();
@@ -66,7 +80,12 @@ export class HeldMic {
 			.start((frame) => {
 				this.#onFrame(frame);
 				this.#listener?.(frame);
-				if (this.#tracker !== tracker || tracker.live?.() !== false) return;
+				const health = this.#tracker === tracker ? (tracker.health?.() ?? 'ok') : 'ok';
+				if (health === 'ok') return;
+				if (health === 'stalled') {
+					if (this.#listener && performance.now() - this.#openedAt >= REOPEN_EVERY_MS) this.#reopen();
+					return;
+				}
 				// Taken away: the next run opens a new one.
 				const midRun = this.#listener !== null;
 				if (midRun) this.#onLost();
@@ -75,6 +94,7 @@ export class HeldMic {
 			.then(
 				() => {
 					if (this.#tracker !== tracker) return;
+					this.#openedAt = performance.now();
 					this.#onOpenChange(true);
 				},
 				(error) => {

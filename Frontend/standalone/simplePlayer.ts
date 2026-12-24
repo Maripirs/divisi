@@ -1,11 +1,14 @@
 // A small Web Audio stand-in for `MidiPlayer`: soft organ-like voices, no
-// soundfont or worklet, so the page is self-contained.
+// soundfont or worklet, so the page is self-contained. Like `MidiPlayer` it
+// sounds through an `<audio>` element, which is what keeps music going on a
+// minimized or locked phone.
 
 import { wakeContext } from '$lib/audio/wakeContext';
 import type { MixPart, ParsedMIDI } from '$lib/midi/types';
 import { midiToFrequency } from '$lib/audio/pitch/notes';
 
-const AHEAD_S = 0.6;
+/** Minimized, timers may come only once a second. */
+const AHEAD_S = 2.5;
 const EVERY_MS = 150;
 
 interface Sound {
@@ -30,6 +33,9 @@ export class SimplePlayer {
 	#next = 0;
 	#timer: ReturnType<typeof setInterval> | undefined;
 	#live = new Set<OscillatorNode>();
+	#element: HTMLAudioElement | null = null;
+	/** The page went out of sight since the audio context was made. */
+	#wasHidden = false;
 
 	constructor(parsed: ParsedMIDI) {
 		this.baseBPM = this.tempoBPM = parsed.tempoBPM;
@@ -38,7 +44,7 @@ export class SimplePlayer {
 			...parsed.notes.map((n) => ({ startMs: n.startMs, durationMs: n.durationMs, midi: n.pitch, part: n.partId })),
 			...parsed.backingNotes.map((n) => ({ startMs: n.startMs, durationMs: n.durationMs, midi: n.pitch, part: accompaniment }))
 		].sort((a, b) => a.startMs - b.startMs);
-		if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => document.hidden && this.#discard());
+		if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => (this.#wasHidden ||= document.hidden));
 		this.duration = this.#sounds.reduce((end, s) => Math.max(end, s.startMs + s.durationMs), 0);
 	}
 
@@ -65,10 +71,34 @@ export class SimplePlayer {
 			if (context === this.#audio?.context && context.state !== 'running') this.pause();
 		};
 		const out = context.createDynamicsCompressor();
-		out.connect(context.destination);
+		this.#wasHidden = typeof document !== 'undefined' && document.hidden;
+		out.connect(this.#output(context));
 		const wave = context.createPeriodicWave(new Float32Array([0, 1, 0.45, 0.3, 0.12, 0.08, 0.04]), new Float32Array(7));
 		this.#audio = { context, out, wave, parts: new Map() };
 		return this.#audio;
+	}
+
+	#output(context: AudioContext): AudioNode {
+		if (typeof document === 'undefined') return context.destination;
+		if (!this.#element) {
+			this.#element = document.createElement('audio');
+			this.#element.style.display = 'none';
+			this.#element.setAttribute('playsinline', '');
+			// Paused from outside: the lock screen, a call, unplugged headphones.
+			this.#element.onpause = () => this.pause();
+			document.body.appendChild(this.#element);
+		}
+		const bridge = context.createMediaStreamDestination();
+		this.#element.srcObject = bridge.stream;
+		return bridge;
+	}
+
+	/** Wakes the output. Inside a tap when it can be, as iOS asks. */
+	#wake(): AudioContext {
+		const { context } = this.#ensure();
+		if (this.#element?.paused) void this.#element.play().catch(() => {});
+		if (context.state !== 'running') void context.resume().catch(() => {});
+		return context;
 	}
 
 	/** Drops the audio context: the next sound makes a new one. iOS may not
@@ -81,7 +111,8 @@ export class SimplePlayer {
 	}
 
 	unlock(): void {
-		void this.#ensure().context.resume();
+		if (this.#wasHidden && !document.hidden && !this.isPlaying) this.#discard();
+		this.#wake();
 	}
 
 	async play(): Promise<void> {
@@ -96,12 +127,12 @@ export class SimplePlayer {
 	}
 
 	async #start(start: { done: Promise<void> }): Promise<void> {
-		let awake = await wakeContext(this.#ensure().context);
+		let awake = await wakeContext(this.#wake());
 		if (this.#starting !== start) return;
 		if (!awake) {
 			this.#discard();
 			this.#starting = start;
-			awake = await wakeContext(this.#ensure().context);
+			awake = await wakeContext(this.#wake());
 			if (this.#starting !== start || !awake) return;
 		}
 		const { context } = this.#ensure();
@@ -187,8 +218,8 @@ export class SimplePlayer {
 	}
 
 	previewNote(midi: number): void {
+		this.#wake();
 		const { context, out } = this.#ensure();
-		void context.resume();
 		this.#sound(midi, context.currentTime + 0.01, context.currentTime + 0.7, out, 0.22);
 	}
 

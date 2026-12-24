@@ -42,6 +42,8 @@
 		setPartVolume(part: MixPart, volume: number): void;
 		previewNote(midi: number): void;
 		click(accent: boolean): void;
+		/** The last playback stopped because the headphones went away. */
+		readonly headphonesLost?: boolean;
 	}
 
 	interface Props {
@@ -561,6 +563,11 @@
 		restWholes = Math.min(stage?.endWholes ?? 0, Math.max(runStart, player.positionMs / (part?.msPerWholeNote || 1)));
 		void wakeLock?.release().catch(() => {});
 		wakeLock = null;
+		// The player noticed the headphones going before this page did.
+		if (reason === 'paused' && player.headphonesLost) {
+			cutOff = 'headphones';
+			heldMic.release();
+		}
 		// However a run ends (the audio clock can jump when headphones are
 		// unplugged), the music stops with it: the button says play again.
 		player.pause();
@@ -582,6 +589,24 @@
 		}
 		showResults = true;
 	}
+
+	/** Play and pause on the lock screen. Set once, in sight: on iOS, changing
+	 * the metadata in the background has stopped background playback. */
+	$effect(() => {
+		if (!('mediaSession' in navigator)) return;
+		const session = navigator.mediaSession;
+		session.metadata = new MediaMetadata({ title });
+		// Out of sight a phone will not open the microphone again.
+		session.setActionHandler('play', () => {
+			if (!document.hidden || micOpen) void start();
+		});
+		session.setActionHandler('pause', pause);
+		return () => {
+			session.metadata = null;
+			session.setActionHandler('play', null);
+			session.setActionHandler('pause', null);
+		};
+	});
 
 	async function keepAwake() {
 		try {
@@ -690,10 +715,11 @@
 <svelte:window onkeydown={keydown} />
 <svelte:document
 	onvisibilitychange={() => {
+		// Minimized or locked, the music and the run go on; a microphone that
+		// nobody is singing into does not.
 		if (document.hidden) {
-			pause();
-			heldMic.release();
-		}
+			if (!running) heldMic.release();
+		} else if (running) void keepAwake();
 	}}
 />
 

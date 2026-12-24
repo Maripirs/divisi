@@ -14,6 +14,7 @@
 // defaults use the real browser APIs.
 
 import { detectPitch, yinLagRange, type YinOptions } from '$lib/audio/pitch/yin';
+import { cancelSteadyFrame, requestSteadyFrame } from './frameClock';
 import { nearestNote, DEFAULT_A4_HZ } from '$lib/audio/pitch/notes';
 
 /** One tracker reading. With no pitch (silence, noise) every pitch field is
@@ -85,6 +86,8 @@ export interface MicTrackerDeps {
 	/** Schedules the next frame; the callback gets a timestamp in ms. */
 	requestFrame(callback: (timeMs: number) => void): number;
 	cancelFrame(id: number): void;
+	/** Whether the page is out of sight, where a silenced mic is normal. */
+	hidden?(): boolean;
 }
 
 export interface MicTrackerOptions {
@@ -126,8 +129,9 @@ function browserDeps(): MicTrackerDeps {
 	return {
 		getUserMedia: (constraints) => navigator.mediaDevices.getUserMedia(constraints),
 		createAudioContext: () => new AudioContext() as unknown as MicAudioContext,
-		requestFrame: (callback) => requestAnimationFrame(callback),
-		cancelFrame: (id) => cancelAnimationFrame(id)
+		requestFrame: requestSteadyFrame,
+		cancelFrame: cancelSteadyFrame,
+		hidden: () => typeof document !== 'undefined' && document.hidden
 	};
 }
 
@@ -173,12 +177,12 @@ export class MicTracker {
 		return this.frameId !== null;
 	}
 
-	/** False once this mic will hear nothing more: its track has ended or is
-	 * muted by the system, or its audio context will not wake. */
-	get live(): boolean {
-		if (!this.stream) return true;
-		if (this.asleep || this.muted) return false;
-		return this.stream.getTracks().every((track) => track.readyState !== 'ended');
+	/** 'ended': the mic was taken away for good (headphones unplugged).
+	 * 'stalled': still there but silenced, by the system or by an audio context
+	 * that will not wake; a fresh one should work. */
+	get health(): 'ok' | 'stalled' | 'ended' {
+		if (this.stream?.getTracks().some((track) => track.readyState === 'ended')) return 'ended';
+		return this.asleep || this.muted ? 'stalled' : 'ok';
 	}
 
 	/** How late a reading reports the sound it heard, in ms: the mic track's
@@ -254,11 +258,12 @@ export class MicTracker {
 
 	private readonly tick = (timeMs: number): void => {
 		if (!this.analyser || !this.samples || !this.context) return;
-		if (this.stream?.getTracks().some((track) => track.muted)) this.mutedSinceMs ??= timeMs;
+		const hidden = this.deps.hidden?.() ?? false;
+		if (!hidden && this.stream?.getTracks().some((track) => track.muted)) this.mutedSinceMs ??= timeMs;
 		else this.mutedSinceMs = null;
 		this.muted = this.mutedSinceMs !== null && timeMs - this.mutedSinceMs >= MUTED_MS;
 		const { state } = this.context;
-		if (state === undefined || state === 'running') this.asleepSinceMs = null;
+		if (hidden || state === undefined || state === 'running') this.asleepSinceMs = null;
 		else this.asleepSinceMs ??= timeMs;
 		this.asleep = this.asleepSinceMs !== null && timeMs - this.asleepSinceMs >= ASLEEP_MS;
 		if (state !== undefined && state !== 'running' && timeMs - this.lastResumeMs >= RESUME_EVERY_MS) {

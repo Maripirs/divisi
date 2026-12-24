@@ -1500,8 +1500,15 @@
 	function setupMediaSession() {
 		if (!('mediaSession' in navigator) || !piece) return;
 		navigator.mediaSession.metadata = new MediaMetadata({ title: piece.title, artist: piece.composer });
-		navigator.mediaSession.setActionHandler('play', () => void togglePlay());
-		navigator.mediaSession.setActionHandler('pause', () => void togglePlay());
+		// Not plain toggles: the phone may ask for a pause the player has already
+		// made on its own (headphones gone), which must not start it again.
+		const playing = () => (audioSource === 'reference' ? referencePlayer : player)?.isPlaying ?? false;
+		navigator.mediaSession.setActionHandler('play', () => {
+			if (!playing()) void togglePlay();
+		});
+		navigator.mediaSession.setActionHandler('pause', () => {
+			if (playing()) void togglePlay();
+		});
 		void applyMediaSessionArtwork();
 	}
 

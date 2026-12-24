@@ -20,9 +20,9 @@ export interface PitchTracker {
 	 * detection window), or null when it cannot tell. Optional: sing-along
 	 * falls back to a constant (see `estimateLatencyMs`). */
 	inputLatencyMs?(): number | null;
-	/** False once the phone or browser has taken the started mic away, so it
-	 * will hear nothing more. Optional: assumed live. */
-	live?(): boolean;
+	/** Whether the started mic still hears: 'ended' once it is gone for good,
+	 * 'stalled' when it is there but silenced. Optional: assumed 'ok'. */
+	health?(): 'ok' | 'stalled' | 'ended';
 }
 
 export type PitchTrackerFactory = () => PitchTracker;
