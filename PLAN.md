@@ -90,7 +90,7 @@ branch, not on `main`.
 
 ### Practice modes [ ]
 
-Scoped 2026-11-12. Slices 3, 4, 5, 7 done; engine path committed (e9bb335). Adds Step mode (note by note) and Pitch
+Scoped 2026-11-12. Slices 2, 3, 4, 5, 7 done; engine is the only renderer (52e1326). Adds Step mode (note by note) and Pitch
 mode (microphone, "wait for pitch") beside today's Listen mode, on the
 notation-engine score view (vendored at `Frontend/vendor/notation-engine`
 via `npm run sync:engine`; source repo `~/projects/notation-engine`).
@@ -100,8 +100,11 @@ Listen mode already drives the engine cursor from the app's own player.
 - Step and Pitch mode walk measures in **written order**, matching Listen
   mode, whose audio does not expand repeats. Repeats across all three
   modes are a later, separate slice (see Backlog).
-- The engine becomes the **default renderer** before the practice modes
-  ship (Slice 2); OSMD stays reachable via `?renderer=osmd`.
+- ~~The engine becomes the **default renderer** before the practice modes
+  ship (Slice 2); OSMD stays reachable via `?renderer=osmd`.~~ Superseded
+  (human, 2026-12-24): the engine is the **only** renderer. OSMD, the
+  `?renderer=` switch and `RenderSourceBadge` are removed; old
+  `?renderer=` params are ignored.
 - The step-sequence builder is built in **Divisi first** and moved into
   notation-engine once Step and Pitch mode have settled its shape.
 - Pitch mode is one part at a time (monophonic detection, no chords).
@@ -114,7 +117,7 @@ Listen mode already drives the engine cursor from the app's own player.
   builder. The YIN detector is not notation-specific and stays in Divisi.
 
 **Acceptance criteria (whole milestone):**
-- [ ] Engine is the default score renderer, OSMD reachable via `?renderer=osmd`
+- [x] Engine is the only score renderer (OSMD removed, 52e1326)
 - [ ] Step mode steps a chosen part (or all parts) onset by onset on real
       pieces, with touch buttons and arrow keys, playing each step
 - [ ] Pitch mode advances on a held, in-tune sung note and shows how far
@@ -144,11 +147,15 @@ Listen mode already drives the engine cursor from the app's own player.
       background audio). Acceptance: diagnosis confirmed by the human's
       `__divisiAudio.direct()` test, fix in, tuner stays in tune after
       long use. Gate for Slice 2.
-- [ ] **Slice 2: Engine as the default renderer.** Flip the default in
-      `scoreRendererFromUrl`, with `?renderer=osmd` as the fallback; the
-      `RenderSourceBadge` still shows whenever a `renderer` param is
-      present. Acceptance: tests for the flag, and the human renderer
-      checks below pass first.
+- [x] **Slice 2: Engine is the only renderer, OSMD removed.** Done
+      52e1326. `EngineScoreView` draws every score (piece page, review
+      page, perform view, `AdaptiveScoreView` sections); deleted
+      `ScoreView.svelte`, `score/osmd.ts`, `osmdNotePitch`,
+      `scoreTreatments`, `scoreRenderer.ts`, `RenderSourceBadge` and the
+      `opensheetmusicdisplay` dependency. Step and Pitch mode now show on
+      the plain piece page. `e2e/step-mode.spec.ts` checks an old
+      `?renderer=osmd` link still opens the engine view. Decided by the
+      human before the renderer checks below, which still stand.
 - [x] **Slice 3: Step sequence (pure).** Done 5a21a86 (`src/lib/practice/stepSequence.ts`). From the engine `Score`, a part
       filter (staves) and written order: the list of steps, each with its
       onset (whole notes), note ids and MIDI pitches. Rests skipped by
@@ -215,15 +222,15 @@ Listen mode already drives the engine cursor from the app's own player.
 **Tasks (Human):**
 - [ ] Slice 1: when the tuner reads flat, run `__divisiAudio.direct()` in
       the dev-server tab and tap C4 again (back to 261 = the bridge).
-- [ ] Before Slice 2: the M8 renderer checks on the engine view (dark
-      theme, touch pinch, iOS Safari, long scores like der_abend), then
-      decide to flip the default.
+- [ ] Renderer checks on the piece page, now that the engine is the only
+      renderer: dark theme, touch pinch, iOS Safari, long scores like
+      der_abend, the review page's measure picker.
 - [x] notation-engine: add `renderer.setNoteColors` (per-note ink), then
       `npm run sync:engine` in Divisi. Already in the vendored 0.3.0
       (`render/renderer.d.ts`); found 2026-12-18. Divisi doesn't call it yet.
 - [ ] notation-engine, after Slice 8: adopt the step-sequence builder as a
       public engine helper.
-- [ ] Step mode device check (`?renderer=engine`): iOS Safari audio on
+- [ ] Step mode device check on the piece page: iOS Safari audio on
       first tap, own-vs-other-parts volume, phone layout of the practice
       bar, scroll-follow on Der Abend, default part pick.
 - [ ] Slice 6 manual mic check: on localhost, start a `MicTracker` from a
@@ -505,6 +512,9 @@ already, 2026-08-31).
 Revisit by merging (or restarting UI work from) `omr-editor`, not by
 redesigning from scratch — the design (correction-only editor on an OSMD
 render, MusicXML-DOM as the editable model) was already spiked and proven.
+Note (2026-12-24): `main` no longer ships OSMD at all (52e1326), so merging
+the editor means either porting `EditorScoreView` to notation-engine or
+re-adding `opensheetmusicdisplay` for the editor alone.
 
 ## Backlog
 
@@ -556,10 +566,9 @@ render, MusicXML-DOM as the editable model) was already spiked and proven.
 - Preserve fully independent polyphonic notation in player-generated
   MusicXML (same-onset notes render as chords; true overlapping
   independent rhythms on one staff need a multi-voice representation).
-- Shared OSMD-view code between `ScoreView` and `EditorScoreView`
-  (cursor-stepping algo, `osmdOptions()`, follow-scroll, zoom controls,
-  theme CSS block are duplicated) — extraction deferred, needs a
-  click-through of both the player and the editor right after.
+- ~~Shared OSMD-view code between `ScoreView` and `EditorScoreView`~~
+  Moot on `main`: `ScoreView` (OSMD) was removed 2026-12-24, so only the
+  `omr-editor` branch still has an OSMD view (see the parked section).
 - Live tempo control for a hypothetical stems-backed player path — a real
   time-stretching problem, not a rate multiplier, and moot unless the
   server-rendered stems pipeline ever actually gets wired up.
