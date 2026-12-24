@@ -51,7 +51,7 @@ branch, not on `main`.
   (`POST /groups/{id}/season-reset`: typed-name confirm, one transaction,
   deletes homework, carpool, weekly notes, responsibility dates/signups,
   team signups; optionally archives every piece; keeps schedules, roles,
-  teams, and the standing carpool board). Not yet deployed.
+  teams, and the standing carpool board). Deployed 2026-12-23.
 - **Set lists, performance view, drawing on the score** (2026-12-23,
   migration `b2e7d4f9a1c6`): admins keep several named, ordered set lists on
   the Tracks tab. `/perform/[id]` shows one full screen, piece to piece, on
@@ -61,8 +61,8 @@ branch, not on `main`.
   (`components/score/scoreGeometry.ts`), so they follow the music when it
   reflows. Markup is saved on the device first and synced behind that; a set
   list can be saved for offline use (`src/service-worker.ts`,
-  `lib/offline`). Signed-in members only, no guest route. Not yet deployed;
-  the backend has to go first.
+  `lib/offline`). Signed-in members only, no guest route. Deployed
+  2026-12-23.
 - **iOS app**: paused 2026-08-27, code removed from `main` 2026-09-14 (see
   the `pre-cleanup-audit-20260914` tag to recover it). Portability
   constraint (keep pure-algorithm logic free of platform types) stands if
@@ -232,6 +232,12 @@ Listen mode already drives the engine cursor from the app's own player.
 - [ ] Sing-test Step and Pitch mode on a laptop, a phone, and iOS Safari.
 
 ### Sing game [ ] (built 2026-12-23)
+
+**Status (2026-12-24):** on `main` (through 4c6200e), not yet deployed. Next:
+push (no backend change, no migration), `npm run build && npx wrangler
+deploy`, then the human sing-tests under **Left** below. Unchecked: the dock's
+Sing along chip on a narrow phone, and whether echo cancellation turns quiet
+phone mics down too far for the lower silence level.
 
 Pitch practice as a game on its own page, `/piece/[id]/sing` (microphone
 button in the piece page's top bar, and Sing along in Pitch mode, which opens
