@@ -1209,8 +1209,10 @@ export function createPdfMarkupController(deps: PdfMarkupControllerDeps) {
 		get fingerDraws() {
 			return fingerDraws;
 		},
-		get onScore() {
-			return !!deps.scoreSurface;
+		/** The near-black pen would vanish on the score's dark theme, so there it
+		 * takes the theme's own ink. A PDF page is always white. */
+		inkFor(color: string): string {
+			return deps.scoreSurface && color === '#111827' ? 'var(--text)' : color;
 		},
 		get markupError() {
 			return markupError;

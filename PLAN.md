@@ -52,6 +52,17 @@ branch, not on `main`.
   deletes homework, carpool, weekly notes, responsibility dates/signups,
   team signups; optionally archives every piece; keeps schedules, roles,
   teams, and the standing carpool board). Not yet deployed.
+- **Set lists, performance view, drawing on the score** (2026-12-23,
+  migration `b2e7d4f9a1c6`): admins keep several named, ordered set lists on
+  the Tracks tab. `/perform/[id]` shows one full screen, piece to piece, on
+  the PDF or the engraved score, turned by tap, swipe or foot pedal
+  (`Frontend/src/lib/perform`). The markup pen now draws on the engraved
+  score too: marks are anchored to a measure and staff
+  (`components/score/scoreGeometry.ts`), so they follow the music when it
+  reflows. Markup is saved on the device first and synced behind that; a set
+  list can be saved for offline use (`src/service-worker.ts`,
+  `lib/offline`). Signed-in members only, no guest route. Not yet deployed;
+  the backend has to go first.
 - **iOS app**: paused 2026-08-27, code removed from `main` 2026-09-14 (see
   the `pre-cleanup-audit-20260914` tag to recover it). Portability
   constraint (keep pure-algorithm logic free of platform types) stands if
@@ -390,6 +401,7 @@ real browser/touchscreen/device pass — not further Claude-side building.
   Still needs a live-site confirm pass.
 - [ ] **Real backend-hosted piece playback**: member and guest, including password-protected groups — sounds/looks right end to end.
 - [ ] **PDF markup**: pen/stamp/eraser/undo, the annotation-mode on/off toggle, and the "My mix" vs. reference-recording audio-source picker — real touchscreen/browser confirm.
+- [ ] **Performance view + drawing on the score** (needs a deploy first): on a real iPad with an Apple Pencil (palm resting, finger scrolling, typing with the text tool), a Bluetooth page-turn pedal, and a set list saved for offline then opened in airplane mode. So far only checked in emulated Chromium.
 - [ ] **Piece Notes panel**: director + personal notes on both the player and the Rehearsal Tracks card, as admin and as plain member.
 - [ ] **Group markup + cue points**: group markup layer toggles + admin draw-target switch, and PDF cue points (place/tap-to-jump/edit, visible to guests) — real touchscreen pass.
 - [ ] **Local profile / guest reconnect**: guest name-match reconnect — a real phone / second physical browser pass (already Playwright-verified functionally).
@@ -422,14 +434,6 @@ redesigning from scratch — the design (correction-only editor on an OSMD
 render, MusicXML-DOM as the editable model) was already spiked and proven.
 
 ## Backlog
-
-- Rehearsal / performance view (mainly iPad): an admin-ordered set list
-  ("repertoire") for the group, shown as a distraction-free, full-screen
-  score view that steps piece to piece in that order. Each singer sees
-  their own drawn markup on each piece. Open questions: one repertoire per
-  group or several named ones (e.g. per concert), page-turn gestures or
-  foot pedal, whether audio/play-along is available or score-only, and
-  offline caching for venues with bad wifi.
 
 - Repeats: Listen mode's audio plays measures in written order (no repeat
   or ending expansion), so Step and Pitch mode do too. A later slice should

@@ -496,6 +496,12 @@
 		-webkit-user-select: none;
 	}
 
+	/* Safari won't let a field inside that be typed in otherwise. */
+	.perform :global(input) {
+		user-select: text;
+		-webkit-user-select: text;
+	}
+
 	.message {
 		height: 100%;
 		display: flex;

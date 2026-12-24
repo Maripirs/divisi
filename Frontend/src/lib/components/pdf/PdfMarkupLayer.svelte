@@ -62,9 +62,7 @@
 		].join('; ');
 	}
 
-	/** The near-black pen would vanish on the score's dark theme, so there it
-	 * takes the theme's own ink. A PDF page is always white. */
-	const inkFor = (color: string) => (markup.onScore && color === '#111827' ? 'var(--text)' : color);
+	const inkFor = $derived(markup.inkFor);
 
 	/** A group-layer mark the caller can't edit right now: render it in the
 	 * muted / dashed "director" treatment (mirrors F20's PieceNotesPanel). */

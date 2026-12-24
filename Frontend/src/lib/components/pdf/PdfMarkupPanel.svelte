@@ -160,7 +160,7 @@
 				<button
 					class="color-swatch"
 					class:active={penColor === color}
-					style:background={color}
+					style:background={markup.inkFor(color)}
 					onclick={() => markup.setPenColor(color)}
 					aria-label={color}
 				></button>
