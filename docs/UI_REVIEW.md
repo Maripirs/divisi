@@ -27,7 +27,13 @@ different screens. Dark mode is in good shape. Most fixes are small or medium.
 
 ## Proposals, ranked by impact vs effort
 
-Status: none started. Suggested first: 1 and 2.
+Status: 1 and 2 done (2026-12-24). Names: Homework, Pieces, About, Score |
+PDF, Mix in every mode. Piece page: sliders icon for Practice Setup, Review &
+edit moved to an admin row at the bottom of Practice Setup, pen z-index fixed.
+Open from 2: Sing's own sliders button opens Sing settings (loop, count-in,
+strictness, mic test), not Practice Setup, so it stays until those settings
+get another home; it now shares the top bar's glyph. Next: 4 (shared `ui/`
+primitives).
 
 ### 1. One name per concept (S, best ratio)
 

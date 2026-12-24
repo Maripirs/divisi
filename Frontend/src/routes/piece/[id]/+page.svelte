@@ -1577,25 +1577,6 @@
 				{/if}
 			</div>
 
-			{#if isOwningGroupAdmin && hasPlayer && hasPdfPane}
-				<!-- Review & AI-edit page is only ever reachable for a piece
-				     with both a music file and a PDF (see that route's own
-				     load guard) -- gating on the same `hasPlayer`/`hasPdfPane`
-				     this page already derives from `piece` keeps this button
-				     from ever linking somewhere that 400s. -->
-				<a
-					class="icon-btn"
-					href={lh(`/piece/${data.id}/review`)}
-					aria-label={m.review_page_title()}
-					title={m.review_page_title()}
-				>
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-						<path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-					</svg>
-				</a>
-			{/if}
-
 			<button
 				class="icon-btn"
 				disabled={
@@ -1606,9 +1587,15 @@
 				}
 				onclick={() => (menuOpen = true)}
 				aria-label={m.piece_open_practice_setup()}
+				title={m.piece_practice_setup()}
 			>
+				<!-- Sliders, not a hamburger: this opens the piece's settings,
+				     not navigation. -->
 				<svg viewBox="0 0 24 24" aria-hidden="true">
-					<path d="M4 7h16M4 12h16M4 17h16" />
+					<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
+					<circle cx="16" cy="6" r="2" />
+					<circle cx="10" cy="12" r="2" />
+					<circle cx="18" cy="18" r="2" />
 				</svg>
 			</button>
 		</header>
@@ -2257,6 +2244,14 @@
 					{/if}
 				</section>
 				{/if}
+				{#if isOwningGroupAdmin && hasPlayer && hasPdfPane}
+					<!-- Review & AI-edit page is only ever reachable for a piece
+					     with both a music file and a PDF (see that route's own
+					     load guard) -- gating on the same `hasPlayer`/`hasPdfPane`
+					     this page already derives from `piece` keeps this link
+					     from ever going somewhere that 400s. -->
+					<a class="menu-link" href={lh(`/piece/${data.id}/review`)}>{m.piece_review_and_edit_score()}</a>
+				{/if}
 				</div>
 			</aside>
 		{/if}
@@ -2473,8 +2468,12 @@
 		flex-direction: column;
 	}
 
+	/* `isolation` keeps the score's own layers (the pen's corner panel at
+	   z-index 4, the markup layer, the zoom pill) in here, under the
+	   Practice Setup backdrop and drawer instead of painting over them. */
 	.score-stage {
 		position: relative;
+		isolation: isolate;
 		flex: 1 1 auto;
 		min-height: 0;
 		display: flex;
@@ -2980,6 +2979,37 @@
 		color: var(--text);
 		font-size: 1.0625rem;
 		font-weight: 800;
+	}
+
+	/* Same button-shaped row with a trailing chevron as shell's
+	   `.list-row-link`, which this page doesn't load. */
+	.menu-link {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		min-height: 2.75rem;
+		padding: 0.65rem 0.9rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface-2);
+		color: var(--text);
+		text-decoration: none;
+	}
+
+	.menu-link::after {
+		content: '';
+		flex: 0 0 auto;
+		width: 7px;
+		height: 7px;
+		border-top: 2px solid currentColor;
+		border-right: 2px solid currentColor;
+		transform: rotate(45deg);
+		opacity: 0.6;
+	}
+
+	.menu-link:hover {
+		border-color: var(--accent);
 	}
 
 	.menu-section h3 {

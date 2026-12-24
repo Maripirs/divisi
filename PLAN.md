@@ -113,10 +113,12 @@ branch, not on `main`.
 
 Full review with ranked proposals, a design-system table and quick wins in
 `docs/UI_REVIEW.md` (screenshots kept locally, gitignored, in
-`docs/ui-review/`). Nothing started. Suggested first: proposal 1 (one name per
-concept: admin mode never renames tabs) and 2 (piece page icons: sliders for
-Practice Setup, one pencil only, pen z-index bug). Then shared `ui/`
-primitives (Segmented, IconButton, TabStrip) before the dock and group header.
+`docs/ui-review/`). Done: proposal 1 (one name per concept: Homework,
+Pieces, About, Score | PDF, Mix; admin mode never renames tabs) and 2 (sliders
+icon for Practice Setup, Review & edit as an admin row in that drawer, pen
+z-index bug). Open: Sing settings still has its own sliders button (it is a
+different drawer, see the review). Next: shared `ui/` primitives (Segmented,
+IconButton, TabStrip) before the dock and group header.
 
 ### Practice modes [ ]
 
