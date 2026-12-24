@@ -297,6 +297,11 @@
 		return markup.annotationMode;
 	}
 
+	/** Takes the pen out, or puts it away: the top bar's Draw button. */
+	export function toggleDrawing(): void {
+		markup.toggleAnnotationMode();
+	}
+
 	$effect(() => {
 		if (!active && untrack(() => markup.annotationMode)) untrack(() => markup.toggleAnnotationMode());
 	});

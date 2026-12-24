@@ -421,6 +421,13 @@
 						{/each}
 					</div>
 				{/if}
+				<!-- The pen's own corner button is easy to miss; this is the
+				     labelled way in. The bar steps aside while drawing, and the
+				     pen's toolbar puts it away again. -->
+				<button type="button" class="draw" onclick={() => view?.toggleDrawing()}>
+					<span aria-hidden="true">✎</span>
+					{m.perform_draw()}
+				</button>
 				<div class="zoom">
 					<button type="button" class="tool" disabled={zoom <= MIN_ZOOM} onclick={() => zoomBy(-0.1)} aria-label={m.zoom_out()}>−</button>
 					<button type="button" class="tool" disabled={zoom >= MAX_ZOOM} onclick={() => zoomBy(0.1)} aria-label={m.zoom_in()}>+</button>
@@ -482,6 +489,9 @@
 		{#if chrome || view?.isDrawing()}
 			<!-- The pen takes over the taps, so turning needs buttons then. -->
 			<nav>
+				{#if view?.isDrawing()}
+					<button type="button" class="done-drawing" onclick={() => view?.toggleDrawing()}>{m.perform_done_drawing()}</button>
+				{/if}
 				<button type="button" class="tool" onclick={() => turn(-1, true)} aria-label={m.perform_previous()}>‹</button>
 				<span aria-label={m.perform_page_of(position)}>{position.pages > 0 ? `${position.page} / ${position.pages}` : '…'}</span>
 				<button type="button" class="tool" onclick={() => turn(1, true)} aria-label={m.perform_next()}>›</button>
@@ -596,6 +606,39 @@
 	.tool:disabled {
 		opacity: 0.35;
 		cursor: default;
+	}
+
+	.draw {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		min-height: 2.1rem;
+		padding: 0 0.9rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-full);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		font-size: 0.875rem;
+		cursor: pointer;
+	}
+
+	.done-drawing {
+		min-height: 2.1rem;
+		margin-left: 0.3rem;
+		padding: 0 0.9rem;
+		border: 0;
+		border-radius: var(--radius-full);
+		background: var(--accent);
+		color: var(--accent-contrast);
+		font: inherit;
+		font-size: 0.875rem;
+		cursor: pointer;
+	}
+
+	.draw:hover {
+		background: var(--surface-2);
 	}
 
 	.segmented {

@@ -106,6 +106,15 @@ test('the on-screen arrows turn the page and keep the controls up', async ({ pag
 	expect(stage.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
 });
 
+test('the top bar has a labelled way into the pen, and back out', async ({ page }) => {
+	await openSetList(page);
+	await page.getByRole('button', { name: 'Draw', exact: true }).click();
+	await expect(page.locator('.perform header')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Done drawing' }).click();
+	await expect(page.getByRole('button', { name: 'Done drawing' })).toHaveCount(0);
+	await expect(page.locator('.perform header')).toHaveCount(1);
+});
+
 test('a tap while a piece is still loading does not skip it', async ({ page }) => {
 	await openSetList(page);
 	let arrive = () => {};
