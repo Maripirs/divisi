@@ -139,27 +139,71 @@ export interface NicknameGateData {
 
 type GroupLinkTarget = { id: string; nickname?: string | null };
 
+/** `base` plus `query` (`?view=admin`, or `''`), joined with `&` when
+ * `base` already has a query string of its own. */
+function withQuery(base: string, query: string): string {
+	if (!query) return base;
+	return base.includes('?') ? `${base}&${query.replace(/^\?/, '')}` : `${base}${query}`;
+}
+
 /** A group's own page: `/sfcc` when it has a nickname, else the old
- * `/groups/{id}` (which keeps working forever). Unlocalized: wrap in `lh`. */
-export function groupHref(group: GroupLinkTarget): string {
-	return group.nickname ? `/${group.nickname}` : `/groups/${group.id}`;
+ * `/groups/{id}` (which keeps working forever). `query` (`?view=admin`)
+ * is appended either way. Unlocalized: wrap in `lh`. */
+export function groupHref(group: GroupLinkTarget, query = ''): string {
+	return withQuery(group.nickname ? `/${group.nickname}` : `/groups/${group.id}`, query);
 }
 
-/** A group page tab: `/sfcc/carpool`, or `/groups/{id}?tab=carpool`. */
-export function groupTabHref(group: GroupLinkTarget, tab: BuiltinTabKey): string {
-	return group.nickname ? `/${group.nickname}/${segmentForMemberTab(tab)}` : `/groups/${group.id}?tab=${tab}`;
+/** A group page tab: `/sfcc/carpool`, or `/groups/{id}?tab=carpool`, with
+ * `query` (`?view=admin`) merged in either way. */
+export function groupTabHref(group: GroupLinkTarget, tab: BuiltinTabKey, query = ''): string {
+	const base = group.nickname ? `/${group.nickname}/${segmentForMemberTab(tab)}` : `/groups/${group.id}?tab=${tab}`;
+	return withQuery(base, query);
 }
 
-/** A piece: `/sfcc/der-abend` when its group has a nickname and the piece
- * a slug, else `/piece/{id}`. `query` (`?defaultTempo=...`) is appended
- * either way. */
+/** A piece, for a member or admin: `/sfcc/der-abend` when its group has a
+ * nickname and the piece a slug, else `/piece/{id}`. `query`
+ * (`?defaultTempo=...`) is appended either way. Pass a slug only where the
+ * viewer can actually open the piece at it: an archived piece's clean URL
+ * only resolves for admins, which the callers get for free by taking slugs
+ * from the viewer's own `/library/pieces` (members never receive archived
+ * entries there). */
 export function pieceHref(
 	piece: { piece_id: string; slug?: string | null },
 	group: { nickname?: string | null } | null | undefined,
 	query = ''
 ): string {
 	const base = group?.nickname && piece.slug ? `/${group.nickname}/${piece.slug}` : `/piece/${piece.piece_id}`;
-	return `${base}${query}`;
+	return withQuery(base, query);
+}
+
+/** The nickname a guest view may build clean links under, or `null` to
+ * keep the join-code links. Only a logged-out guest already viewing the
+ * group at its clean URL (`/sfcc`, `/sfcc/tracks`) qualifies: `reroute`
+ * only renders the guest view there after the Backend's `guest-resume`
+ * accepted this browser's guest cookie, which also means the group has a
+ * guest password. A guest on `/join/{code}` might be in a group with no
+ * guest password, whose clean URL only says "ask your director", so they
+ * keep `/piece/{id}?code=...`. A signed-in non-member is left out too:
+ * `reroute` never renders a piece in place for them (see
+ * `resolveCleanPath`), so a clean piece link would only bounce through
+ * the gate to the `?code=` URL anyway. `pathname` is de-localized. */
+export function guestCleanNickname(pathname: string, loggedIn: boolean): string | null {
+	if (loggedIn) return null;
+	return parseCleanPath(pathname)?.nickname.toLowerCase() ?? null;
+}
+
+/** A piece link in the guest view: `/sfcc/der-abend` when `nickname`
+ * (from `guestCleanNickname`) and the piece's slug are both there, else
+ * the join-code player link `/piece/{id}?code=...`. `query`
+ * (`?defaultTempo=...`) is merged in either way. */
+export function guestPieceHref(
+	piece: { piece_id: string; slug?: string | null },
+	joinCode: string,
+	nickname: string | null,
+	query = ''
+): string {
+	if (nickname && piece.slug) return withQuery(`/${nickname}/${piece.slug}`, query);
+	return withQuery(`/piece/${piece.piece_id}?code=${encodeURIComponent(joinCode)}`, query);
 }
 
 /** The address-bar URL for a member switching to `tab` on a nicknamed

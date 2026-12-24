@@ -189,6 +189,9 @@ class GuestPieceOut(BaseModel):
     title: str
     version_id: str
     distributed_at: datetime
+    # The clean URL short name (`/<nickname>/<slug>`), so a guest who is
+    # already on the group's clean URL can open the piece there too.
+    slug: str | None = None
     composer: str | None = None
     youtube_url: str | None = None
     default_tempo_bpm: int | None = None

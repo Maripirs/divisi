@@ -14,6 +14,9 @@ export interface GuestPiece {
 	title: string;
 	versionId: string;
 	distributedAt: string;
+	/** The clean URL short name (`/<nickname>/<slug>`); `null` from an
+	 * older Backend that doesn't send it yet. */
+	slug: string | null;
 	composer: string | null;
 	youtubeUrl: string | null;
 	/** Admin-set default playback tempo (BPM), same field the member
@@ -169,6 +172,7 @@ interface GuestPieceResponse {
 	title: string;
 	version_id: string;
 	distributed_at: string;
+	slug?: string | null;
 	composer: string | null;
 	youtube_url: string | null;
 	default_tempo_bpm: number | null;
@@ -314,6 +318,7 @@ export async function resolveJoinCode(code: string, { password, token, fetchFn =
 			title: p.title,
 			versionId: p.version_id,
 			distributedAt: p.distributed_at,
+			slug: p.slug ?? null,
 			composer: p.composer,
 			youtubeUrl: p.youtube_url,
 			defaultTempoBpm: p.default_tempo_bpm,

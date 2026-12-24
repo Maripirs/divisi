@@ -3,6 +3,7 @@ import { backendJson, BackendApiError } from '$lib/server/backend';
 import { selfJoinGroup } from '$lib/server/groupJoin';
 import { normalizeJoinCode } from '$lib/joinCode';
 import { lh } from '$lib/i18n';
+import { groupHref } from '$lib/cleanUrls';
 import type { GroupOut } from '$lib/server/backendTypes';
 import type { PageServerLoad } from './$types';
 
@@ -24,11 +25,11 @@ export const load: PageServerLoad = async ({ params, locals, fetch, url }) => {
 	const code = normalizeJoinCode(params.code);
 	if (code && code !== params.code) redirect(308, lh(`/join/${code}${url.search}`));
 	if (!locals.token) return {};
-	let groupId: string | null = null;
+	let group: Pick<GroupOut, 'id' | 'nickname'> | null = null;
 	try {
 		const groups = await backendJson<GroupOut[]>(locals.token, '/groups', undefined, fetch);
-		groupId = groups.find((g) => g.join_code === code)?.id ?? null;
-		if (!groupId) groupId = (await selfJoinGroup(locals.token, code, fetch))?.id ?? null;
+		group = groups.find((g) => g.join_code === code) ?? null;
+		if (!group) group = await selfJoinGroup(locals.token, code, fetch);
 	} catch (err) {
 		// An expired/invalid token here just means "treat as logged out" —
 		// the root layout load already handles clearing the cookie; this
@@ -40,6 +41,6 @@ export const load: PageServerLoad = async ({ params, locals, fetch, url }) => {
 	}
 	// Outside the try: `redirect()` throws, and keeping it out of the catch
 	// means it can never be mistaken for a Backend error.
-	if (groupId) redirect(303, lh(`/groups/${groupId}`));
+	if (group) redirect(303, lh(groupHref(group)));
 	return {};
 };

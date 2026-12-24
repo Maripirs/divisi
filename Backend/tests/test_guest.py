@@ -71,6 +71,7 @@ def test_resolve_join_code_lists_distributed_pieces_no_auth(client):
             "title": "Requiem",
             "version_id": version_id,
             "distributed_at": body["pieces"][0]["distributed_at"],
+            "slug": "requiem",
             "composer": None,
             "youtube_url": None,
             "default_tempo_bpm": None,

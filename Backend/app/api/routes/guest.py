@@ -353,6 +353,7 @@ def resolve_join_code(
                 title=piece.title,
                 version_id=version.id,
                 distributed_at=distribution.distributed_at,
+                slug=piece.slug,
                 composer=piece.composer,
                 youtube_url=piece.youtube_url,
                 default_tempo_bpm=piece.default_tempo_bpm,

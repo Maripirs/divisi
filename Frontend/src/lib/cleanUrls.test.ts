@@ -6,6 +6,8 @@ import {
 	cleanTabUrl,
 	groupHref,
 	groupTabHref,
+	guestCleanNickname,
+	guestPieceHref,
 	guestTabForSegment,
 	guestTabFromPath,
 	isNicknameShaped,
@@ -129,6 +131,30 @@ describe('link builders', () => {
 		expect(pieceHref({ piece_id: 'p1', slug: null }, named)).toBe('/piece/p1');
 		expect(pieceHref({ piece_id: 'p1', slug: 'der-abend' }, plain)).toBe('/piece/p1');
 		expect(pieceHref({ piece_id: 'p1' }, undefined, '?x=1')).toBe('/piece/p1?x=1');
+	});
+
+	it('merges an extra query into either form of group link', () => {
+		expect(groupHref(named, '?view=admin')).toBe('/sfcc?view=admin');
+		expect(groupHref(plain, '?view=admin')).toBe('/groups/g1?view=admin');
+		expect(groupTabHref(named, 'tracks', '?view=admin')).toBe('/sfcc/tracks?view=admin');
+		expect(groupTabHref(plain, 'tracks', '?view=admin')).toBe('/groups/g1?tab=tracks&view=admin');
+		expect(groupTabHref(plain, 'tracks', '')).toBe('/groups/g1?tab=tracks');
+	});
+
+	it('guest clean links only for a logged-out guest already on the clean URL', () => {
+		expect(guestCleanNickname('/SFCC', false)).toBe('sfcc');
+		expect(guestCleanNickname('/sfcc/tracks', false)).toBe('sfcc');
+		expect(guestCleanNickname('/join/ABCD2345', false)).toBeNull();
+		expect(guestCleanNickname('/sfcc', true)).toBeNull();
+	});
+
+	it('builds guest piece links: clean with a nickname and slug, else the join-code player', () => {
+		const piece = { piece_id: 'p1', slug: 'der-abend' };
+		expect(guestPieceHref(piece, 'ABCD2345', 'sfcc')).toBe('/sfcc/der-abend');
+		expect(guestPieceHref(piece, 'ABCD2345', 'sfcc', '?defaultTempo=90')).toBe('/sfcc/der-abend?defaultTempo=90');
+		expect(guestPieceHref(piece, 'ABCD2345', null, '?defaultTempo=90')).toBe('/piece/p1?code=ABCD2345&defaultTempo=90');
+		expect(guestPieceHref({ piece_id: 'p1', slug: null }, 'ABCD2345', 'sfcc')).toBe('/piece/p1?code=ABCD2345');
+		expect(guestPieceHref({ piece_id: 'p1' }, 'ABCD2345', null)).toBe('/piece/p1?code=ABCD2345');
 	});
 
 	it('builds the tab-switch address bar URL, keeping other params and dropping ?tab=', () => {

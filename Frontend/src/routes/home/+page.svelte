@@ -104,7 +104,7 @@
 						     reveal, a separate question from "can I jump into this
 						     piece". Sits just left of the chevron so the two
 						     trailing controls read as one cluster. -->
-						<a class="hw-play-btn" href={lh(`/piece/${hw.piece_id}`)} aria-label={m.home_start()}>
+						<a class="hw-play-btn" href={lh(hw.pieceHref ?? `/piece/${hw.piece_id}`)} aria-label={m.home_start()}>
 							<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
 								<path d="M8 5v14l11-7z" />
 							</svg>

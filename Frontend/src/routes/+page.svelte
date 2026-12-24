@@ -7,7 +7,7 @@
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
-	import { groupHref } from '$lib/cleanUrls';
+	import { groupHref, pieceHref } from '$lib/cleanUrls';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -65,13 +65,20 @@
 						: getPieceByTitle(p.title)
 				)
 				.filter((p) => p !== undefined)}
+			<!-- Clean `/<nickname>/<slug>` player links. Keyed by the Backend
+			     piece id, so a bundled fallback (its own fixture id) keeps
+			     `/piece/{id}`; archived pieces never reach this list. -->
+			{@const slugById = new Map(pieces.map((p) => [p.piece_id, p.slug ?? null]))}
 			<section class="library-section">
 				<div class="library-section-head">
 					<h2>{group.name}</h2>
 					<a class="section-link" href={lh(groupHref(group))}>{m.library_open_group()}</a>
 				</div>
 				{#if playable.length > 0}
-					<PieceLibrary pieces={playable} />
+					<PieceLibrary
+						pieces={playable}
+						hrefFor={(piece) => pieceHref({ piece_id: piece.id, slug: slugById.get(piece.id) }, group)}
+					/>
 				{:else}
 					<p class="empty-note">{m.library_no_tracks()}</p>
 				{/if}

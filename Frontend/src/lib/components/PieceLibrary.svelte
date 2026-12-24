@@ -6,12 +6,16 @@
 
 	interface Props {
 		pieces: PieceSummary[];
+		/** Unlocalized player link for a piece, when the caller has a better
+		 * one than `/piece/{id}` (a clean `/<nickname>/<slug>` URL, see
+		 * `$lib/cleanUrls.ts`'s `pieceHref`). */
+		hrefFor?: (piece: PieceSummary) => string;
 	}
 
-	let { pieces }: Props = $props();
+	let { pieces, hrefFor }: Props = $props();
 
-	function openPlayer(id: string) {
-		goto(lh(`/piece/${id}`));
+	function openPlayer(piece: PieceSummary) {
+		goto(lh(hrefFor ? hrefFor(piece) : `/piece/${piece.id}`));
 	}
 </script>
 
@@ -28,7 +32,7 @@
 			     redundant. -->
 			<button
 				class="piece-action piece-action--primary"
-				onclick={() => openPlayer(piece.id)}
+				onclick={() => openPlayer(piece)}
 				aria-label={m.join_open_player()}
 			>
 				<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

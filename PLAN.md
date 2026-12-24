@@ -74,9 +74,15 @@ branch, not on `main`.
   Guests need the group's guest password at the clean URL (no password: "ask
   your director", join code never revealed). Piece slugs set once at
   creation, stable on rename, tab names reserved. Old `/groups`, `/join`,
-  `/piece` links unchanged. Migration `b8e4d2a6c1f3`. Links still on old
-  URLs: Home homework play links, `PieceLibrary`, the piece page back link,
-  guest piece links (need `?code=`).
+  `/piece` links unchanged. Migration `b8e4d2a6c1f3`. In-app links go
+  through `groupHref`/`groupTabHref`/`pieceHref`/`guestPieceHref` in
+  `$lib/cleanUrls.ts` (Home, library, Tracks, Homework, review page,
+  new-homework, join-link redirect for members). Guest piece links are
+  clean only for a logged-out guest already on the group's clean URL
+  (unlocked password group); `/join/{code}` guests keep `?code=`. Still on
+  old URLs by design: the piece page's no-history back fallback (library
+  for members, `/join/{code}` for `?code=` guests), admin sub-pages
+  (`/groups/{id}/admin/...`), and the demo admin preview.
 - Piece Notes hidden from the UI (2026-12-18, b8204c5) behind
   `PIECE_NOTES_VISIBLE` in `Frontend/src/lib/features.ts`; code kept.
 

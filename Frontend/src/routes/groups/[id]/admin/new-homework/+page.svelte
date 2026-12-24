@@ -5,6 +5,7 @@
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { groupHref } from '$lib/cleanUrls';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -28,7 +29,7 @@
 
 <main class="shell">
 	<AppHeader title={m.new_homework_title()} />
-	<p class="crumbs"><a href={lh(`/groups/${data.group.id}?view=admin`)}>{data.group.name} / {m.new_homework_admin()}</a></p>
+	<p class="crumbs"><a href={lh(groupHref(data.group, '?view=admin'))}>{data.group.name} / {m.new_homework_admin()}</a></p>
 
 	{#if data.tracks.length === 0}
 		<p class="empty">{m.new_homework_no_tracks()}</p>
@@ -37,6 +38,8 @@
 			method="POST"
 			use:enhance={withSubmitting((v) => (submitting = v))}
 		>
+			<!-- Only shapes the redirect back (`/sfcc?view=admin`), see the action. -->
+			<input type="hidden" name="groupNickname" value={data.group.nickname ?? ''} />
 			<section class="card">
 				<label class="field">
 					<span>{m.new_homework_piece()}</span>

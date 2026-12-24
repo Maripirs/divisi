@@ -4,7 +4,8 @@ import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
 import { isPastDueDate } from '$lib/utils/dates';
 import { findAnyGuestJoinCode } from '$lib/server/guestSession';
-import type { GroupOut, HomeworkOut, ResponsibilityDateOut } from '$lib/server/backendTypes';
+import { pieceHref } from '$lib/cleanUrls';
+import type { GroupOut, HomeworkOut, LibraryEntryOut, ResponsibilityDateOut } from '$lib/server/backendTypes';
 import type { PageServerLoad } from './$types';
 
 // B12: a group admin can disable the `homework`/`responsibilities` page for
@@ -47,17 +48,44 @@ export const load: PageServerLoad = async ({ parent, locals, cookies, fetch }) =
 	return { home: loadHome(locals.token, user?.id ?? '', fetch) };
 };
 
+/** Piece id -> slug for the homework play links' clean URLs
+ * (`/sfcc/der-abend`), from the caller's own library. Only fetched when
+ * some group has a nickname (no clean URL to build otherwise), and a
+ * failure just means the old `/piece/{id}` links, never a broken Home.
+ * Archived pieces are left out even for an admin, same as Home's own
+ * listing: a member's library never has them, and the old link still
+ * works for anyone who can open one. */
+async function loadPieceSlugs(
+	token: string,
+	groups: GroupOut[],
+	fetch: typeof globalThis.fetch
+): Promise<Map<string, string>> {
+	if (!groups.some((g) => g.nickname)) return new Map();
+	try {
+		const library = await backendJson<LibraryEntryOut[]>(token, '/library/pieces', undefined, fetch);
+		return new Map(
+			library
+				.filter((e) => e.owner_type === 'group' && e.slug && !e.archived_at)
+				.map((e) => [e.piece_id, e.slug!])
+		);
+	} catch {
+		return new Map();
+	}
+}
+
 async function loadHome(token: string, userId: string, fetch: typeof globalThis.fetch) {
 	const groups = await backendJson<GroupOut[]>(token, '/groups', undefined, fetch);
-	const homeworkByGroup = await Promise.all(
-		groups.map((g) => groupJsonOrEmpty<HomeworkOut>(token, `/groups/${g.id}/homework`, fetch))
-	);
+	const [homeworkByGroup, pieceSlugs] = await Promise.all([
+		Promise.all(groups.map((g) => groupJsonOrEmpty<HomeworkOut>(token, `/groups/${g.id}/homework`, fetch))),
+		loadPieceSlugs(token, groups, fetch)
+	]);
 	const responsibilitiesByGroup = await Promise.all(
 		groups.map((g) =>
 			groupJsonOrEmpty<ResponsibilityDateOut>(token, `/groups/${g.id}/responsibilities/dates`, fetch)
 		)
 	);
 	const groupNameById = new Map(groups.map((g) => [g.id, g.name]));
+	const groupById = new Map(groups.map((g) => [g.id, g]));
 	const now = new Date();
 	// No due date at all reads as "still relevant" (open-ended), same stance
 	// the Homework tab's own current/past split takes (`HomeworkTab.svelte`);
@@ -79,7 +107,13 @@ async function loadHome(token: string, userId: string, fetch: typeof globalThis.
 			if (b.due_date === null) return -1;
 			return a.due_date.localeCompare(b.due_date);
 		})
-		.map((hw) => ({ ...hw, groupName: groupNameById.get(hw.group_id) ?? m.home_unknown_group() }));
+		.map((hw) => ({
+			...hw,
+			groupName: groupNameById.get(hw.group_id) ?? m.home_unknown_group(),
+			pieceHref: hw.piece_id
+				? pieceHref({ piece_id: hw.piece_id, slug: pieceSlugs.get(hw.piece_id) }, groupById.get(hw.group_id))
+				: null
+		}));
 
 	// Only upcoming, still-active dates that are actually relevant to this
 	// member: either they're already signed up for something on it, or it

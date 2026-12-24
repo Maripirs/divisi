@@ -26,7 +26,7 @@
 	} from '$lib/utils/responsibilitySignupOwnership';
 	import { clearDemoPreviewGuest, setDemoPreviewGuest } from '$lib/demoPreview';
 	import { computeGuestTabs, type GuestBuiltinTabKey } from './joinTabs';
-	import { guestTabFromPath } from '$lib/cleanUrls';
+	import { guestCleanNickname, guestPieceHref, guestTabFromPath } from '$lib/cleanUrls';
 	import { deLocalizeHref } from '$lib/paraglide/runtime';
 	import { formatRehearsalSchedule } from '../../groups/[id]/rehearsalSchedule';
 	import '$lib/styles/shell.css';
@@ -90,6 +90,15 @@
 	let tab = $state<Tab>(
 		(page.url.searchParams.get('tab') as Tab | null) ?? guestTabFromPath(deLocalizeHref(page.url.pathname)) ?? 'tracks'
 	);
+
+	// Piece links stay on the clean URL (`/sfcc/der-abend`) only for a
+	// guest already viewing the group there, see `guestCleanNickname`;
+	// everyone else keeps `/piece/{id}?code=...`.
+	const guestNickname = $derived(guestCleanNickname(deLocalizeHref(page.url.pathname), !!page.data.user));
+	function guestPieceLink(pieceId: string, pieces: GuestPiece[], query = ''): string {
+		const slug = pieces.find((p) => p.pieceId === pieceId)?.slug ?? null;
+		return guestPieceHref({ piece_id: pieceId, slug }, data.code, guestNickname, query);
+	}
 
 	// F23: local-only responsibility self-signup. A visitor with no account
 	// signs themselves up straight from this read-only guest view; the
@@ -367,7 +376,14 @@
 						past: pastHomework,
 						currentGroups: currentHomeworkGroups,
 						pastGroups: pastHomeworkGroups
-					} = groupHomeworkByDueDate(result.homework, (hw) => hw.dueDate, m.home_no_due_date())}
+					} = groupHomeworkByDueDate(
+						result.homework.map((hw) => ({
+							...hw,
+							pieceHref: hw.pieceId ? guestPieceLink(hw.pieceId, result.group.pieces) : null
+						})),
+						(hw) => hw.dueDate,
+						m.home_no_due_date()
+					)}
 					{#snippet homeworkDateGroup(group: (typeof currentHomeworkGroups)[number])}
 						<details class="card date-group" open>
 							<summary class="card-eyebrow">
@@ -677,9 +693,11 @@
 						{@const availableHasPdf = availability.hasPdf}
 						<!-- Rides the admin-set default tempo along on the practice
 						     link, same `?defaultTempo=` convention as the member
-						     Tracks tab's `tempoQuery` (`TracksTab.svelte`) — `&`
-						     here since `?code=` already claims the `?`. -->
-						{@const tempoQuery = piece.defaultTempoBpm ? `&defaultTempo=${piece.defaultTempoBpm}` : ''}
+						     Tracks tab's `tempoQuery` (`TracksTab.svelte`);
+						     `guestPieceHref` merges it after any `?code=`. A
+						     bundled fallback keeps its own `/piece/{id}` link, since
+						     the piece's slug names the Backend piece instead. -->
+						{@const tempoQuery = piece.defaultTempoBpm ? `?defaultTempo=${piece.defaultTempoBpm}` : ''}
 						<section class="card track-card">
 							<div class="track-card-row">
 								<div class="track-info">
@@ -701,7 +719,11 @@
 								</div>
 								<a
 									class="piece-action piece-action--primary"
-									href={lh(`/piece/${practiceId}?code=${data.code}${tempoQuery}`)}
+									href={lh(
+										bundled
+											? guestPieceHref({ piece_id: practiceId }, data.code, null, tempoQuery)
+											: guestPieceLink(practiceId, result.group.pieces, tempoQuery)
+									)}
 									aria-label={m.join_open_player()}
 								>
 									<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

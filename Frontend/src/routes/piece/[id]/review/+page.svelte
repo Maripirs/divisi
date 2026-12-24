@@ -20,6 +20,7 @@
 	import { capitalize } from '$lib/notation/voicePartAssignment';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
+	import { groupTabHref } from '$lib/cleanUrls';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -256,7 +257,7 @@
 				<hr class="edit-panel-divider" />
 			{/if}
 			<div class="btn-row">
-				<a class="text-link" href={lh(`/groups/${data.groupId}?tab=tracks&view=admin`)}>
+				<a class="text-link" href={lh(groupTabHref({ id: data.groupId, nickname: data.groupNickname }, 'tracks', '?view=admin'))}>
 					{m.action_cancel()}
 				</a>
 				<ConfirmButton>
@@ -281,6 +282,7 @@
 				<form method="POST" action="?/approve" use:enhance={withSubmitting((v) => (approving = v))}>
 					<input type="hidden" name="draftId" value={data.draftId} />
 					<input type="hidden" name="groupId" value={data.groupId} />
+					<input type="hidden" name="groupNickname" value={data.groupNickname ?? ''} />
 					<button type="submit" class="btn btn-primary" disabled={approving || discarding || !allResolved}>
 						{approving ? m.groups_uploading() : m.review_draft_approve()}
 					</button>

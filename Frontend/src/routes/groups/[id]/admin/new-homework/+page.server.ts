@@ -2,6 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { backendFetch, backendJson, BackendApiError } from '$lib/server/backend';
 import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
+import { groupHref, isNicknameShaped } from '$lib/cleanUrls';
 import type { GroupOut, LibraryEntryOut } from '$lib/server/backendTypes';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -33,6 +34,7 @@ export const actions: Actions = {
 		const dueDate = String(form.get('dueDate') ?? '');
 		const instructions = String(form.get('instructions') ?? '');
 		const title = String(form.get('title') ?? '');
+		const groupNickname = String(form.get('groupNickname') ?? '');
 
 		if (!pieceId) return fail(400, { error: m.new_homework_choose_piece() });
 
@@ -59,6 +61,10 @@ export const actions: Actions = {
 			throw err;
 		}
 
-		throw redirect(303, lh(`/groups/${params.id}?view=admin`));
+		// The form's own copy of the nickname, so landing back on the group
+		// keeps its clean URL without another `/groups` round trip. Only ever
+		// shapes the path (a tampered one just opens some other gate page).
+		const nickname = isNicknameShaped(groupNickname) ? groupNickname : null;
+		throw redirect(303, lh(groupHref({ id: params.id, nickname }, '?view=admin')));
 	}
 };

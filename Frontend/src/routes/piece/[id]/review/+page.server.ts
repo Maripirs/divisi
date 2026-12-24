@@ -2,6 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { PUBLIC_API_BASE_URL } from '$env/static/public';
 import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
+import { groupTabHref, isNicknameShaped } from '$lib/cleanUrls';
 import { backendFetch, backendJson, BackendApiError } from '$lib/server/backend';
 import type { GroupOut, LibraryEntryOut } from '$lib/server/backendTypes';
 import type { PageServerLoad, Actions } from './$types';
@@ -58,9 +59,12 @@ export const load: PageServerLoad = async ({ params, locals, url, fetch }) => {
 	}
 
 	let isAdmin = false;
+	let groupNickname: string | null = null;
 	if (entry.owner_type === 'group') {
 		const groups = await backendJson<GroupOut[]>(locals.token, '/groups', undefined, fetch);
-		isAdmin = groups.find((g) => g.id === entry.owner_id)?.role === 'admin';
+		const owner = groups.find((g) => g.id === entry.owner_id);
+		isAdmin = owner?.role === 'admin';
+		groupNickname = owner?.nickname ?? null;
 	}
 	if (!isAdmin) throw error(403, m.errors_admin_required());
 
@@ -89,6 +93,7 @@ export const load: PageServerLoad = async ({ params, locals, url, fetch }) => {
 		pieceId: params.id,
 		pieceTitle: entry.title,
 		groupId: entry.owner_id,
+		groupNickname,
 		draftId,
 		// `entry.has_pdf` reflects whichever version is actually being shown
 		// (the pending draft, if any -- see `versionId` above), so this is
@@ -118,7 +123,12 @@ export const actions: Actions = {
 			throw err;
 		}
 		const groupId = String(form.get('groupId') ?? '');
-		throw redirect(303, lh(`/groups/${groupId}?tab=tracks&view=admin`));
+		// The form's own copy of the nickname keeps the clean URL
+		// (`/sfcc/tracks`) without another `/groups` round trip; it only
+		// ever shapes the path.
+		const rawNickname = String(form.get('groupNickname') ?? '');
+		const nickname = isNicknameShaped(rawNickname) ? rawNickname : null;
+		throw redirect(303, lh(groupTabHref({ id: groupId, nickname }, 'tracks', '?view=admin')));
 	},
 
 	// Writes the reviewer's part-confirmation choices (built client-side by
