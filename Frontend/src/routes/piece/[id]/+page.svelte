@@ -11,7 +11,6 @@
 	import { chooseDefaultVoicePart, playerDefaults, setPlayerDefaults, VIEW_MODES, type ViewMode } from '$lib/playerDefaults';
 	import {
 		DISPLAY_MODES,
-		MIX_MODES,
 		VOICE_PARTS,
 		VISUAL_STATES,
 		type DisplayMode,
@@ -131,7 +130,7 @@
 	let availableViewModes = $derived(VIEW_MODES.filter((mode) => (mode === 'player' ? hasPlayer : hasPdfPane)));
 
 	// Reached via a join-code link (`routes/join/[code]`) rather than a
-	// logged-in dashboard — same player, same "Make this my default" (per
+	// logged-in dashboard: same player, same "Make these my defaults" (per
 	// `playerDefaults.ts`, that's `localStorage`-only for everyone already,
 	// nothing Backend-bound to restrict for a guest). Only set for a guest
 	// who came from a specific group's join link (as opposed to the
@@ -253,6 +252,8 @@
 		mostlyMe: m.mix_mode_mostly_me,
 		custom: m.mode_custom
 	};
+	// The drawer's order: from the most of everyone to the least, then Custom.
+	const MIX_MODE_ORDER: readonly MixMode[] = ['everyone', 'mostlyMe', 'minusMe', 'custom'];
 
 	// Same labels/pattern as the Settings page's "Default voice" dropdown.
 	const VOICE_PART_LABELS: Record<VoicePart, () => string> = {
@@ -321,7 +322,7 @@
 	let referencePlayerError = $state<string | null>(null);
 
 	// Seeded from the account-wide "Practice defaults" (Settings page, and
-	// each section's own "Make this my default" below), not hardcoded — a
+	// the drawer's "Make these my defaults" below), not hardcoded: a
 	// piece opened for the first time starts here; one opened before
 	// overrides it in `bootstrap()` with its own saved settings.
 	const initialDefaults = get(playerDefaults);
@@ -546,8 +547,8 @@
 	// it isn't split here, which is when the desk picker stays hidden.
 	let desksForFocus = $derived((parsed?.parts ?? []).filter((part) => part.base === voicePart));
 
-	// Each "Make this my default" link only makes sense to show when there's
-	// actually a change to promote — otherwise it's just always-on clutter.
+	// "Make these my defaults" only shows when there's actually a change to
+	// promote, otherwise it's just always-on clutter.
 	let viewMatchesDefault = $derived(viewMode === $playerDefaults.viewMode);
 	let displayMatchesDefault = $derived(
 		displayMode === $playerDefaults.displayMode && voicePart === $playerDefaults.voicePart
@@ -1015,6 +1016,9 @@
 	}
 
 	function setViewMode(mode: ViewMode) {
+		// Only Listen switches views: Step and Sing practise on the score,
+		// and leaving it would drop them back to Listen.
+		if (practiceMode !== 'listen') return;
 		viewMode = mode;
 		persistSettings();
 		// F13: the reference-audio choice only makes sense while looking at
@@ -1099,30 +1103,30 @@
 		for (const part of parsed?.parts ?? []) player?.setPartVolume(part.id, balance[part.id]);
 	}
 
-	// "Make this my default" (UX_WIREFRAME.md's Track Settings vs App
+	// "Make these my defaults" (UX_WIREFRAME.md's Track Settings vs App
 	// Settings section): promotes the current per-piece View/Display/Mix
-	// choice to the account-wide starting point new pieces seed from. Each
-	// menu section promotes only its own slice, spread on top of whatever
-	// defaults already exist for the others. `defaultFlash` is a brief
-	// per-section confirmation, not persisted state.
-	let defaultFlash = $state({ view: false, display: false, mix: false });
+	// choices to the account-wide starting point new pieces seed from. One
+	// action at the bottom of the drawer covers every slice whose section is
+	// showing and differs; each slice is spread on top of whatever defaults
+	// already exist for the others. `defaultsSaved` is a brief confirmation,
+	// not persisted state.
+	let defaultsSaved = $state(false);
+	let defaultsSavedTimer: ReturnType<typeof setTimeout> | undefined;
 
-	function flashDefault(key: keyof typeof defaultFlash) {
-		defaultFlash = { ...defaultFlash, [key]: true };
-		setTimeout(() => {
-			defaultFlash = { ...defaultFlash, [key]: false };
-		}, 1500);
-	}
+	let mixDefaultPending = $derived(hasPlayer && audioSource !== 'reference' && parsed !== undefined && !mixMatchesDefault);
+	let viewDefaultPending = $derived(availableViewModes.length > 1 && practiceMode === 'listen' && !viewMatchesDefault);
+	let displayDefaultPending = $derived(
+		viewMode === 'player' && practiceMode !== 'sing' && displayMode !== 'custom' && !displayMatchesDefault
+	);
+	let defaultsPending = $derived(mixDefaultPending || viewDefaultPending || displayDefaultPending);
 
 	function saveViewAsDefault() {
 		setPlayerDefaults({ ...get(playerDefaults), viewMode });
-		flashDefault('view');
 	}
 
 	function saveDisplayAsDefault() {
 		if (displayMode === 'custom') return;
 		setPlayerDefaults({ ...get(playerDefaults), voicePart, voicePartChosen: true, displayMode });
-		flashDefault('display');
 	}
 
 	function saveMixAsDefault() {
@@ -1135,7 +1139,15 @@
 			},
 			...(mixMode !== 'custom' ? { mixMode } : {})
 		});
-		flashDefault('mix');
+	}
+
+	function saveDefaults() {
+		if (mixDefaultPending) saveMixAsDefault();
+		if (viewDefaultPending) saveViewAsDefault();
+		if (displayDefaultPending) saveDisplayAsDefault();
+		defaultsSaved = true;
+		clearTimeout(defaultsSavedTimer);
+		defaultsSavedTimer = setTimeout(() => (defaultsSaved = false), 1500);
 	}
 
 	// Same "whole row moves together" rule as `setBalance` above — `ids` is
@@ -1339,8 +1351,8 @@
 		return diff > 0 ? `+${diff}%` : `${diff}%`;
 	}
 
-	function describeTempo(bpm: number): string {
-		return `${bpm} BPM (${Math.round((bpm / baseTempoBpm) * 100)}%)`;
+	function tempoPercent(bpm: number): string {
+		return `${Math.round((bpm / baseTempoBpm) * 100)}%`;
 	}
 
 	function stepTempo(delta: number) {
@@ -2012,7 +2024,7 @@
 				<section class="menu-section">
 					<h3>{m.piece_mix()}</h3>
 					<div class="segmented" role="group" aria-label={m.piece_mix_mode()}>
-						{#each MIX_MODES as mode (mode)}
+						{#each MIX_MODE_ORDER as mode (mode)}
 							<button class:active={mixMode === mode} onclick={() => setMixMode(mode)}>
 								{MIX_MODE_LABELS[mode]()}
 							</button>
@@ -2065,11 +2077,6 @@
 						{/each}
 					</div>
 					{/if}
-					{#if !mixMatchesDefault}
-						<button type="button" class="text-link default-link" onclick={saveMixAsDefault}>
-							{defaultFlash.mix ? m.piece_saved_as_default() : m.piece_make_my_default()}
-						</button>
-					{/if}
 				</section>
 				{/if}
 				{#if hasPlayer}
@@ -2078,8 +2085,9 @@
 				     the reference recording, see the Mix section's own gate
 				     above) has no player-driven clock to speed up/slow down. -->
 				<section class="menu-section">
-					<h3>{m.piece_tempo()}</h3>
-					<div class="tempo-row">
+					<div class="section-row">
+					<h3 id="tempo-heading">{m.piece_tempo()}</h3>
+					<div class="tempo-row" role="group" aria-labelledby="tempo-heading">
 						<button
 							type="button"
 							class="tempo-step-btn"
@@ -2091,7 +2099,7 @@
 								<path d="M5 12h14" />
 							</svg>
 						</button>
-						<span class="tempo-value">{describeTempo(tempoBpm)}</span>
+						<span class="tempo-value">{tempoBpm} BPM <small>{tempoPercent(tempoBpm)}</small></span>
 						<button
 							type="button"
 							class="tempo-step-btn"
@@ -2104,15 +2112,17 @@
 							</svg>
 						</button>
 					</div>
+					</div>
 					{#if adminDefaultTempo !== null && tempoBpm !== adminDefaultTempo}
-						<button type="button" class="text-link default-link" onclick={() => setTempo(adminDefaultTempo)}>
+						<button type="button" class="text-link section-link" onclick={() => setTempo(adminDefaultTempo)}>
 							{m.piece_reset_to_default({ bpm: adminDefaultTempo })}
 						</button>
 					{/if}
 				</section>
 
 				<section class="menu-section">
-					<h3>{m.piece_your_part()}</h3>
+					<div class="section-row">
+					<h3 id="your-part-heading">{m.piece_your_part()}</h3>
 					<select
 						class="your-part-select"
 						aria-label={m.piece_your_part()}
@@ -2126,6 +2136,7 @@
 							<option value={part}>{VOICE_PART_LABELS[part]()}</option>
 						{/each}
 					</select>
+					</div>
 					{#if desksForFocus.length > 1}
 						<p class="subsection-hint">{m.piece_specific_desk()}</p>
 						<div class="segmented" role="group" aria-label={m.piece_desk()}>
@@ -2141,16 +2152,18 @@
 				{/if}
 
 				{#if singing && singPanel}
-					<!-- Sing's own settings (loop, count-in, strictness, mic
-					     test), right under the part it sings. -->
-					<SingSettings game={singPanel} />
+					<!-- Sing's own settings (loop, count-in, strictness), right
+					     under the part it sings. The mic test is the drawer's
+					     last setting, below. -->
+					<SingSettings game={singPanel} show="settings" />
 				{/if}
 
-				{#if availableViewModes.length > 1}
+				{#if availableViewModes.length > 1 && practiceMode === 'listen'}
 					<!-- F5: only rendered when this piece actually has both a
 					     music file and a PDF to toggle between — a piece with
 					     just one of the two has nothing to toggle, so it skips
-					     straight to that view with no menu section at all. -->
+					     straight to that view with no menu section at all.
+					     Step and Sing stay on the score (see `setViewMode`). -->
 					<section class="menu-section">
 						<h3>{m.settings_view()}</h3>
 						<div class="segmented" role="group" aria-label={m.settings_view()}>
@@ -2160,11 +2173,6 @@
 								</button>
 							{/each}
 						</div>
-						{#if !viewMatchesDefault}
-							<button type="button" class="text-link default-link" onclick={saveViewAsDefault}>
-								{defaultFlash.view ? m.piece_saved_as_default() : m.piece_make_my_default()}
-							</button>
-						{/if}
 					</section>
 				{/if}
 
@@ -2246,25 +2254,33 @@
 								</button>
 							{/each}
 						</div>
-						{#if displayMode !== 'custom' && !displayMatchesDefault}
-							<button type="button" class="text-link default-link" onclick={saveDisplayAsDefault}>
-								{defaultFlash.display ? m.piece_saved_as_default() : m.piece_make_my_default()}
-							</button>
-						{/if}
 					</section>
+				{/if}
+
+				{#if singing && singPanel}
+					<SingSettings game={singPanel} show="mic" />
 				{/if}
 
 				<!-- Theme is app-wide, not per-piece — lives in Settings, not
 				     here (see UX_WIREFRAME.md's Track Settings vs App
 				     Settings). -->
 
-				{#if isOwningGroupAdmin && hasPlayer && hasPdfPane}
-					<!-- Review & AI-edit page is only ever reachable for a piece
-					     with both a music file and a PDF (see that route's own
-					     load guard) -- gating on the same `hasPlayer`/`hasPdfPane`
-					     this page already derives from `piece` keeps this link
-					     from ever going somewhere that 400s. -->
-					<a class="menu-link" href={lh(`/piece/${data.id}/review`)}>{m.piece_review_and_edit_score()}</a>
+				{#if defaultsPending || defaultsSaved || (isOwningGroupAdmin && hasPlayer && hasPdfPane)}
+				<div class="menu-footer">
+					{#if defaultsPending || defaultsSaved}
+						<button type="button" class="text-link" disabled={defaultsSaved} onclick={saveDefaults}>
+							{defaultsSaved ? m.piece_saved_as_default() : m.piece_make_my_defaults()}
+						</button>
+					{/if}
+					{#if isOwningGroupAdmin && hasPlayer && hasPdfPane}
+						<!-- Review & AI-edit page is only ever reachable for a piece
+						     with both a music file and a PDF (see that route's own
+						     load guard) -- gating on the same `hasPlayer`/`hasPdfPane`
+						     this page already derives from `piece` keeps this link
+						     from ever going somewhere that 400s. -->
+						<a class="menu-link" href={lh(`/piece/${data.id}/review`)}>{m.piece_review_and_edit_score()}</a>
+					{/if}
+				</div>
 				{/if}
 				</div>
 			</aside>
@@ -2560,7 +2576,12 @@
 		padding: 0;
 	}
 
-	.default-link {
+	.text-link:disabled {
+		color: var(--text-muted);
+		cursor: default;
+	}
+
+	.section-link {
 		display: block;
 		margin-top: 0.5rem;
 	}
@@ -2872,6 +2893,19 @@
 		color: var(--accent-contrast);
 	}
 
+	/* The drawer's controls share one height, and each option keeps to one
+	   line, taking the width its label needs. */
+	.menu-body .segmented {
+		padding: 2px;
+	}
+
+	.menu-body .segmented button {
+		flex: 1 1 auto;
+		min-height: 32px;
+		padding: 0.3rem 0.375rem;
+		white-space: nowrap;
+	}
+
 	.segmented button:disabled {
 		opacity: 0.4;
 		cursor: default;
@@ -2902,7 +2936,7 @@
 		flex-direction: column;
 		gap: 1.25rem;
 		overflow-y: auto;
-		padding: calc(1rem + env(safe-area-inset-top, 0px)) 1.25rem
+		padding: calc(1rem + env(safe-area-inset-top, 0px)) 1rem
 			calc(1.5rem + env(safe-area-inset-bottom, 0px));
 		border-left: 1px solid var(--border);
 		background: var(--surface);
@@ -2929,12 +2963,17 @@
 	}
 
 	/* Holds every drawer section so they can all be dimmed/`inert` as one
-	   while the score re-engraves — keeps the drawer's own column gap. */
+	   while the score re-engraves. One rhythm for all of them: the same gap
+	   and a hairline above each, SingSettings' sections included. */
 	.menu-body {
 		display: flex;
 		flex-direction: column;
-		gap: 1.25rem;
+		gap: 1rem;
 		transition: opacity 0.15s ease;
+	}
+	.menu-body > :global(* + *) {
+		padding-top: 1rem;
+		border-top: 1px solid var(--border);
 	}
 	.menu-body--updating {
 		opacity: 0.45;
@@ -3026,8 +3065,34 @@
 		border-color: var(--accent);
 	}
 
+	/* The drawer's closing row: the one defaults action, then the admin's
+	   Review & edit link. */
+	.menu-footer {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.75rem;
+	}
+
+	.menu-footer .menu-link {
+		align-self: stretch;
+	}
+
+	/* A section whose control fits beside its heading (Tempo, Your part). */
+	.section-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		min-height: 36px;
+	}
+
+	.menu-section .section-row h3 {
+		margin: 0;
+	}
+
 	.menu-section h3 {
-		margin: 0 0 0.5rem;
+		margin: 0 0 0.625rem;
 		color: var(--text-muted);
 		font-size: 0.8125rem;
 		font-weight: 700;
@@ -3041,14 +3106,15 @@
 		align-items: center;
 		gap: 0.55rem;
 		width: 100%;
-		padding: 0.55rem 0.7rem;
-		margin-bottom: 0.4rem;
+		min-height: 36px;
+		padding: 0.4rem 0.7rem;
+		margin-bottom: 0.5rem;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-md);
 		background: var(--surface);
 		color: var(--text);
 		font: inherit;
-		font-size: 0.9375rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		text-align: left;
 		cursor: pointer;
@@ -3080,15 +3146,16 @@
 	}
 
 	.your-part-select {
-		width: 100%;
+		min-width: 9rem;
+		min-height: 36px;
 		font: inherit;
-		font-size: 0.9375rem;
+		font-size: 0.875rem;
 		font-weight: 600;
 		border: 1px solid var(--border);
 		background: var(--surface);
 		color: var(--text);
 		border-radius: var(--radius-md);
-		padding: 0.55rem 0.7rem;
+		padding: 0.4rem 0.6rem;
 	}
 
 	.subsection-hint {
@@ -3100,14 +3167,13 @@
 	.tempo-row {
 		display: flex;
 		align-items: center;
-		justify-content: center;
-		gap: 1rem;
+		gap: 0.5rem;
 	}
 
 	.tempo-step-btn {
 		flex-shrink: 0;
-		width: 2.25rem;
-		height: 2.25rem;
+		width: 2rem;
+		height: 2rem;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -3129,8 +3195,8 @@
 	}
 
 	.tempo-step-btn svg {
-		width: 18px;
-		height: 18px;
+		width: 16px;
+		height: 16px;
 		fill: none;
 		stroke: currentColor;
 		stroke-width: 2;
@@ -3140,11 +3206,19 @@
 
 	.tempo-value {
 		flex-shrink: 0;
-		min-width: 8rem;
+		min-width: 7.5rem;
 		text-align: center;
-		color: var(--text-muted);
-		font-size: 0.8125rem;
+		color: var(--text);
+		font-size: 1rem;
+		font-weight: 700;
 		font-variant-numeric: tabular-nums;
+	}
+
+	.tempo-value small {
+		margin-left: 0.2rem;
+		color: var(--text-muted);
+		font-size: 0.75rem;
+		font-weight: 600;
 	}
 
 	.balances {

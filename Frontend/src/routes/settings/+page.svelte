@@ -28,7 +28,7 @@
 	// UX_WIREFRAME.md's Track Settings vs App Settings section). Every field
 	// in "Practice defaults" is real and persisted — they seed a piece the
 	// first time it's opened, via `$lib/playerDefaults` (see
-	// `routes/piece/[id]`'s per-section "Make this my default"). Sound
+	// `routes/piece/[id]`'s "Make these my defaults"). Sound
 	// mixing only offers the three presets, same as the player's own Mix
 	// segmented control — a raw per-part balance/visibility mix is
 	// promotable the same way from the player, but isn't a dropdown-shaped
@@ -54,7 +54,7 @@
 	// (`routes/piece/[id]`'s `MIX_MODE_LABELS`) — "Custom" isn't offered here
 	// for the same reason "Custom" display isn't: a raw slider mix isn't
 	// representable by a dropdown option, only promotable from the player
-	// itself via "Make this my default".
+	// itself via "Make these my defaults".
 	const MIX_MODE_LABELS: Record<Exclude<MixMode, 'custom'>, () => string> = {
 		everyone: m.mix_mode_everyone,
 		minusMe: m.mix_mode_minus_me,

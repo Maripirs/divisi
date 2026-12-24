@@ -83,6 +83,10 @@ test('steps a real piece forward and back in Step mode', async ({ page }) => {
 
 	// Changing the voice in the drawer walks that part instead.
 	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
+	// Step stays on the score: no Score | PDF switch while stepping.
+	const setup = page.getByRole('complementary', { name: 'Practice Setup' });
+	await expect(setup.getByRole('group', { name: 'View' })).toHaveCount(0);
+	await expect(setup.getByRole('button', { name: 'PDF', exact: true })).toHaveCount(0);
 	await page.getByRole('combobox', { name: 'Your Part' }).selectOption('alto');
 	await page.keyboard.press('Escape');
 	await expect.poll(async () => (await stepCount(page))[1]).not.toBe(total);

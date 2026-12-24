@@ -42,7 +42,7 @@ export function materializePartRecord<T>(
 }
 
 // Collapses a per-piece, possibly-split record down to the 5 base
-// buckets `playerDefaults.ts` stores — "Make this my default" promotes
+// buckets `playerDefaults.ts` stores: "Make these my defaults" promotes
 // the *voice's* balance, not a specific file's desk numbering. Presets
 // keep every desk of a base in lockstep (see below), so this is lossless
 // for anything but a Custom mix with desks pulled apart on purpose, where

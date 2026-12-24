@@ -5,7 +5,7 @@
  * (`divisi:settings:<id>` in `routes/piece/[id]/+page.svelte`): those win
  * once a piece has been opened before, this only supplies the starting
  * point the first time, until the user explicitly promotes a piece's
- * current setting via "Make this my default". Same localStorage-backed-
+ * current setting via "Make these my defaults". Same localStorage-backed-
  * store shape as `theme.ts`'s `themeMode` (which needs no such per-piece/
  * global split — it's simply global, full stop).
  */

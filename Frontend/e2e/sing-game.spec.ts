@@ -97,6 +97,9 @@ test('loops the chosen bars round and round', async ({ page }) => {
 	const setup = page.getByRole('complementary', { name: 'Practice Setup' });
 	await expect(setup.getByRole('heading', { name: 'Sing', exact: true })).toBeVisible();
 	await expect(setup.getByRole('button', { name: 'Decrease tempo' })).toBeVisible();
+	// Sing stays on the score: no Score | PDF switch while singing.
+	await expect(setup.getByRole('group', { name: 'View' })).toHaveCount(0);
+	await expect(setup.getByRole('button', { name: 'PDF', exact: true })).toHaveCount(0);
 	await page.getByLabel('From bar').selectOption({ index: 4 });
 	await page.getByLabel('To bar').selectOption({ index: 4 });
 	await page.getByRole('button', { name: 'Close Practice Setup' }).last().click();
