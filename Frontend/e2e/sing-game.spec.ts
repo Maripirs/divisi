@@ -47,11 +47,11 @@ test('sings to the end of the piece in place of the score and shows the result',
 	await chooseSing(page);
 
 	// The game takes the score's place under the same header and dock: no
-	// engraved score, no part menu of its own, the drawer's voice named.
+	// engraved score, no part menu or part name of its own, the drawer's voice sung.
 	await expect(page.locator('[data-renderer="engine"] canvas')).toBeHidden();
 	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeHidden();
 	await expect(page.getByLabel('Your part')).toHaveCount(0);
-	await expect(page.getByTestId('sing-part')).toHaveText(/soprano/i);
+	await expect(page.getByTestId('sing-stage')).toHaveAttribute('data-part', /soprano/i);
 	await expect(page.getByRole('heading', { name: 'Lacrymosa' })).toBeVisible();
 	expect(await page.locator('header.top-bar').boundingBox()).toEqual(header);
 
@@ -124,7 +124,7 @@ test('follows the drawer voice, starts at the bar practised, and leaves at the b
 	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
 	await page.getByRole('combobox', { name: 'Your Part' }).selectOption('alto');
 	await page.keyboard.press('Escape');
-	await expect(page.getByTestId('sing-part')).toHaveText(/alto/i);
+	await expect(page.getByTestId('sing-stage')).toHaveAttribute('data-part', /alto/i);
 	expect(Math.abs(Number(await position.inputValue()) - at)).toBeLessThan(0.05);
 
 	// Back near the start, then back to the score: it is there too.

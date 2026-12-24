@@ -825,7 +825,7 @@
 		{/if}
 		<div class="strip">
 			{#if embedded}
-				<!-- The host's drawer picks the part; this names it. -->
+				<!-- The host's drawer picks the part, so the strip doesn't name it again. -->
 				<button type="button" class="icon-btn" onclick={openSettings} aria-label={m.sing_settings()} title={m.sing_settings()} aria-expanded={settingsOpen}>
 					<svg viewBox="0 0 24 24" aria-hidden="true">
 						<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
@@ -834,7 +834,6 @@
 						<circle cx="18" cy="18" r="2" />
 					</svg>
 				</button>
-				{#if choice}<span class="part-name" data-testid="sing-part">{choice.label}</span>{/if}
 				<div class="message">{@render message()}</div>
 			{:else if choices.length > 0}
 				<select aria-label={m.sing_part()} value={choiceKey} onchange={(e) => choosePart(e.currentTarget.value)}>
@@ -869,6 +868,7 @@
 		aria-label={m.sing_stage()}
 		data-testid="sing-stage"
 		data-ready={ready}
+		data-part={choice?.label}
 		onpointerdown={pointerDown}
 		onpointermove={pointerMove}
 		onpointerup={pointerUp}
@@ -1915,16 +1915,6 @@
 		gap: 0.25rem 0.75rem;
 		max-width: none;
 		padding: 0.35rem 0;
-	}
-
-	.part-name {
-		flex: 0 1 auto;
-		min-width: 0;
-		overflow: hidden;
-		font-size: 0.875rem;
-		font-weight: 700;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
 	.embedded dl {
