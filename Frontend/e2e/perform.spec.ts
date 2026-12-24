@@ -89,6 +89,18 @@ test('turns pages by tap and pedal, and runs on into the next piece', async ({ p
 	await expect(counter(page)).toHaveText(`${pages} / ${pages}`);
 });
 
+test('the on-screen arrows turn the page and keep the controls up', async ({ page }) => {
+	await openSetList(page);
+	const pages = Number((await counter(page).textContent())!.split('/')[1]);
+
+	await page.getByRole('button', { name: 'Next page' }).click();
+	await expect(page.locator('.perform header')).toHaveCount(1);
+	await expect(counter(page)).toHaveText(`2 / ${pages}`);
+
+	await page.getByRole('button', { name: 'Previous page' }).click();
+	await expect(counter(page)).toHaveText(`1 / ${pages}`);
+});
+
 test('a tap while a piece is still loading does not skip it', async ({ page }) => {
 	await openSetList(page);
 	let arrive = () => {};

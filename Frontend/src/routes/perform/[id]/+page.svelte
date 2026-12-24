@@ -217,10 +217,14 @@
 	/** Set when stepping back into a piece that wasn't loaded yet. */
 	let openAtEnd = $state<string | null>(null);
 
-	function turn(direction: 1 | -1): void {
+	/** `keepControls`: the on-screen arrows keep the controls up, since
+	 * hiding the very button just pressed reads as being thrown out of the
+	 * view. Taps on the music, swipes and pedals still hide them, so the
+	 * music gets the screen. */
+	function turn(direction: 1 | -1, keepControls = false): void {
 		if (!view) return;
 		listOpen = false;
-		if (!view.isDrawing()) chrome = false;
+		if (!keepControls && !view.isDrawing()) chrome = false;
 		if (direction === 1) {
 			if (!view.next()) void goToPiece(index + 1, 'start');
 		} else if (!view.previous()) void goToPiece(index - 1, 'end');
@@ -468,9 +472,9 @@
 		{#if chrome || view?.isDrawing()}
 			<!-- The pen takes over the taps, so turning needs buttons then. -->
 			<nav>
-				<button type="button" class="tool" onclick={() => turn(-1)} aria-label={m.perform_previous()}>‹</button>
+				<button type="button" class="tool" onclick={() => turn(-1, true)} aria-label={m.perform_previous()}>‹</button>
 				<span aria-label={m.perform_page_of(position)}>{position.pages > 0 ? `${position.page} / ${position.pages}` : '…'}</span>
-				<button type="button" class="tool" onclick={() => turn(1)} aria-label={m.perform_next()}>›</button>
+				<button type="button" class="tool" onclick={() => turn(1, true)} aria-label={m.perform_next()}>›</button>
 			</nav>
 		{/if}
 	{/if}
