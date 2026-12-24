@@ -3,6 +3,7 @@ import { PUBLIC_API_BASE_URL } from '$env/static/public';
 import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
 import { groupTabHref, isNicknameShaped } from '$lib/cleanUrls';
+import { extractMusicXmlText, isMxl } from '$lib/musicxml/mxl';
 import { backendFetch, backendJson, BackendApiError } from '$lib/server/backend';
 import type { GroupOut, LibraryEntryOut } from '$lib/server/backendTypes';
 import type { PageServerLoad, Actions } from './$types';
@@ -75,15 +76,18 @@ export const load: PageServerLoad = async ({ params, locals, url, fetch }) => {
 	const draftId = entry.pending_generated_version_id;
 	const versionId = draftId ?? entry.version_id;
 
-	// Raw text, not `backendJson` -- this is a version's MusicXML file
-	// content, not a JSON API response.
+	// Raw file content, not `backendJson` -- this is a version's music file,
+	// not a JSON API response. A compressed `.mxl` (a ZIP) is unpacked to its
+	// score document here, since everything downstream (the engine, the
+	// part-name rewriter, the parser) takes plain MusicXML text.
 	let xml: string;
 	try {
 		const res = await fetch(`${PUBLIC_API_BASE_URL}/library/versions/${versionId}/file`, {
 			headers: { Authorization: `Bearer ${locals.token}` }
 		});
 		if (!res.ok) throw error(res.status, m.errors_could_not_reach_server());
-		xml = await res.text();
+		const bytes = new Uint8Array(await res.arrayBuffer());
+		xml = isMxl(bytes) ? extractMusicXmlText(bytes) : new TextDecoder().decode(bytes);
 	} catch (err) {
 		if (err && typeof err === 'object' && 'status' in err) throw err;
 		throw error(503, m.errors_could_not_reach_server());
