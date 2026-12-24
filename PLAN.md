@@ -121,6 +121,31 @@ Practice Setup has a Sing section (loop, count-in, strictness, mic test).
 Next: shared `ui/` primitives (Segmented, IconButton, TabStrip) before the
 dock and group header.
 
+### Review page editor [ ] (started 2026-12-24)
+
+The in-app score correction tools from `omr-editor`, brought onto the
+existing Review & edit page (`piece/[id]/review/`) on the notation engine
+instead of OSMD. Correction only; OMR (scan to score) and the old
+`/piece/[id]/edit` route stay out of scope.
+
+- [x] 1. Port the editing model: `musicxml/editableScore.ts` (MusicXML DOM
+      mutated in place) and `editHistory.ts` (snapshot undo/redo), with
+      tests. `exportMusicXml` fixed for Chrome, whose `XMLSerializer` keeps
+      the `<?xml?>` declaration (the branch wrote it twice: unparseable).
+- [x] 2. "Edit notes" mode: tap a note (engine note id ->
+      `components/score/editableNoteMatch.ts`, by staff, bar, onset in the
+      bar, pitch, voice), toolbar for pitch up/down (Shift: octave), note to
+      rest, flat/natural/sharp, whole to 16th plus dot, undo/redo, keyboard
+      shortcuts; "Save draft" writes the working draft (`saveEdits`:
+      `POST .../working-draft` when on the live version, then
+      `PUT /library/versions/{id}/file` as plain `.musicxml`); Approve
+      publishes. Unsaved edits block Approve and warn before leaving. e2e:
+      `e2e/review-editor.spec.ts` (local only).
+- [ ] 3. Clef and key, including a clef over a range of bars (the model
+      already has `setKey`, `setClef`, `setClefRange`, `keyAt`, `clefAt`).
+- [ ] 4. Bar tools: insert/delete bars (`insertMeasures`, `deleteMeasure`),
+      a measures mode for range selection, side-by-side polish with the PDF.
+
 ### Practice modes [ ]
 
 Scoped 2026-11-12. Slices 2, 3, 4, 5, 7 done; engine is the only renderer (52e1326). Adds Step mode (note by note) and Pitch
@@ -570,9 +595,11 @@ already, 2026-08-31).
 Revisit by merging (or restarting UI work from) `omr-editor`, not by
 redesigning from scratch — the design (correction-only editor on an OSMD
 render, MusicXML-DOM as the editable model) was already spiked and proven.
-Note (2026-12-24): `main` no longer ships OSMD at all (52e1326), so merging
-the editor means either porting `EditorScoreView` to notation-engine or
-re-adding `opensheetmusicdisplay` for the editor alone.
+Note (2026-12-24): `main` no longer ships OSMD at all (52e1326). The
+editor's model (`editableScore.ts`, `editHistory.ts`) now lives on `main`
+and drives the note tools on the Review & edit page on notation-engine (see
+"Review page editor" under Open work); `EditorScoreView`, the OMR job
+stores/routes and the `/piece/[id]/edit` route stay on the branch.
 
 ## Backlog
 
