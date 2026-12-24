@@ -14,7 +14,7 @@ const allEnabled: GroupTabData = {
 };
 
 describe('computeGroupTabs', () => {
-	it('lists every built-in tab, in order, with Info last, when every page is enabled', () => {
+	it('lists every built-in tab, in order, with About last, when every page is enabled', () => {
 		const tabs = computeGroupTabs(allEnabled, 'member');
 		expect(tabs.map((t) => t.key)).toEqual([
 			'primary',
@@ -26,6 +26,12 @@ describe('computeGroupTabs', () => {
 			'teams',
 			'about'
 		]);
+	});
+
+	it('labels each tab the same in member and admin mode', () => {
+		const member = computeGroupTabs(allEnabled, 'member');
+		const admin = computeGroupTabs(allEnabled, 'admin');
+		expect(admin).toEqual(member);
 	});
 
 	it('hides a built-in tab a member has no access to, but tracks/about stay unconditional', () => {

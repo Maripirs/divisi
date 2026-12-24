@@ -143,7 +143,7 @@
 <div class="content-narrow">
 {#if mode === 'admin'}
 	<section class="card">
-		<p class="card-eyebrow">{m.groups_settings()}</p>
+		<p class="card-eyebrow">{m.groups_invite_members()}</p>
 		<div class="list-row"><span>{m.groups_join_code()}</span><span class="dim">{data.group.join_code}</span></div>
 		<!-- Same copy row as the member view's below. The short `/<nickname>`
 		     link already shows in the nickname card, so it isn't repeated. -->

@@ -81,8 +81,8 @@ export function assertUngated<T extends { group?: GroupOut; user?: SessionUser |
 }
 
 /** F31/B31: the ordered, filtered, labeled tab list for the main group
- * page. Fixed order: Homework, Rehearsal Tracks, Weekly Notes, Members,
- * Responsibilities, Carpool, Teams, Info — Carpool sits in the slot the old
+ * page. Fixed order: Homework, Pieces, Weekly Notes, Members,
+ * Responsibilities, Carpool, Teams, About. Carpool sits in the slot the old
  * single "Pages" list-tab used to occupy, back when it was the one custom
  * page any group could create; Teams just slots in after it as the next
  * built-in page to ship.
@@ -90,7 +90,8 @@ export function assertUngated<T extends { group?: GroupOut; user?: SessionUser |
  * `mode === 'admin'` bypasses every built-in page's member-visibility gate
  * (mirrors the Backend's own admin-always-passes rule) — see `+page.svelte`'s
  * own comment on why admin mode is a *view*, not tied to the caller's real
- * role.
+ * role. Labels never depend on `mode`: admin mode adds tabs, it never
+ * renames them.
  *
  * `onlyActivePages` is the admin view's opt-in "Show only active pages"
  * option (remembered per browser, see `adminPagesPref.ts`): with it, admin
@@ -105,12 +106,12 @@ export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin', o
 		{
 			key: 'primary',
 			visible: bypass || realEnabled(data, 'homework', data.homeworkEnabled),
-			label: mode === 'admin' ? m.groups_assignments() : m.homework_tab_title()
+			label: m.homework_tab_title()
 		},
 		{
 			key: 'tracks',
 			visible: mode === 'member' || bypass || realEnabled(data, 'tracks', true),
-			label: mode === 'admin' ? m.groups_tracks() : m.tracks_tab_title()
+			label: m.tracks_tab_title()
 		},
 		{
 			key: 'weeklyNotes',
@@ -139,7 +140,7 @@ export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin', o
 		}
 	];
 
-	const about: GroupTabEntry = { key: 'about', label: mode === 'admin' ? m.groups_settings() : m.groups_info() };
+	const about: GroupTabEntry = { key: 'about', label: m.groups_about_tab_title() };
 
 	return [...builtins.filter((b) => b.visible).map(({ key, label }) => ({ key, label })), about];
 }

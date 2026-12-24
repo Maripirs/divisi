@@ -48,7 +48,7 @@ export function computeGuestTabs(data: GuestTabData): GuestTabEntry[] {
 		{ key: 'weeklyNotes', visible: data.weeklyNotesVisible, label: m.weekly_notes_tab_title() },
 		{ key: 'responsibilities', visible: data.responsibilitiesVisible, label: m.responsibilities_tab_title() },
 		{ key: 'carpool', visible: data.carpoolVisible, label: m.carpool_tab_title() },
-		{ key: 'about', visible: data.aboutVisible, label: m.groups_info() }
+		{ key: 'about', visible: data.aboutVisible, label: m.groups_about_tab_title() }
 	];
 
 	return builtins.filter((b) => b.visible).map(({ key, label }) => ({ key, label }));

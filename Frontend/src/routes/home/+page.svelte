@@ -194,8 +194,10 @@
 	     not a new route of its own. -->
 	<section class="card">
 		<a class="list-row-link" href={lh('/?lib=1')}>
-			<span>{m.library_title()}</span>
-			<span class="dim">{m.home_library_note()}</span>
+			<span class="row-stack">
+				<span>{m.library_title()}</span>
+				<span class="dim">{m.home_library_note()}</span>
+			</span>
 		</a>
 	</section>
 </main>
@@ -203,6 +205,18 @@
 <style>
 	.join-group {
 		margin-top: 0.75rem;
+	}
+
+	/* Title over its description: side by side, the nowrap note squeezed
+	   the title against it on phones ("PiecesBrowse your..."). */
+	.row-stack {
+		display: flex;
+		flex-direction: column;
+		gap: 0.125rem;
+	}
+
+	.row-stack .dim {
+		white-space: normal;
 	}
 
 	/* Quieter than `.list-row-link` (no border/background box per row) —

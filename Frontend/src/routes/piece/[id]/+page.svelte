@@ -267,7 +267,7 @@
 	};
 
 	const VIEW_MODE_LABELS: Record<ViewMode, () => string> = {
-		player: m.piece_view_player,
+		player: m.settings_view_score,
 		pdf: m.settings_view_pdf
 	};
 

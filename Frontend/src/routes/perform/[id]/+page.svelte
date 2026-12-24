@@ -411,7 +411,7 @@
 				</button>
 				{#if current.has_pdf && current.has_music}
 					<div class="segmented" role="group">
-						{#each [['pdf', m.perform_pdf()], ['score', m.perform_score()]] as const as [value, label] (value)}
+						{#each [['score', m.perform_score()], ['pdf', m.perform_pdf()]] as const as [value, label] (value)}
 							<button
 								type="button"
 								class:active={surface === value}
