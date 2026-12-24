@@ -54,6 +54,7 @@ from app.db.models import (
     PieceVersion,
     ResponsibilitySchedule,
     ResponsibilitySignup,
+    SetList,
     TeamSignup,
     User,
     WeeklyNote,
@@ -358,6 +359,7 @@ _REPOINT_USER_COLUMNS = (
     WeeklyNote.created_by,
     PieceRehearsalNote.created_by,
     GroupResource.created_by,
+    SetList.created_by,
     ResponsibilitySchedule.created_by,
     CarpoolEvent.created_by,
 )

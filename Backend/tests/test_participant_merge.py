@@ -41,6 +41,7 @@ from app.db.models import (
     ResponsibilityRole,
     ResponsibilitySchedule,
     ResponsibilitySignup,
+    SetList,
     Team,
     TeamRole,
     TeamSignup,
@@ -67,6 +68,7 @@ HANDLED_USER_FKS = {
     ("weekly_notes", "created_by"),
     ("piece_rehearsal_notes", "created_by"),
     ("group_resources", "created_by"),
+    ("set_lists", "created_by"),
     ("responsibility_schedules", "created_by"),
     ("responsibility_signups", "user_id"),
     ("omr_jobs", "user_id"),
@@ -184,6 +186,7 @@ def test_merge_moves_one_of_everything_and_deletes_source(db_session):
     weekly = WeeklyNote(group_id=group.id, title="Wk", note_date=datetime.now(timezone.utc), created_by=source.id)
     rnote = PieceRehearsalNote(group_id=group.id, piece_id=piece.id, created_by=source.id)
     resource = GroupResource(group_id=group.id, label="Drive", url="https://x", created_by=source.id)
+    set_list = SetList(group_id=group.id, name="Concert", created_by=source.id)
     schedule = ResponsibilitySchedule(group_id=group.id, name="Other", created_by=source.id)
     signup = ResponsibilitySignup(date_id=date.id, role_id=role.id, user_id=source.id)
     omr = OmrJob(user_id=source.id, source_file_path="/x.pdf")
@@ -194,7 +197,7 @@ def test_merge_moves_one_of_everything_and_deletes_source(db_session):
     sourced_event = CarpoolEvent(group_id=group.id, title="Retreat", created_by=source.id)
     team_signup = TeamSignup(role_id=team_role.id, user_id=source.id, text_value="I can print")
     db.add_all(
-        [mark, homework, weekly, rnote, resource, schedule, signup, omr, oauth, token, sourced_event, team_signup]
+        [mark, homework, weekly, rnote, resource, set_list, schedule, signup, omr, oauth, token, sourced_event, team_signup]
     )
     post = _post(db, event, source)
     others_driver = _post(db, event, other, display_name="Other")
@@ -233,6 +236,7 @@ def test_merge_moves_one_of_everything_and_deletes_source(db_session):
         (WeeklyNote, weekly),
         (PieceRehearsalNote, rnote),
         (GroupResource, resource),
+        (SetList, set_list),
         (ResponsibilitySchedule, schedule),
         (CarpoolEvent, sourced_event),
     ]:

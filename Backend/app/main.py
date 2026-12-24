@@ -16,6 +16,7 @@ from app.api.routes import (
     piece_markup,
     piece_rehearsal_notes,
     responsibilities,
+    set_lists,
     teams,
     weekly_notes,
 )
@@ -71,6 +72,7 @@ app.include_router(carpool.router)
 app.include_router(group_resources.router)
 app.include_router(teams.router)
 app.include_router(nicknames.router)
+app.include_router(set_lists.router)
 
 
 @app.get("/health")

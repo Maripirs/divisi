@@ -42,6 +42,7 @@ from app.db.models import (
     ResponsibilityRole,
     ResponsibilitySchedule,
     ResponsibilitySignup,
+    SetList,
     Team,
     TeamRole,
     TeamSignup,
@@ -150,10 +151,11 @@ def _seed_one_of_everything(db, doomed):
     weekly = WeeklyNote(group_id=group.id, title="Wk", note_date=datetime.now(timezone.utc), created_by=doomed.id)
     rnote = PieceRehearsalNote(group_id=group.id, piece_id=group_piece.id, created_by=doomed.id)
     resource = GroupResource(group_id=group.id, label="Drive", url="https://x", created_by=doomed.id)
+    set_list = SetList(group_id=group.id, name="Concert", created_by=doomed.id)
     schedule = ResponsibilitySchedule(group_id=group.id, name="Sunday", created_by=doomed.id)
     event = CarpoolEvent(group_id=group.id, title="Concert", created_by=doomed.id)
     team = Team(group_id=group.id, name="Publicity")
-    db.add_all([version, homework, weekly, rnote, resource, schedule, event, team])
+    db.add_all([version, homework, weekly, rnote, resource, set_list, schedule, event, team])
     db.flush()
 
     # The personal piece, distributed to the group, with other people's
@@ -238,6 +240,7 @@ def _seed_one_of_everything(db, doomed):
         (WeeklyNote, weekly.id, "created_by"),
         (PieceRehearsalNote, rnote.id, "created_by"),
         (GroupResource, resource.id, "created_by"),
+        (SetList, set_list.id, "created_by"),
         (ResponsibilitySchedule, schedule.id, "created_by"),
         (CarpoolEvent, event.id, "created_by"),
         (Homework, hw_on_personal.id, "piece_id"),

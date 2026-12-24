@@ -443,7 +443,46 @@ class PieceMarkupMark(Base):
     # (`x`/`y`/`page_number`). Null for every other kind.
     time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # Null for a mark on a PDF page (everything above describes that case).
+    # Set for a mark drawn on the engraved score, which reflows with zoom and
+    # screen width and so has no fixed page: `{"measure", "staff", "fx",
+    # "span"}` says which measure (0-based, file order) and voice part the
+    # mark hangs on, and `x`/`y`/`points` become offsets from that anchor,
+    # in units of 120 staff spaces. The Frontend owns the geometry (see
+    # `$lib/components/score/scoreMarkup.ts`); `page_number` is just the
+    # 1-based measure.
+    anchor: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class SetList(Base):
+    """A named, admin-ordered list of a group's pieces ("Spring concert"),
+    opened as the full-screen performance view. A group can have several.
+    Readable by every member; only admins create or change one."""
+
+    __tablename__ = "set_lists"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    group_id: Mapped[str] = mapped_column(String, ForeignKey("groups.id"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    # Nullable so deleting the creator's account can null this out rather
+    # than deleting the list out from under the rest of the group.
+    created_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class SetListItem(Base):
+    """One piece's place in a `SetList`. The same piece may appear twice
+    (an encore). Rows go when their piece is deleted; an archived piece keeps
+    its row but is hidden from members, like everywhere else."""
+
+    __tablename__ = "set_list_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    set_list_id: Mapped[str] = mapped_column(String, ForeignKey("set_lists.id"), index=True, nullable=False)
+    piece_id: Mapped[str] = mapped_column(String, ForeignKey("pieces.id"), index=True, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class Homework(Base):

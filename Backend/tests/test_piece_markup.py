@@ -502,3 +502,69 @@ def test_owner_can_update_text_others_cannot(client):
     assert updated.json()["x"] == 0.4
     assert updated.json()["y"] == 0.45
     assert updated.json()["width"] == 0.05
+
+
+ANCHOR = {"measure": 4, "staff": "alto", "fx": 0.25, "span": False}
+
+
+def _stroke(piece_id, **extra):
+    return {
+        "piece_id": piece_id,
+        "page_number": 1,
+        "kind": "stroke",
+        "color": "#ff0000",
+        "width": 0.003,
+        "points": [[0.1, 0.2], [0.2, 0.2]],
+        **extra,
+    }
+
+
+def test_score_marks_are_listed_apart_from_pdf_marks(client):
+    headers = _register_and_login(client, "score@example.com")
+    piece_id = _upload_piece(client, headers)
+    pdf = client.post("/piece-markup", json=_stroke(piece_id), headers=headers).json()
+    score = client.post("/piece-markup", json=_stroke(piece_id, anchor=ANCHOR), headers=headers).json()
+    assert pdf["anchor"] is None
+    assert score["anchor"] == ANCHOR
+
+    def ids(query):
+        return [m["id"] for m in client.get(f"/piece-markup?piece_id={piece_id}{query}", headers=headers).json()]
+
+    # The default is what an older client asks for: it must never be handed
+    # a score mark, which it would draw on a PDF page.
+    assert ids("") == [pdf["id"]]
+    assert ids("&surface=score") == [score["id"]]
+
+
+def test_moving_a_score_mark_can_change_its_anchor_but_not_its_surface(client):
+    headers = _register_and_login(client, "move-score@example.com")
+    piece_id = _upload_piece(client, headers)
+    pdf = client.post("/piece-markup", json=_stroke(piece_id), headers=headers).json()
+    score = client.post("/piece-markup", json=_stroke(piece_id, anchor=ANCHOR), headers=headers).json()
+
+    moved = client.patch(
+        f"/piece-markup/{score['id']}", json={"anchor": {**ANCHOR, "measure": 9}}, headers=headers
+    )
+    assert moved.json()["anchor"]["measure"] == 9
+    assert client.patch(f"/piece-markup/{score['id']}", json={"anchor": None}, headers=headers).status_code == 422
+    assert client.patch(f"/piece-markup/{pdf['id']}", json={"anchor": ANCHOR}, headers=headers).status_code == 422
+
+
+def test_resending_a_mark_with_the_same_id_saves_it_once(client):
+    headers = _register_and_login(client, "retry@example.com")
+    other = _register_and_login(client, "retry-other@example.com")
+    piece_id = _upload_piece(client, headers)
+    other_piece = _upload_piece(client, other)
+    mark_id = "0b6f3c0e-7c57-4f0b-9d0e-3f2f6f1f9a11"
+
+    for _ in range(2):
+        res = client.post("/piece-markup", json=_stroke(piece_id, id=mark_id), headers=headers)
+        assert res.status_code == 201
+        assert res.json()["id"] == mark_id
+    assert len(client.get(f"/piece-markup?piece_id={piece_id}", headers=headers).json()) == 1
+
+    # Someone else's id is refused without revealing the mark behind it.
+    assert client.post("/piece-markup", json=_stroke(other_piece, id=mark_id), headers=other).status_code == 409
+    # Undoing an erase brings the mark back under its old id.
+    client.delete(f"/piece-markup/{mark_id}", headers=headers)
+    assert client.post("/piece-markup", json=_stroke(piece_id, id=mark_id), headers=headers).status_code == 201

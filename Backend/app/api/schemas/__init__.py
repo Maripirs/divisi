@@ -114,6 +114,7 @@ from app.api.schemas.responsibilities import (
     ResponsibilitySignupCreate,
     ResponsibilitySignupOut,
 )
+from app.api.schemas.set_lists import SetListCreate, SetListItemOut, SetListOut, SetListUpdate
 from app.api.schemas.teams import (
     TeamAdminOut,
     TeamCreate,
@@ -244,6 +245,10 @@ __all__ = [
     "ResponsibilityScheduleUpdate",
     "ResponsibilitySignupCreate",
     "ResponsibilitySignupOut",
+    "SetListCreate",
+    "SetListItemOut",
+    "SetListOut",
+    "SetListUpdate",
     "TimeSignatureOut",
     "TeamAdminOut",
     "TeamCreate",

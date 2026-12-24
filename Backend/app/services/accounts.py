@@ -34,6 +34,8 @@ from app.db.models import (
     PieceVersion,
     ResponsibilitySchedule,
     ResponsibilitySignup,
+    SetList,
+    SetListItem,
     TeamSignup,
     User,
     WeeklyNote,
@@ -61,6 +63,7 @@ NULLED_USER_COLUMNS = (
     WeeklyNote.created_by,
     PieceRehearsalNote.created_by,
     GroupResource.created_by,
+    SetList.created_by,
     ResponsibilitySchedule.created_by,
     CarpoolEvent.created_by,
 )
@@ -79,6 +82,7 @@ def _delete_piece(db: Session, piece: Piece) -> None:
         db.query(PieceVersion).filter(PieceVersion.id.in_(version_ids)).delete(synchronize_session=False)
     _delete_annotations(db, [a.id for a in db.query(Annotation).filter(Annotation.piece_id == piece.id).all()])
     db.query(PieceMarkupMark).filter(PieceMarkupMark.piece_id == piece.id).delete(synchronize_session=False)
+    db.query(SetListItem).filter(SetListItem.piece_id == piece.id).delete(synchronize_session=False)
     db.query(PieceRehearsalNote).filter(PieceRehearsalNote.piece_id == piece.id).delete(
         synchronize_session=False
     )

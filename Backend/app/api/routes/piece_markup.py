@@ -1,4 +1,5 @@
-"""Freehand pen strokes, stamps, and text drawn on a piece's PDF pages.
+"""Freehand pen strokes, stamps, and text drawn on a piece's PDF pages or on
+its engraved score (`anchor` set, see `PieceMarkupMark.anchor`).
 
 Two layers live in this one table, told apart by `scope`:
 
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.api.schemas import MarkupMarkCreate, MarkupMarkOut, MarkupMarkUpdate
+from app.api.schemas.piece_markup import MarkSurface
 from app.db.models import GroupMembership, GroupRole, OwnerType, Piece, PieceMarkupMark, User
 from app.db.session import get_db
 from app.services.pieces import get_piece_or_404, require_not_archived_for
@@ -69,7 +71,16 @@ def create_mark(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only an admin of the owning group can edit the group markup layer",
         )
+    if payload.id is not None:
+        existing = db.get(PieceMarkupMark, str(payload.id))
+        if existing is not None:
+            # A retry of a create that already landed: hand back the saved
+            # mark. Anyone else's id is a conflict, never a peek at it.
+            if existing.user_id == current_user.id and existing.piece_id == piece.id:
+                return existing
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Mark id already in use")
     mark = PieceMarkupMark(
+        **({"id": str(payload.id)} if payload.id is not None else {}),
         user_id=current_user.id,
         piece_id=piece.id,
         scope=payload.scope,
@@ -83,6 +94,7 @@ def create_mark(
         y=payload.y,
         text=payload.text,
         time_ms=payload.time_ms,
+        anchor=payload.anchor.model_dump() if payload.anchor else None,
     )
     db.add(mark)
     db.commit()
@@ -94,6 +106,7 @@ def create_mark(
 def list_marks(
     piece_id: str,
     scope: Literal["personal", "group"] = "personal",
+    surface: MarkSurface = "pdf",
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[MarkupMarkOut]:
@@ -101,12 +114,17 @@ def list_marks(
     currently in view itself. `personal` (the default) returns only the
     caller's own personal marks; `group` returns the shared group layer for
     a group-owned piece (any member may read it), or `[]` for a personal
-    piece."""
+    piece. `surface` picks the PDF pages (the default, all an older client
+    knows how to draw) or the engraved score."""
     piece = get_piece_or_404(piece_id, db)
     if not _can_access_piece(piece, current_user, db):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No access to this piece")
 
     query = db.query(PieceMarkupMark).filter(PieceMarkupMark.piece_id == piece_id)
+    if surface == "score":
+        query = query.filter(PieceMarkupMark.anchor.is_not(None))
+    else:
+        query = query.filter(PieceMarkupMark.anchor.is_(None))
     if scope == "group":
         if piece.owner_type != OwnerType.group:
             return []
@@ -160,6 +178,11 @@ def update_mark(
         text = updates["text"]
         if text is None or not text.strip():
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Text cannot be empty")
+    if "anchor" in updates and (updates["anchor"] is None) != (mark.anchor is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A mark cannot move between the PDF and the score",
+        )
     for field, value in updates.items():
         setattr(mark, field, value)
     if mark.scope == "group":

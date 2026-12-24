@@ -28,6 +28,7 @@ from app.db.models import (
     Piece,
     PieceMarkupMark,
     PieceVersion,
+    SetListItem,
     VersionSource,
     VersionStatus,
 )
@@ -419,6 +420,7 @@ def delete_piece(piece: Piece, db: Session) -> None:
         )
     db.query(Annotation).filter(Annotation.piece_id == piece.id).delete(synchronize_session=False)
     db.query(PieceMarkupMark).filter(PieceMarkupMark.piece_id == piece.id).delete(synchronize_session=False)
+    db.query(SetListItem).filter(SetListItem.piece_id == piece.id).delete(synchronize_session=False)
     if version_ids:
         db.query(Distribution).filter(Distribution.piece_version_id.in_(version_ids)).delete(
             synchronize_session=False
