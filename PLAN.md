@@ -141,8 +141,18 @@ instead of OSMD. Correction only; OMR (scan to score) and the old
       `PUT /library/versions/{id}/file` as plain `.musicxml`); Approve
       publishes. Unsaved edits block Approve and warn before leaving. e2e:
       `e2e/review-editor.spec.ts` (local only).
-- [ ] 3. Clef and key, including a clef over a range of bars (the model
-      already has `setKey`, `setClef`, `setClefRange`, `keyAt`, `clefAt`).
+- [x] 3. Clef and key: the toolbar's "Staff" button swaps the note tools
+      for a Clef or Key tool about the selected note. Clef (Treble, Treble
+      8vb, Bass, Alto) goes on that note's part + staff over a bar range
+      (default: the note's bar to the bar before the next clef change), typed,
+      picked on the score with the AI edit form's two-tap picker (now
+      `components/score/barRange{,.svelte}.ts`, one `BarRange` each) or
+      "Whole part" in one tap. Key goes in every part from the note's bar
+      until the next key change. Pitches never change (`ClefSpec` gained
+      `octaveChange`; `clefRunEnd`, `nextKeyChange` added). Known: the
+      engine draws treble 8vb an octave low (it reads `<pitch>` as written
+      on a treble staff), so a tenor part set to it shows ledger lines;
+      fix belongs in `~/projects/notation-engine`.
 - [ ] 4. Bar tools: insert/delete bars (`insertMeasures`, `deleteMeasure`),
       a measures mode for range selection, side-by-side polish with the PDF.
 

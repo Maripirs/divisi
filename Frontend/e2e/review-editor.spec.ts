@@ -4,6 +4,8 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 // note on the engraved score (the tap must select exactly that note: a past
 // renderer picked the one before it), transpose it, undo, redo, save the
 // working draft, reload and find the edit in the draft, then Discard it.
+// The same round trip for the clef tool (over bars picked on the score, then
+// the whole part) and the key tool.
 //
 // Needs a piece the test user administers, with a music file and a PDF and
 // no pending draft (so Discard can only ever drop the draft this test made).
@@ -12,7 +14,8 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 //
 //   E2E_BASE_URL=https://localhost:5174 npx playwright test review-editor
 //
-// `E2E_SHOTS_DIR` also saves desktop and phone screenshots of the toolbar.
+// `E2E_SHOTS_DIR` also saves desktop and phone screenshots of the toolbar
+// and of the clef tool with a range picked.
 
 const API_BASE = process.env.PUBLIC_API_BASE_URL ?? 'http://localhost:8000';
 const BASE_URL = process.env.E2E_BASE_URL ?? 'https://localhost:5173';
@@ -95,15 +98,24 @@ async function enterEditMode(page: Page): Promise<void> {
 	});
 }
 
-const probeCall = <T>(page: Page, fn: string, arg?: number) =>
+const probeCall = <T>(page: Page, fn: string, arg?: unknown) =>
 	page.evaluate(
 		([name, value]) => {
-			const probe = (window as unknown as { __divisiReviewProbe: Record<string, (v?: number) => unknown> })
+			const probe = (window as unknown as { __divisiReviewProbe: Record<string, (v?: unknown) => unknown> })
 				.__divisiReviewProbe;
-			return JSON.parse(JSON.stringify(probe[name as string](value as number | undefined) ?? null));
+			return JSON.parse(JSON.stringify(probe[name as string](value) ?? null));
 		},
 		[fn, arg] as const
 	) as Promise<T>;
+
+/** Scrolls the score pane so note `index` sits near the top of it (on a
+ * phone with the clef tool open the pane is short). */
+async function scrollToNote(page: Page, index: number): Promise<void> {
+	const rect = await probeCall<{ y: number } | null>(page, 'noteRect', index);
+	expect(rect, `note ${index} is not laid out`).not.toBeNull();
+	const box = (await page.locator('.pane-score-scroll').boundingBox())!;
+	await page.locator('.pane-score-scroll').evaluate((el, by) => (el.scrollTop += by), rect!.y - box.y - 30);
+}
 
 /** Taps the centre of note `index`'s head and returns what got selected. */
 async function tapNote(page: Page, index: number): Promise<ProbeNote | null> {
@@ -230,6 +242,137 @@ test.describe('review page note editor', () => {
 		}
 	});
 
+	test('clef over picked bars and the whole part, key, undo, redo, save, reload, discard', async ({
+		page,
+		request
+	}) => {
+		const token = await authToken(page);
+		const pieceId = await findPiece(request, token);
+		test.skip(!pieceId, 'No piece with music + PDF and no pending draft for the test user.');
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`/piece/${pieceId}/review?e2e`);
+		await waitSettled(page);
+		await enterEditMode(page);
+
+		// The tenor staff (the Lacrimosa demo's reads in treble 8vb); any part
+		// with four or more bars of notes would do.
+		const staves = await probeCall<{ partId: string; staff: number; name: string }[]>(page, 'staves');
+		const tenor = staves.find((s) => /tenor/i.test(s.name)) ?? staves[0];
+		const notes = await probeCall<ProbeNote[]>(page, 'notes');
+		const pitched = (n: ProbeNote) => n.partId === tenor.partId && !n.isRest && !n.isGrace && !n.isChord && !!n.pitch;
+		const firstBar = notes.find(pitched)!.measureIndex;
+		const inBar = (bar: number) => notes.find((n) => n.partId === tenor.partId && n.measureIndex === bar && !n.isGrace)!;
+		const target = notes.find(pitched)!;
+		const [barA, barB] = [firstBar + 1, firstBar + 2];
+		const bars = (await probeCall<unknown[]>(page, 'clefs', tenor)).length;
+		expect(bars).toBeGreaterThan(barB + 1);
+		const pitchesBefore = notes.map((n) => midi(n.pitch));
+		const clefsBefore = await probeCall<{ sign: string; line: number }[]>(page, 'clefs', tenor);
+		const keyBefore = await probeCall<number | null>(page, 'keyAt', target.index);
+		const draftBefore = await pendingDraft(request, token, pieceId!);
+		let draftId: string | null = null;
+		const allPitches = async () => (await probeCall<ProbeNote[]>(page, 'notes')).map((n) => midi(n.pitch));
+		const clefs = () => probeCall<{ sign: string; line: number; octaveChange?: number }[]>(page, 'clefs', tenor);
+
+		try {
+			await scrollToNote(page, target.index);
+			expect((await tapNote(page, target.index))?.index).toBe(target.index);
+			await page.getByRole('button', { name: 'Staff', exact: true }).click();
+			const tools = page.getByRole('group', { name: /^Clef for / });
+			await expect(tools).toBeVisible();
+
+			// Bass over two bars picked on the score: the taps name bars and
+			// leave the selected note alone.
+			await tools.getByRole('button', { name: 'Bass clef' }).click();
+			await tools.getByRole('button', { name: 'Pick on score' }).click();
+			await expect(page.getByText('Tap the first bar on the score.')).toBeVisible();
+			await scrollToNote(page, inBar(barA).index);
+			await tapNote(page, inBar(barA).index);
+			await expect(page.getByText('Now tap the last bar.')).toBeVisible();
+			await scrollToNote(page, inBar(barB).index);
+			const stillSelected = await tapNote(page, inBar(barB).index);
+			expect(stillSelected?.index).toBe(target.index);
+			await expect(tools.getByLabel('From bar')).toHaveValue(String(barA + 1));
+			await expect(tools.getByLabel('To bar')).toHaveValue(String(barB + 1));
+			if (SHOTS_DIR) {
+				await scrollToNote(page, target.index);
+				await page.screenshot({ path: `${SHOTS_DIR}/review-clef-DL.png` });
+			}
+
+			await tools.getByRole('button', { name: 'Apply', exact: true }).click();
+			let after = await clefs();
+			expect(after[barA]).toEqual({ sign: 'F', line: 4 });
+			expect(after[barB]).toEqual({ sign: 'F', line: 4 });
+			expect(after[barA - 1]).toEqual(clefsBefore[barA - 1]);
+			expect(after[barB + 1]).toEqual(clefsBefore[barB + 1]);
+			expect(await allPitches()).toEqual(pitchesBefore);
+
+			// Alto for the whole part in one tap.
+			await tools.getByRole('button', { name: /^Alto clef/ }).click();
+			await tools.getByRole('button', { name: 'Whole part' }).click();
+			after = await clefs();
+			expect(after.every((c) => c?.sign === 'C' && c.line === 3)).toBe(true);
+			expect(await allPitches()).toEqual(pitchesBefore);
+
+			// Two sharps from the selected note's bar, every part.
+			await page.getByRole('button', { name: 'Key', exact: true }).click();
+			await page.getByLabel('Key signature').selectOption({ label: '2 sharps (D major / B minor)' });
+			await page.getByRole('button', { name: 'Apply', exact: true }).click();
+			expect(await probeCall<number>(page, 'keyAt', target.index)).toBe(2);
+			const otherPart = notes.find((n) => n.partId !== tenor.partId && n.measureIndex === target.measureIndex);
+			if (otherPart) expect(await probeCall<number>(page, 'keyAt', otherPart.index)).toBe(2);
+			expect(await allPitches()).toEqual(pitchesBefore);
+
+			// Undo walks back key, whole part, range; redo comes forward again.
+			const undo = page.getByRole('button', { name: /^Undo/ });
+			const redo = page.getByRole('button', { name: /^Redo/ });
+			await undo.click();
+			expect(await probeCall<number | null>(page, 'keyAt', target.index)).toBe(keyBefore);
+			await undo.click();
+			expect((await clefs())[barA]).toEqual({ sign: 'F', line: 4 });
+			expect((await clefs())[barB + 1]).toEqual(clefsBefore[barB + 1]);
+			await undo.click();
+			expect(await clefs()).toEqual(clefsBefore);
+			await expect(page.getByText('Unsaved changes')).toBeHidden();
+			await redo.click();
+			await redo.click();
+			await redo.click();
+			expect((await clefs()).every((c) => c?.sign === 'C' && c.line === 3)).toBe(true);
+			expect(await probeCall<number>(page, 'keyAt', target.index)).toBe(2);
+
+			await waitSettled(page);
+			await page.getByRole('button', { name: 'Save draft' }).click();
+			await expect(page.getByRole('button', { name: 'Approve and publish' })).toBeVisible({ timeout: 30_000 });
+			draftId = await pendingDraft(request, token, pieceId!);
+			expect(draftId).not.toBeNull();
+			expect(draftBefore).toBeNull();
+
+			await page.reload();
+			await waitSettled(page);
+			await enterEditMode(page);
+			expect((await clefs()).every((c) => c?.sign === 'C' && c.line === 3)).toBe(true);
+			expect(await probeCall<number>(page, 'keyAt', target.index)).toBe(2);
+			expect(await allPitches()).toEqual(pitchesBefore);
+
+			await page.getByRole('button', { name: 'Discard draft' }).click();
+			await page.getByRole('button', { name: 'Discard draft' }).last().click();
+			await expect(page.getByRole('button', { name: 'Approve and publish' })).toBeHidden({ timeout: 30_000 });
+			expect(await pendingDraft(request, token, pieceId!)).toBeNull();
+			draftId = null;
+			await waitSettled(page);
+			await enterEditMode(page);
+			expect(await clefs()).toEqual(clefsBefore);
+		} finally {
+			const leftover = draftId ?? (draftBefore ? null : await pendingDraft(request, token, pieceId!));
+			if (leftover) {
+				await request.post(`${API_BASE}/library/versions/${leftover}/reject`, {
+					headers: { Authorization: `Bearer ${token}` }
+				});
+			}
+		}
+	});
+
 	test('phone width: the toolbar fits and a tap selects', async ({ page, request }) => {
 		const token = await authToken(page);
 		const pieceId = await findPiece(request, token);
@@ -248,5 +391,23 @@ test.describe('review page note editor', () => {
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 		expect(overflow).toBeLessThanOrEqual(0);
 		if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/review-editor-PL.png` });
+
+		// The clef tool fits too, with a range picked on the score.
+		await page.getByRole('button', { name: 'Staff', exact: true }).click();
+		const tools = page.getByRole('group', { name: /^Clef for / });
+		await expect(tools).toBeVisible();
+		await tools.getByRole('button', { name: 'Pick on score' }).click();
+		const notes = await probeCall<ProbeNote[]>(page, 'notes');
+		const selected = (await probeCall<ProbeNote>(page, 'selected'))!;
+		const sameStaff = notes.filter((n) => n.partId === selected.partId && !n.isGrace);
+		const next = sameStaff.find((n) => n.measureIndex === selected.measureIndex + 1)!;
+		await scrollToNote(page, selected.index);
+		await tapNote(page, selected.index);
+		await scrollToNote(page, next.index);
+		await tapNote(page, next.index);
+		await expect(tools.getByLabel('To bar')).toHaveValue(String(next.measureIndex + 1));
+		await scrollToNote(page, selected.index);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+		if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/review-clef-PL.png` });
 	});
 });

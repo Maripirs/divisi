@@ -17,10 +17,12 @@
 	import { clampZoom, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP } from '$lib/actions/pinchZoom';
 	import { parseMusicXmlFile } from '$lib/musicxml/parser';
 	import { applyPartNameAssignments, type PartNameAssignment } from '$lib/musicxml/partNameRewriter';
-	import { EditableScore, type DurationType, type NotePitch } from '$lib/musicxml/editableScore';
+	import { EditableScore, sameClef, type ClefSpec, type DurationType, type NotePitch } from '$lib/musicxml/editableScore';
 	import { EditHistory } from '$lib/musicxml/editHistory';
 	import { matchEditableNotes, stepEditableNote, type NoteMatch } from '$lib/components/score/editableNoteMatch';
 	import { printedMeasureNumber } from '$lib/components/score/engineAdapter';
+	import { BarRange } from '$lib/components/score/barRange.svelte';
+	import { measureIndexForNumber, measureNumberAt } from '$lib/components/score/barRange';
 	import { capitalize } from '$lib/notation/voicePartAssignment';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -107,39 +109,18 @@
 
 	// Whether the floating AI-edit chat panel is expanded. Independent of
 	// the measure-range state below -- a click on the score while this is
-	// closed still populates `measureStartInput`/`measureEndInput`, so
-	// opening the panel afterward shows the range already filled in.
+	// closed still fills `aiRange`, so opening the panel afterward shows the
+	// range already filled in.
 	let chatOpen = $state(false);
 
-	// AI-edit measure-range picker state -- only relevant/shown while
-	// `data.draftId` is null (no pending draft to review instead). Auto-filled
-	// by two clicks on the score (see `handleMeasureClick`), still
-	// hand-editable -- deliberately no visual highlight band in this first
-	// version, just the two number fields. Kept as strings, not numbers, so
-	// the inputs start out genuinely empty rather than "0".
-	let measureStartInput = $state('');
-	let measureEndInput = $state('');
+	// The AI-edit form's bar range: filled by two taps on the score outside
+	// edit mode (`handleScoreMeasureClick`), still hand-editable --
+	// deliberately no visual highlight band, just the two number fields. The
+	// clef tool has its own `BarRange` (`clefRange`), same picker.
+	const aiRange = new BarRange();
 	let message = $state('');
 
-	/** First click after a fresh/completed selection sets the start and
-	 * clears the end; the next click sets the end, swapping the two if it
-	 * landed before the start (so dragging backward doesn't have to be done
-	 * in a particular order to make sense). */
-	function handleMeasureClick(measureNumber: number): void {
-		const start = measureStartInput ? Number(measureStartInput) : null;
-		const end = measureEndInput ? Number(measureEndInput) : null;
-		if (start === null || end !== null) {
-			measureStartInput = String(measureNumber);
-			measureEndInput = '';
-		} else if (measureNumber < start) {
-			measureEndInput = String(start);
-			measureStartInput = String(measureNumber);
-		} else {
-			measureEndInput = String(measureNumber);
-		}
-	}
-
-	let canSubmitEdit = $derived(!!measureStartInput && !!measureEndInput && !!message.trim());
+	let canSubmitEdit = $derived(aiRange.startNumber !== null && aiRange.endNumber !== null && !!message.trim());
 
 	// Playback: this page already re-parses the draft/live version's own
 	// MusicXML into `parsed` above (for the ambiguous-parts panel), which is
@@ -322,6 +303,7 @@
 		if (editing) {
 			editing = false;
 			selectedIndex = null;
+			clefRange.cancel();
 			notice = null;
 			return;
 		}
@@ -384,6 +366,9 @@
 
 	function handleNoteClick(_wholeNotes: number, _midiPitch: number | null, noteId: NoteId): void {
 		if (!editing) return;
+		// Picking the clef tool's bars: the tap names a bar, the selected
+		// note (whose staff the clef is for) stays.
+		if (clefRange.picking) return;
 		// A redraw is pending: the drawn notes are a step behind the model.
 		if (renderTimer !== undefined) return;
 		const index = noteMatch?.engineToEditable.get(noteId);
@@ -392,10 +377,12 @@
 		notice = null;
 	}
 
-	// In edit mode a tap selects a note; it must not also move the AI-edit
-	// range.
+	// Outside edit mode a tap fills the AI-edit range. In edit mode it
+	// selects a note, unless the clef tool's "Pick on score" is armed: then
+	// it fills the clef range instead.
 	function handleScoreMeasureClick(measureNumber: number): void {
-		if (!editing) handleMeasureClick(measureNumber);
+		if (!editing) aiRange.tap(measureNumber);
+		else if (clefRange.picking) clefRange.tap(measureNumber);
 	}
 
 	let selected = $derived.by(() => {
@@ -513,6 +500,144 @@
 		{ alter: 1, sign: '♯', label: m.review_editor_sharp }
 	];
 
+	// --- Clef and key ("Staff") ---
+	//
+	// The toolbar's "Staff" button swaps the note tools for a clef or a key
+	// tool, still about the selected note: the clef goes on that note's part
+	// and staff, over a bar range that defaults to the bars showing the clef
+	// the note reads in (so a misread tenor clef is one Apply away) and can
+	// be retyped, picked on the score with the same two-tap picker as the AI
+	// edit form, or widened to the whole part. The key goes in every part
+	// from the note's bar on, until the next key change. Neither touches a
+	// pitch: the notes move on the staff and sound the same.
+
+	type StaffView = 'clef' | 'key';
+	let staffOpen = $state(false);
+	let staffView = $state<StaffView>('clef');
+	const clefRange = new BarRange();
+	let clefChoice = $state<string | null>(null);
+	let keyChoice = $state(0);
+
+	const CLEFS: { id: string; spec: ClefSpec; label: () => string; title: () => string }[] = [
+		{ id: 'treble', spec: { sign: 'G', line: 2 }, label: m.review_editor_clef_treble, title: m.review_editor_clef_treble_title },
+		{
+			id: 'treble8',
+			spec: { sign: 'G', line: 2, octaveChange: -1 },
+			label: m.review_editor_clef_treble8,
+			title: m.review_editor_clef_treble8_title
+		},
+		{ id: 'bass', spec: { sign: 'F', line: 4 }, label: m.review_editor_clef_bass, title: m.review_editor_clef_bass_title },
+		{ id: 'alto', spec: { sign: 'C', line: 3 }, label: m.review_editor_clef_alto, title: m.review_editor_clef_alto_title }
+	];
+
+	// Tonic of each key signature, -7 flats to 7 sharps, as a letter index
+	// (C = 0) plus an alteration.
+	const MAJOR_TONICS: [number, number][] = [
+		[0, -1], [4, -1], [1, -1], [5, -1], [2, -1], [6, -1], [3, 0],
+		[0, 0], [4, 0], [1, 0], [5, 0], [2, 0], [6, 0], [3, 1], [0, 1]
+	];
+	const MINOR_TONICS: [number, number][] = [
+		[5, -1], [2, -1], [6, -1], [3, 0], [0, 0], [4, 0], [1, 0],
+		[5, 0], [2, 0], [6, 0], [3, 1], [0, 1], [4, 1], [1, 1], [5, 1]
+	];
+	const KEY_FIFTHS = Array.from({ length: 15 }, (_, i) => i - 7);
+
+	function keyLabel(fifths: number): string {
+		const names = m.review_editor_note_names().split(' ');
+		const name = ([letter, alter]: [number, number]) => names[letter] + (ACCIDENTAL_SIGN[alter] ?? '');
+		const major = name(MAJOR_TONICS[fifths + 7]);
+		const minor = name(MINOR_TONICS[fifths + 7]);
+		const count = Math.abs(fifths);
+		if (fifths === 0) return m.review_editor_key_none({ major, minor });
+		if (fifths > 0) return count === 1 ? m.review_editor_key_sharp({ major, minor }) : m.review_editor_key_sharps({ count, major, minor });
+		return count === 1 ? m.review_editor_key_flat({ major, minor }) : m.review_editor_key_flats({ count, major, minor });
+	}
+
+	/** Printed bar numbers <-> the model's 0-based measure indices, by the
+	 * drawn score's own numbering. */
+	const barNumber = (index: number) => measureNumberAt(engineScore?.measures ?? [], index);
+	const barIndex = (n: number) => measureIndexForNumber(engineScore?.measures ?? [], n);
+
+	// What the clef and key tools act on: the selected note's part, staff
+	// and bar, and what is in force there.
+	let staffTarget = $derived.by(() => {
+		if (!selected || !editable) return null;
+		const { partId, staff, measureIndex, index } = selected.note;
+		const staffName =
+			editable.staffCount(partId) > 1 ? m.review_editor_staff_label({ part: selected.partName, staff }) : selected.partName;
+		const nextKey = editable.nextKeyChange(measureIndex);
+		return {
+			partId,
+			staff,
+			measureIndex,
+			staffName,
+			clef: editable.clefAt(index),
+			key: editable.keyAt(index),
+			nextKeyBar: nextKey === null ? null : barNumber(nextKey)
+		};
+	});
+
+	// A new part, staff or bar resets the tools to it: the range to the bars
+	// that show this clef, the choices to what is in force.
+	let staffTargetKey = $derived(staffTarget ? `${staffTarget.partId}|${staffTarget.staff}|${staffTarget.measureIndex}` : null);
+	$effect(() => {
+		const key = staffTargetKey;
+		const open = staffOpen;
+		untrack(() => {
+			if (!key) clefRange.cancel();
+			else if (open) resetStaffTools();
+		});
+	});
+
+	function resetStaffTools(): void {
+		const target = staffTarget;
+		if (!target || !editable) return;
+		clefRange.cancel();
+		clefRange.set(barNumber(target.measureIndex), barNumber(editable.clefRunEnd(target.partId, target.staff, target.measureIndex)));
+		clefChoice = CLEFS.find((c) => sameClef(c.spec, target.clef))?.id ?? null;
+		keyChoice = target.key ?? 0;
+	}
+
+	function toggleStaff(): void {
+		staffOpen = !staffOpen;
+		if (!staffOpen) clefRange.cancel();
+		notice = null;
+	}
+
+	function togglePickBars(): void {
+		if (clefRange.picking) clefRange.cancel();
+		else clefRange.arm();
+		notice = null;
+	}
+
+	function applyClef(wholePart = false): void {
+		const target = staffTarget;
+		const spec = CLEFS.find((c) => c.id === clefChoice)?.spec;
+		if (!target || !spec || !editable) return;
+		clefRange.cancel();
+		let start: number;
+		let end: number;
+		if (wholePart) {
+			start = 0;
+			end = editable.measureCount() - 1;
+			clefRange.set(barNumber(start), barNumber(end));
+		} else {
+			const from = clefRange.startNumber;
+			if (from === null) {
+				notice = m.review_editor_bars_missing();
+				return;
+			}
+			start = barIndex(from);
+			end = barIndex(clefRange.endNumber ?? from);
+		}
+		edit((score) => score.setClefRange(target.partId, target.staff, start, end, spec), m.review_editor_clef_refused());
+	}
+
+	function applyKey(): void {
+		const fifths = keyChoice;
+		edit((score, index) => score.setKey(index, fifths), m.review_editor_key_refused());
+	}
+
 	/** Desktop shortcuts, only in edit mode and never while typing in a
 	 * field (the AI-edit form, the part pickers). */
 	function handleKeydown(event: KeyboardEvent): void {
@@ -550,7 +675,8 @@
 				toRest();
 				break;
 			case 'Escape':
-				selectedIndex = null;
+				if (clefRange.picking) clefRange.cancel();
+				else selectedIndex = null;
 				notice = null;
 				break;
 			default:
@@ -629,6 +755,11 @@
 				return id ? (scoreView?.noteClientRect(id) ?? null) : null;
 			},
 			selected: () => (selectedIndex !== null ? (editable?.get(selectedIndex) ?? null) : null),
+			staves: () => (editable?.staffSlots() ?? []).map((slot) => ({ ...slot, name: editable?.partName(slot.partId) ?? '' })),
+			// The clef of one staff in every bar, and the key a note reads in.
+			clefs: (slot: { partId: string; staff: number }) =>
+				Array.from({ length: editable?.measureCount() ?? 0 }, (_, i) => editable?.clefAtMeasure(slot.partId, slot.staff, i) ?? null),
+			keyAt: (index: number) => editable?.keyAt(index) ?? null,
 			settled: () => !scoreRendering && renderTimer === undefined && drawnXml === renderXml
 		};
 		(window as unknown as { __divisiReviewProbe?: typeof probe }).__divisiReviewProbe = probe;
@@ -795,103 +926,231 @@
 					{#if selected}
 						{@const note = selected.note}
 						{@const duration = selected.duration}
-						<div class="note-label">
+						<div class="note-label" class:note-mode={!staffOpen} title={m.review_editor_selected({ part: selected.partName, bar: selected.bar })}>
 							<strong>{pitchLabel(note.isRest ? null : note.pitch)}</strong>
 							<span>{m.review_editor_selected({ part: selected.partName, bar: selected.bar })}</span>
 						</div>
-						<div class="tool-group">
-							<button
-								type="button"
-								class="tool-btn"
-								onclick={(e) => transpose(e.shiftKey ? -12 : -1)}
-								disabled={note.isRest}
-								aria-label={m.review_editor_pitch_down()}
-								title={m.review_editor_pitch_down()}
-							>
-								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
-							</button>
-							<button
-								type="button"
-								class="tool-btn"
-								onclick={(e) => transpose(e.shiftKey ? 12 : 1)}
-								disabled={note.isRest}
-								aria-label={m.review_editor_pitch_up()}
-								title={m.review_editor_pitch_up()}
-							>
-								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
-							</button>
-						</div>
-						<div class="segmented" role="group" aria-label={m.review_editor_accidentals()}>
-							{#each ACCIDENTALS as accidental (accidental.alter)}
-								<button
-									type="button"
-									class="glyph"
-									class:active={!note.isRest && note.pitch?.alter === accidental.alter}
-									onclick={() => setAccidental(accidental.alter)}
-									disabled={note.isRest}
-									aria-label={accidental.label()}
-									aria-pressed={!note.isRest && note.pitch?.alter === accidental.alter}
-									title={accidental.label()}>{accidental.sign}</button
-								>
-							{/each}
-						</div>
-						<div class="segmented" role="group" aria-label={m.review_editor_durations()}>
-							{#each DURATIONS as value (value.type)}
-								<button
-									type="button"
-									class:active={duration?.type === value.type}
-									onclick={() => setDuration(value.type)}
-									aria-label={value.label()}
-									aria-pressed={duration?.type === value.type}
-									title={value.label()}
-								>
-									<svg viewBox="0 0 24 24" aria-hidden="true" class="note-glyph">
-										{#if value.type === 'whole'}
-											<ellipse cx="12" cy="13" rx="5.2" ry="3.6" class="hollow" />
-										{:else}
-											<ellipse cx="9.5" cy="17" rx="4.4" ry="3.2" transform="rotate(-20 9.5 17)" class:hollow={value.type === 'half'} />
-											<path d="M13.6 16V3" class="stem" />
-											{#if value.type === 'eighth' || value.type === '16th'}
-												<path d="M13.6 3c0 3.5 4.4 4 4.4 8.5" class="stem" />
-											{/if}
-											{#if value.type === '16th'}
-												<path d="M13.6 7c0 3.5 4.4 4 4.4 8.5" class="stem" />
-											{/if}
-										{/if}
-									</svg>
+						{#if staffOpen && staffTarget}
+							<div class="segmented" role="group" aria-label={m.review_editor_staff_view()}>
+								<button type="button" class="text" class:active={staffView === 'clef'} aria-pressed={staffView === 'clef'} onclick={() => (staffView = 'clef')}>
+									{m.review_editor_clef()}
 								</button>
-							{/each}
+								<button
+									type="button"
+									class="text"
+									class:active={staffView === 'key'}
+									aria-pressed={staffView === 'key'}
+									onclick={() => {
+										clefRange.cancel();
+										staffView = 'key';
+									}}
+								>
+									{m.review_editor_key()}
+								</button>
+							</div>
+						{:else}
+							<div class="tool-group">
+								<button
+									type="button"
+									class="tool-btn"
+									onclick={(e) => transpose(e.shiftKey ? -12 : -1)}
+									disabled={note.isRest}
+									aria-label={m.review_editor_pitch_down()}
+									title={m.review_editor_pitch_down()}
+								>
+									<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+								</button>
+								<button
+									type="button"
+									class="tool-btn"
+									onclick={(e) => transpose(e.shiftKey ? 12 : 1)}
+									disabled={note.isRest}
+									aria-label={m.review_editor_pitch_up()}
+									title={m.review_editor_pitch_up()}
+								>
+									<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+								</button>
+							</div>
+							<div class="segmented" role="group" aria-label={m.review_editor_accidentals()}>
+								{#each ACCIDENTALS as accidental (accidental.alter)}
+									<button
+										type="button"
+										class="glyph"
+										class:active={!note.isRest && note.pitch?.alter === accidental.alter}
+										onclick={() => setAccidental(accidental.alter)}
+										disabled={note.isRest}
+										aria-label={accidental.label()}
+										aria-pressed={!note.isRest && note.pitch?.alter === accidental.alter}
+										title={accidental.label()}>{accidental.sign}</button
+									>
+								{/each}
+							</div>
+							<div class="segmented phone-row-2" role="group" aria-label={m.review_editor_durations()}>
+								{#each DURATIONS as value (value.type)}
+									<button
+										type="button"
+										class:active={duration?.type === value.type}
+										onclick={() => setDuration(value.type)}
+										aria-label={value.label()}
+										aria-pressed={duration?.type === value.type}
+										title={value.label()}
+									>
+										<svg viewBox="0 0 24 24" aria-hidden="true" class="note-glyph">
+											{#if value.type === 'whole'}
+												<ellipse cx="12" cy="13" rx="5.2" ry="3.6" class="hollow" />
+											{:else}
+												<ellipse cx="9.5" cy="17" rx="4.4" ry="3.2" transform="rotate(-20 9.5 17)" class:hollow={value.type === 'half'} />
+												<path d="M13.6 16V3" class="stem" />
+												{#if value.type === 'eighth' || value.type === '16th'}
+													<path d="M13.6 3c0 3.5 4.4 4 4.4 8.5" class="stem" />
+												{/if}
+												{#if value.type === '16th'}
+													<path d="M13.6 7c0 3.5 4.4 4 4.4 8.5" class="stem" />
+												{/if}
+											{/if}
+										</svg>
+									</button>
+								{/each}
+								<button
+									type="button"
+									class:active={(duration?.dots ?? 0) > 0}
+									onclick={toggleDot}
+									disabled={!duration?.type}
+									aria-label={m.review_editor_dot()}
+									aria-pressed={(duration?.dots ?? 0) > 0}
+									title={m.review_editor_dot()}
+								>
+									<svg viewBox="0 0 24 24" aria-hidden="true" class="note-glyph"><circle cx="12" cy="12" r="2.6" /></svg>
+								</button>
+							</div>
 							<button
 								type="button"
-								class:active={(duration?.dots ?? 0) > 0}
-								onclick={toggleDot}
-								disabled={!duration?.type}
-								aria-label={m.review_editor_dot()}
-								aria-pressed={(duration?.dots ?? 0) > 0}
-								title={m.review_editor_dot()}
+								class="btn btn-compact phone-row-2"
+								onclick={toRest}
+								disabled={note.isRest}
+								aria-label={m.review_editor_to_rest()}
+								title={m.review_editor_to_rest()}
 							>
-								<svg viewBox="0 0 24 24" aria-hidden="true" class="note-glyph"><circle cx="12" cy="12" r="2.6" /></svg>
+								{m.review_editor_rest_label()}
 							</button>
-						</div>
+						{/if}
 						<button
 							type="button"
 							class="btn btn-compact"
-							onclick={toRest}
-							disabled={note.isRest}
-							aria-label={m.review_editor_to_rest()}
-							title={m.review_editor_to_rest()}
+							class:active={staffOpen}
+							onclick={toggleStaff}
+							aria-pressed={staffOpen}
+							title={m.review_editor_staff_title()}
 						>
-							{m.review_editor_rest_label()}
+							{m.review_editor_staff()}
 						</button>
 						<button
 							type="button"
-							class="tool-btn"
+							class="tool-btn phone-row-2"
 							onclick={() => (selectedIndex = null)}
 							aria-label={m.review_editor_clear_selection()}
 							title={m.review_editor_clear_selection()}
 						>
 							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
 						</button>
+						{#if staffOpen && staffTarget}
+							{@const target = staffTarget}
+							{#if staffView === 'clef'}
+								<div class="staff-tools" role="group" aria-label={m.review_editor_clefs({ staff: target.staffName })}>
+									<div class="segmented" role="group" aria-label={m.review_editor_clef()}>
+										{#each CLEFS as clef (clef.id)}
+											<button
+												type="button"
+												class="text"
+												class:active={clefChoice === clef.id}
+												aria-pressed={clefChoice === clef.id}
+												aria-label={clef.title()}
+												title={clef.title()}
+												onclick={() => (clefChoice = clef.id)}>{clef.label()}</button
+											>
+										{/each}
+									</div>
+									<button
+										type="button"
+										class="btn btn-compact"
+										onclick={() => applyClef(true)}
+										disabled={!clefChoice || clefRange.picking}
+										title={m.review_editor_clef_whole_title({ staff: target.staffName })}
+									>
+										{m.review_editor_clef_whole()}
+									</button>
+									<div class="bar-range">
+										<span>{m.review_editor_bars()}</span>
+										<input
+											type="number"
+											min="1"
+											class="bar-input"
+											bind:value={clefRange.start}
+											disabled={clefRange.picking}
+											aria-label={m.review_editor_bar_from()}
+										/>
+										<span>{m.review_editor_bars_to()}</span>
+										<input
+											type="number"
+											min="1"
+											class="bar-input"
+											bind:value={clefRange.end}
+											disabled={clefRange.picking}
+											aria-label={m.review_editor_bar_to()}
+										/>
+										<button
+											type="button"
+											class="btn btn-compact pick-btn"
+											class:active={clefRange.picking}
+											aria-pressed={clefRange.picking}
+											aria-label={clefRange.picking ? m.review_editor_pick_cancel() : m.review_editor_pick_bars()}
+											onclick={togglePickBars}
+											title={m.review_editor_pick_bars_title()}
+										>
+											<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-.5V4a1.5 1.5 0 0 1 3 0v6m0-1.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-.6a6 6 0 0 1-4.6-2.2L3.3 15a1.5 1.5 0 0 1 2.3-2L9 16" /></svg>
+											<span class="wide-only">{clefRange.picking ? m.review_editor_pick_cancel() : m.review_editor_pick_bars()}</span>
+										</button>
+										<button
+											type="button"
+											class="btn btn-primary btn-compact"
+											onclick={() => applyClef()}
+											disabled={!clefChoice || clefRange.picking}
+											title={m.review_editor_clef_apply_title({ staff: target.staffName })}
+										>
+											{m.review_editor_clef_apply()}
+										</button>
+									</div>
+									<p class="hint staff-hint" class:picking={clefRange.picking} role="status">
+										{#if clefRange.picking}
+											{clefRange.startNumber === null ? m.review_editor_pick_first() : m.review_editor_pick_last()}
+										{:else}
+											{m.review_editor_clef_hint({ staff: target.staffName })}
+										{/if}
+									</p>
+								</div>
+							{:else}
+								<div class="staff-tools" role="group" aria-label={m.review_editor_key()}>
+									<select class="key-select" bind:value={keyChoice} aria-label={m.review_editor_key_select()}>
+										{#each KEY_FIFTHS as fifths (fifths)}
+											<option value={fifths}>{keyLabel(fifths)}</option>
+										{/each}
+									</select>
+									<button
+										type="button"
+										class="btn btn-primary btn-compact"
+										onclick={applyKey}
+										title={m.review_editor_key_apply_title({ bar: selected.bar })}
+									>
+										{m.review_editor_key_apply()}
+									</button>
+									<p class="hint staff-hint">
+										{target.nextKeyBar === null
+											? m.review_editor_key_hint_to_end({ bar: selected.bar })
+											: m.review_editor_key_hint_until({ bar: selected.bar, next: target.nextKeyBar })}
+									</p>
+								</div>
+							{/if}
+						{/if}
 					{:else}
 						<p class="hint">{m.review_editor_tap_hint()}</p>
 					{/if}
@@ -992,11 +1251,11 @@
 				<div class="measure-fields">
 					<label class="field">
 						<span>{m.ai_edit_start_label()}</span>
-						<input type="number" name="measure_start" min="1" bind:value={measureStartInput} required />
+						<input type="number" name="measure_start" min="1" bind:value={aiRange.start} required />
 					</label>
 					<label class="field">
 						<span>{m.ai_edit_end_label()}</span>
-						<input type="number" name="measure_end" min="1" bind:value={measureEndInput} required />
+						<input type="number" name="measure_end" min="1" bind:value={aiRange.end} required />
 					</label>
 				</div>
 				<div class="composer-row">
@@ -1624,6 +1883,114 @@
 		stroke: currentColor;
 		stroke-width: 1.6;
 		stroke-linecap: round;
+	}
+
+	.segmented button.text {
+		padding: 0 0.55rem;
+		font: inherit;
+		font-size: 0.8125rem;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.btn-compact.active {
+		border-color: var(--accent);
+		color: var(--accent);
+		background: var(--surface);
+	}
+
+	/* The clef or key tool: its own full-width row(s) under the label. */
+	.staff-tools {
+		flex: 1 0 100%;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.6rem;
+	}
+
+	.bar-range {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.8125rem;
+	}
+
+	.bar-range > span {
+		color: var(--text-muted);
+	}
+
+	.bar-input,
+	.key-select {
+		font: inherit;
+		font-size: 0.875rem;
+		min-height: 2.125rem;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: var(--text);
+	}
+
+	.bar-input {
+		width: 3.75rem;
+		padding: 0 0.4rem;
+	}
+
+	.pick-btn svg {
+		width: 16px;
+		height: 16px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.key-select {
+		max-width: 100%;
+		padding: 0 0.5rem;
+	}
+
+	.staff-hint {
+		flex: 1 0 100%;
+		font-size: 0.75rem;
+	}
+
+	/* Phones: the score pane is short, so the tools keep to two or three
+	   rows. With the note tools showing, the label drops its part and bar
+	   (the ring on the score shows where; the label's title still says) to
+	   make room for "Staff". In the clef tool "Pick on score" goes icon only
+	   (its name stays in aria-label and title) and the standing hint gives
+	   way, except the picking prompts, which say what to tap. */
+	@media (max-width: 699px) {
+		.note-label.note-mode span {
+			display: none;
+		}
+
+		/* "Staff" up on the first row with the pitch tools. */
+		.note-tools .phone-row-2 {
+			order: 1;
+		}
+
+		.note-tools .staff-tools {
+			order: 2;
+		}
+
+		.wide-only {
+			display: none;
+		}
+
+		.pick-btn {
+			padding: 0 0.55rem;
+		}
+
+		.segmented button.text {
+			padding: 0 0.4rem;
+			font-size: 0.75rem;
+		}
+
+		.staff-hint:not(.picking) {
+			display: none;
+		}
 	}
 
 	.edit-notice {

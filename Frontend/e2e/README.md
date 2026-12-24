@@ -42,7 +42,8 @@ notation-engine engraving, and a real Backend round-trip.
 
 - `review-editor.spec.ts`: the review page's "Edit notes" mode: taps land
   on the tapped note, transpose, undo/redo, save to the working draft,
-  reload, Discard. Needs the local Backend and a piece the test user
+  reload, Discard; the same round trip for the clef tool (a bar range
+  picked on the score, then the whole part) and the key tool. Needs the local Backend and a piece the test user
   administers with music + PDF and no pending draft (`E2E_REVIEW_PIECE_ID`
   to pick one); it writes a draft and discards it, so local only.
   `E2E_SHOTS_DIR` saves desktop and phone screenshots.
