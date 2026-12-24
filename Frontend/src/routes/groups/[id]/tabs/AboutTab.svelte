@@ -145,6 +145,14 @@
 	<section class="card">
 		<p class="card-eyebrow">{m.groups_settings()}</p>
 		<div class="list-row"><span>{m.groups_join_code()}</span><span class="dim">{data.group.join_code}</span></div>
+		<!-- Same copy row as the member view's below. The short `/<nickname>`
+		     link already shows in the nickname card, so it isn't repeated. -->
+		<div class="list-row">
+			<span>{m.groups_join_link()}</span>
+			<button type="button" class="text-link" onclick={() => copyJoinLink()}>
+				{joinLinkCopied ? m.groups_copied() : m.groups_copy_link()}
+			</button>
+		</div>
 	</section>
 
 	<section class="card">
