@@ -7,7 +7,7 @@ vi.mock('$env/static/public', () => ({ PUBLIC_API_BASE_URL: 'https://api.test' }
 vi.mock('$lib/i18n', () => ({ lh: (path: string) => path }));
 
 const { loadNicknameGate, unlockNicknameGate } = await import('./nicknameGate');
-const { resolveCleanPath } = await import('./cleanUrls');
+const { resolveCleanPath, resumeGuestPieceAccess } = await import('./cleanUrls');
 
 const API = 'https://api.test';
 const JOIN_CODE = 'ABCD2345';
@@ -160,10 +160,21 @@ describe('loadNicknameGate', () => {
 		expect(err).toMatchObject({ status: 303, location: `/join/${JOIN_CODE}` });
 	});
 
-	it('sends a returning guest on a piece link to the guest player with ?code=', async () => {
+	it('falls back to the guest player with ?code= when a full load reached the gate anyway', async () => {
+		// `reroute` normally renders this piece link as the player in place;
+		// landing here on a full load means that lookup blipped.
 		const { fetchFn } = fakeBackend(group);
 		const { cookies } = cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' });
 		const err = await thrown(loadNicknameGate(ctx(fetchFn, cookies, { segment: 'der-abend' })));
+		expect(err).toMatchObject({ status: 303, location: `/piece/piece-1?code=${JOIN_CODE}` });
+	});
+
+	it('sends a signed-in non-member holding a guest cookie on a piece link to the player with ?code=', async () => {
+		// `reroute` never renders a piece in place for a session that isn't
+		// a member's, so this is their normal way in, not a fallback.
+		const { fetchFn } = fakeBackend(group);
+		const { cookies } = cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' });
+		const err = await thrown(loadNicknameGate(ctx(fetchFn, cookies, { token: 'someone-else', segment: 'der-abend' })));
 		expect(err).toMatchObject({ status: 303, location: `/piece/piece-1?code=${JOIN_CODE}` });
 	});
 
@@ -209,11 +220,21 @@ describe('unlockNicknameGate', () => {
 		expect(err).toMatchObject({ status: 303, location: '/sfcc' });
 	});
 
-	it('right password on a piece URL: straight into the guest player', async () => {
+	it('right password on a piece URL: sets the cookie and reloads that clean URL, no code in it', async () => {
 		const { fetchFn, calls } = fakeBackend(group);
-		const err = await thrown(unlockNicknameGate('sfcc', 'der-abend', passwordRequest('s3cret'), cookieJar().cookies, fetchFn));
-		expect(err).toMatchObject({ status: 303, location: `/piece/piece-1?code=${JOIN_CODE}` });
+		const { cookies, store } = cookieJar();
+		const err = await thrown(unlockNicknameGate('sfcc', 'der-abend', passwordRequest('s3cret'), cookies, fetchFn));
+		expect(err).toMatchObject({ status: 303, location: '/sfcc/der-abend' });
+		expect(store.get(`divisi_guest_${JOIN_CODE}`)).toBe('fresh-guest-token');
 		expect(calls).toEqual(['POST /nicknames/sfcc/guest-auth']);
+	});
+
+	it('right password on a piece URL while signed in as a non-member: the guest player with ?code=', async () => {
+		const { fetchFn } = fakeBackend(group);
+		const err = await thrown(
+			unlockNicknameGate('sfcc', 'der-abend', passwordRequest('s3cret'), cookieJar().cookies, fetchFn, 'someone-else')
+		);
+		expect(err).toMatchObject({ status: 303, location: `/piece/piece-1?code=${JOIN_CODE}` });
 	});
 
 	it('right password on an unknown piece lands on the group', async () => {
@@ -256,18 +277,27 @@ describe('resolveCleanPath (the reroute answer)', () => {
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'nope' }, 'member-token', cookies, fetchFn)).toBeNull();
 	});
 
-	it('returning guest: the guest view for the bare URL and tabs, never for a piece', async () => {
+	it('returning guest: the guest view for the bare URL and tabs, the player (no code) for a shared piece', async () => {
 		const { fetchFn } = fakeBackend(group);
 		const { cookies } = cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' });
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: null }, null, cookies, fetchFn)).toBe(`/join/${JOIN_CODE}`);
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'carpool' }, null, cookies, fetchFn)).toBe(`/join/${JOIN_CODE}`);
-		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'der-abend' }, null, cookies, fetchFn)).toBeNull();
+		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'der-abend' }, null, cookies, fetchFn)).toBe('/piece/piece-1');
+		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'old-song' }, null, cookies, fetchFn)).toBeNull();
 	});
 
-	it('signed-in non-member holding a guest cookie: the guest view', async () => {
+	it('guest piece links need a valid guest token', async () => {
+		const { fetchFn } = fakeBackend(group);
+		const stale = cookieJar({ divisi_guest_ABCD2345: 'stale' }).cookies;
+		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'der-abend' }, null, stale, fetchFn)).toBeNull();
+		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'der-abend' }, null, cookieJar().cookies, fetchFn)).toBeNull();
+	});
+
+	it('signed-in non-member holding a guest cookie: the guest view, but the gate for a piece', async () => {
 		const { fetchFn } = fakeBackend(group);
 		const { cookies } = cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' });
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: null }, 'someone-else', cookies, fetchFn)).toBe(`/join/${JOIN_CODE}`);
+		expect(await resolveCleanPath({ nickname: 'sfcc', segment: 'der-abend' }, 'someone-else', cookies, fetchFn)).toBeNull();
 	});
 
 	it('everyone else stays on the gate, with no guest round trip when there are no guest cookies', async () => {
@@ -284,5 +314,39 @@ describe('resolveCleanPath (the reroute answer)', () => {
 		const { cookies } = cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' });
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: null }, null, cookies, fetchFn)).toBeNull();
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: null }, 'member-token', cookies, fetchFn)).toBe('/groups/group-1');
+	});
+});
+
+describe('resumeGuestPieceAccess (the guest player on a clean URL)', () => {
+	const guestCookies = () => cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' }).cookies;
+
+	it('hands a returning guest the join code for the piece the clean URL names', async () => {
+		const { fetchFn, calls } = fakeBackend(group);
+		expect(await resumeGuestPieceAccess('/SFCC/der-abend', 'piece-1', guestCookies(), fetchFn)).toEqual({
+			joinCode: JOIN_CODE,
+			nickname: 'sfcc'
+		});
+		expect(calls).toEqual(['POST /nicknames/sfcc/guest-resume']);
+	});
+
+	it('leaves a bare /piece/{id} visit alone, with no Backend call', async () => {
+		const { fetchFn, calls } = fakeBackend(group);
+		expect(await resumeGuestPieceAccess('/piece/piece-1', 'piece-1', guestCookies(), fetchFn)).toBeNull();
+		expect(await resumeGuestPieceAccess('/sfcc/carpool', 'piece-1', guestCookies(), fetchFn)).toBeNull();
+		expect(await resumeGuestPieceAccess('/sfcc', 'piece-1', guestCookies(), fetchFn)).toBeNull();
+		expect(calls).toEqual([]);
+	});
+
+	it('nothing without a valid guest token for the group', async () => {
+		const { fetchFn } = fakeBackend(group);
+		expect(await resumeGuestPieceAccess('/sfcc/der-abend', 'piece-1', cookieJar().cookies, fetchFn)).toBeNull();
+		const stale = cookieJar({ divisi_guest_ABCD2345: 'stale' }).cookies;
+		expect(await resumeGuestPieceAccess('/sfcc/der-abend', 'piece-1', stale, fetchFn)).toBeNull();
+	});
+
+	it('nothing when the slug names a different piece than the one rendering', async () => {
+		const { fetchFn } = fakeBackend(group);
+		expect(await resumeGuestPieceAccess('/sfcc/der-abend', 'piece-other', guestCookies(), fetchFn)).toBeNull();
+		expect(await resumeGuestPieceAccess('/sfcc/old-song', 'piece-archived', guestCookies(), fetchFn)).toBeNull();
 	});
 });

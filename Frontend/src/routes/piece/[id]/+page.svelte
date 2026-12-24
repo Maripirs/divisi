@@ -74,7 +74,11 @@
 	let {
 		data
 	}: {
-		data: { id: string; guestGate?: { groupName: string; code: string } };
+		data: {
+			id: string;
+			guestGate?: { groupName: string; code: string };
+			guestAccess?: { joinCode: string; nickname: string };
+		};
 	} = $props();
 
 	// A bare `/piece/{id}` link opened logged-out, when the owning group has
@@ -138,8 +142,12 @@
 	// the generic library. Also set after the fact for a signed-in caller on
 	// a bare `/piece/{id}` link who resolved through the owning group's code
 	// (`resolve/+server.ts`'s `joinCode`), so the file/PDF/notes proxies get
-	// the same code a `?code=` link would have carried.
-	let guestJoinCode = $state(page.url.searchParams.get('code'));
+	// the same code a `?code=` link would have carried. A returning guest on
+	// a clean piece URL (`/sfcc/der-abend`) has no `?code=` at all: the
+	// server resolved it from their guest cookie (`data.guestAccess`, see
+	// `+page.server.ts`) so the address bar can keep the clean URL.
+	// svelte-ignore state_referenced_locally
+	let guestJoinCode = $state(data.guestAccess?.joinCode ?? page.url.searchParams.get('code'));
 
 	/** F20 guest expansion: the "From the director" notes for a guest
 	 * viewing this piece via a join code. Read-only; the "My notes" section
@@ -664,7 +672,7 @@
 	 * story. */
 	async function resolveRemote() {
 		try {
-			const code = page.url.searchParams.get('code');
+			const code = data.guestAccess?.joinCode ?? page.url.searchParams.get('code');
 			const res = await fetch(`/piece/${encodeURIComponent(data.id)}/resolve${code ? `?code=${encodeURIComponent(code)}` : ''}`);
 			if (!res.ok) {
 				retryWhileBackendWakes();
@@ -1604,13 +1612,15 @@
 	 * `/welcome` (logged out) or `/home` (logged in), so the library needs the
 	 * explicit `?lib=1` opt-in. A guest who arrived via a specific group's join
 	 * code (`guestJoinCode` set) goes back to that group's page, not the
-	 * unrelated demo library. */
+	 * unrelated demo library: its clean URL (`/sfcc`) when that's how they
+	 * came in, so the join code stays out of the address bar. */
 	function backToLibrary() {
 		if (window.history.length > 1) {
 			history.back();
 			return;
 		}
-		if (guestJoinCode) goto(lh(`/join/${encodeURIComponent(guestJoinCode)}`));
+		if (data.guestAccess) goto(lh(`/${data.guestAccess.nickname}`));
+		else if (guestJoinCode) goto(lh(`/join/${encodeURIComponent(guestJoinCode)}`));
 		else goto(lh('/?lib=1'));
 	}
 </script>

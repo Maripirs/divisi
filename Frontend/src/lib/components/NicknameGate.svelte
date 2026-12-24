@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -21,52 +22,67 @@
 		unlockError
 	}: { gate: NicknameGateData; unlockError: 'wrong' | 'throttled' | 'no_guest_access' | 'server' | null } = $props();
 
+	// No `gate` at all: a client-side navigation that used a `reroute`
+	// answer the browser cached before this visitor logged in or unlocked
+	// (SvelteKit keeps those for the whole session). The server rerouted
+	// the data request afresh, to the group page or player, so this route
+	// was handed that page's data instead. A full load of the same URL asks
+	// `reroute` again server-side and lands on the real page with the clean
+	// URL intact. A full load always renders the gate with its own data, so
+	// this can't loop.
+	const staleReroute = $derived(!gate);
+	onMount(() => {
+		if (staleReroute) location.reload();
+	});
+
 	let submitting = $state(false);
 	const loginHref = $derived(lh(authHref('login', page.url.pathname + page.url.search)));
 </script>
 
 <main class="gate-shell">
-	<div class="status-card">
-		{#if gate.passwordRequired}
-			<p>{m.group_password_gate_title({ group: gate.groupName })}</p>
-			<p class="status-detail-text">{m.group_password_gate_body()}</p>
-			<form class="gate-form" method="POST" action="?/unlock" onsubmit={() => (submitting = true)}>
-				<input
-					type="password"
-					name="password"
-					placeholder={m.login_password()}
-					aria-label={m.login_password()}
-					required
-					autocomplete="current-password"
-				/>
-				{#if unlockError}
-					<p class="status-note status-note--error">
-						{unlockError === 'wrong'
-							? m.join_password_wrong()
-							: unlockError === 'throttled'
-								? m.nickname_gate_throttled()
-								: unlockError === 'no_guest_access'
-									? m.nickname_gate_ask_director()
-									: m.errors_could_not_reach_server()}
-					</p>
+	{#if !staleReroute}
+		<div class="status-card">
+			{#if gate.passwordRequired}
+				<p>{m.group_password_gate_title({ group: gate.groupName })}</p>
+				<p class="status-detail-text">{m.group_password_gate_body()}</p>
+				<form class="gate-form" method="POST" action="?/unlock" onsubmit={() => (submitting = true)}>
+					<input
+						type="password"
+						name="password"
+						placeholder={m.login_password()}
+						aria-label={m.login_password()}
+						required
+						autocomplete="current-password"
+					/>
+					{#if unlockError}
+						<p class="status-note status-note--error">
+							{unlockError === 'wrong'
+								? m.join_password_wrong()
+								: unlockError === 'throttled'
+									? m.nickname_gate_throttled()
+									: unlockError === 'no_guest_access'
+										? m.nickname_gate_ask_director()
+										: m.errors_could_not_reach_server()}
+						</p>
+					{/if}
+					<button class="gate-submit" type="submit" disabled={submitting}>
+						{m.group_password_gate_submit()}
+					</button>
+				</form>
+				{#if !gate.loggedIn}
+					<a class="text-link" href={loginHref}>{m.group_password_gate_login()}</a>
 				{/if}
-				<button class="gate-submit" type="submit" disabled={submitting}>
-					{m.group_password_gate_submit()}
-				</button>
-			</form>
-			{#if !gate.loggedIn}
-				<a class="text-link" href={loginHref}>{m.group_password_gate_login()}</a>
+			{:else}
+				<p class="gate-title">{gate.groupName}</p>
+				<p class="status-detail-text">
+					{gate.loggedIn ? m.nickname_gate_not_member() : m.nickname_gate_ask_director()}
+				</p>
+				{#if !gate.loggedIn}
+					<a class="text-link" href={loginHref}>{m.nickname_gate_login()}</a>
+				{/if}
 			{/if}
-		{:else}
-			<p class="gate-title">{gate.groupName}</p>
-			<p class="status-detail-text">
-				{gate.loggedIn ? m.nickname_gate_not_member() : m.nickname_gate_ask_director()}
-			</p>
-			{#if !gate.loggedIn}
-				<a class="text-link" href={loginHref}>{m.nickname_gate_login()}</a>
-			{/if}
-		{/if}
-	</div>
+		</div>
+	{/if}
 </main>
 
 <style>

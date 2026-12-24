@@ -2,7 +2,7 @@ import type { Cookies } from '@sveltejs/kit';
 import { PUBLIC_API_BASE_URL } from '$env/static/public';
 import { backendJson, BackendApiError } from '$lib/server/backend';
 import { allGuestTokens } from '$lib/server/guestSession';
-import { isTabSegment, type CleanPath } from '$lib/cleanUrls';
+import { isTabSegment, parseCleanPath, type CleanPath } from '$lib/cleanUrls';
 
 /** Server half of the clean URLs (`/sfcc`, `/sfcc/carpool`,
  * `/sfcc/der-abend`): the Backend's `/nicknames/...` lookups, shared by
@@ -131,10 +131,17 @@ export async function authenticateGuest(
  *    group page reads the tab back out of the address bar), `/piece/{id}`
  *    for a piece slug
  *  - a returning guest of a password group (holds a guest-token cookie
- *    for it): `/join/{code}`, the guest view, still under the clean URL
- *  - anyone else, and every guest piece link: `null`. A guest's piece
- *    player needs `?code=` in its URL, which a reroute can't add, so the
- *    gate page redirects them to `/piece/{id}?code=...` instead.
+ *    for it): `/join/{code}`, the guest view, still under the clean URL,
+ *    or `/piece/{id}` for one of the guest view's pieces. The guest player
+ *    doesn't get its join code from this answer (a reroute target can't
+ *    carry a query string): `routes/piece/[id]/+page.server.ts` sees the
+ *    clean URL in its own `url` and resolves the code again from the same
+ *    cookie, see `resumeGuestPieceAccess`.
+ *  - a signed-in non-member on a piece link: `null`, even holding a guest
+ *    cookie. The piece page's guest code lookup is logged-out only (a
+ *    session takes the member path there), so the gate page sends them to
+ *    `/piece/{id}?code=...` as before.
+ *  - anyone else: `null`.
  *
  * The id/code in the answer only ever reaches a caller who already has
  * it: a member, or a guest who already passed this group's password. */
@@ -154,7 +161,37 @@ export async function resolveCleanPath(
 			if (groupId) return `/groups/${groupId}`;
 		}
 	}
-	if (wantsPiece) return null;
+	if (wantsPiece) {
+		if (token) return null;
+		const access = await resumeGuestAccess(clean.nickname, clean.segment, cookies, fetchFn);
+		return access?.piece_id ? `/piece/${access.piece_id}` : null;
+	}
 	const access = await resumeGuestAccess(clean.nickname, null, cookies, fetchFn);
 	return access ? `/join/${access.join_code}` : null;
+}
+
+/** The guest player's join code for a logged-out visit to a clean piece
+ * URL (`/sfcc/der-abend`), which `reroute` rendered as `/piece/{id}`
+ * without any `?code=`. `pathname` is the de-localized address-bar path
+ * (under `reroute`, a load's `url` is still the clean URL); anything that
+ * isn't a clean piece path returns `null`, so a bare `/piece/{id}` visit
+ * never comes through here.
+ *
+ * The code comes from the same `guest-resume` check `resolveCleanPath`
+ * just made, so it only reaches a browser holding a valid guest token for
+ * this group, and it never goes into a URL the guest sees: the page keeps
+ * the clean address and passes the code to its own proxy calls. `null`
+ * too when the slug resolves to some other piece than `pieceId` (a stale
+ * client-side `reroute` answer, say), rather than trusting either one. */
+export async function resumeGuestPieceAccess(
+	pathname: string,
+	pieceId: string,
+	cookies: Cookies,
+	fetchFn: typeof fetch
+): Promise<{ joinCode: string; nickname: string } | null> {
+	const clean = parseCleanPath(pathname);
+	if (!clean || clean.segment === null || isTabSegment(clean.segment)) return null;
+	const access = await resumeGuestAccess(clean.nickname, clean.segment, cookies, fetchFn);
+	if (!access || access.piece_id !== pieceId) return null;
+	return { joinCode: access.join_code, nickname: clean.nickname.toLowerCase() };
 }

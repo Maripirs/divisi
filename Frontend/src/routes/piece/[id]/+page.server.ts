@@ -2,6 +2,8 @@ import { redirect } from '@sveltejs/kit';
 import { PUBLIC_API_BASE_URL } from '$env/static/public';
 import { getPiece } from '$lib/pieces/registry';
 import { readGuestCookie } from '$lib/server/guestSession';
+import { resumeGuestPieceAccess } from '$lib/server/cleanUrls';
+import { deLocalizeUrl } from '$lib/paraglide/runtime';
 import { lh } from '$lib/i18n';
 import type { PageServerLoad } from './$types';
 
@@ -24,19 +26,41 @@ import type { PageServerLoad } from './$types';
  * is already on screen. However long that takes, the user is never looking
  * at a blank pane while it does.
  *
- * The one deliberate network call left here is the logged-out, no-`code`
- * branch below: a single fast unauthenticated lookup that names the owning
- * group so a bare `/piece/{id}` link can show a group-named gate (or go
- * straight into the guest player when the group has no guest password),
- * instead of an unexplained bounce to `/login`. It falls back to that
- * bounce on any error, so a cold Backend still degrades to today's
- * behavior rather than blocking. */
+ * The deliberate network calls left here are both on the logged-out,
+ * no-`code` branch below. One is the clean-URL guest lookup, made only
+ * when the address is a clean piece URL and the browser holds a guest
+ * cookie; `reroute` made the very same call a moment earlier to get here,
+ * so the Backend is already awake for it. The other is a single fast
+ * unauthenticated lookup that names the owning group so a bare
+ * `/piece/{id}` link can show a group-named gate (or go straight into the
+ * guest player when the group has no guest password), instead of an
+ * unexplained bounce to `/login`. It falls back to that bounce on any
+ * error, so a cold Backend still degrades to today's behavior rather than
+ * blocking. */
 export const load: PageServerLoad = async ({ params, locals, url, fetch, cookies }) => {
 	if (!locals.token) {
 		const code = url.searchParams.get('code');
 		if (!code) {
 			// A bundled demo piece needs no login at all, unchanged.
 			if (getPiece(params.id)) return { id: params.id };
+
+			// A returning guest on a clean piece URL (`/sfcc/der-abend`):
+			// `reroute` (`src/hooks.ts`) only sends one here after the
+			// Backend's `guest-resume` accepted their guest cookie, and `url`
+			// is still the clean URL, so this can tell that apart from a bare
+			// `/piece/{id}` visit (which skips straight past). The join code
+			// the guest player needs goes to `+page.svelte` as data instead of
+			// a `?code=` redirect, so the address bar keeps the clean URL. If
+			// the check fails this time round (an expired cookie, a Backend
+			// blip), this falls through to the bare-link flow below, which
+			// reveals no more than a bare link to this piece already would.
+			const guestAccess = await resumeGuestPieceAccess(
+				deLocalizeUrl(url).pathname,
+				params.id,
+				cookies,
+				fetch
+			);
+			if (guestAccess) return { id: params.id, guestAccess };
 
 			// A real Backend piece with no `?code=` yet: resolve which group
 			// owns it so a logged-out visitor sees a gate naming that group,

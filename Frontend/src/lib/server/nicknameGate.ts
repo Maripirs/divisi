@@ -20,11 +20,15 @@ import { guestTabForSegment, isTabSegment, memberTabForSegment, type NicknameGat
  * over anyway, see `Backend/app/api/routes/nicknames.py`).
  *
  * The load still re-checks membership and guest cookies first, as a
- * safety net for a client-side navigation whose `reroute` answer the
- * browser cached before the visitor logged in, and as the one place a
- * guest piece link (`/sfcc/der-abend`) is resolved: the guest player needs
- * `?code=` in its own URL, so that's a redirect to `/piece/{id}?code=...`
- * rather than a reroute. */
+ * safety net for a `reroute` lookup that failed (a Backend blip). A
+ * client-side navigation whose `reroute` answer the browser cached before
+ * the visitor logged in or unlocked never gets this far: the server
+ * reroutes the data request afresh, so the gate page receives another
+ * route's data and reloads itself (see `NicknameGate.svelte`). A logged-out
+ * guest's piece link (`/sfcc/der-abend`) is normally rerouted straight to
+ * the player, which keeps the clean URL and looks its join code up itself
+ * (`resumeGuestPieceAccess`); the gate only redirects to
+ * `/piece/{id}?code=...` as a fallback, see `guestPieceFallback`. */
 
 interface GateContext {
 	nickname: string;
@@ -35,9 +39,21 @@ interface GateContext {
 	search: string;
 }
 
-/** Where a guest with access lands for this clean path. */
+function guestPieceFallback(pieceId: string, joinCode: string): string {
+	return `/piece/${pieceId}?code=${encodeURIComponent(joinCode)}`;
+}
+
+/** Where a guest with access lands for this clean path, when `reroute`
+ * didn't already render it in place. For a piece that's
+ * `guestPieceFallback`: a logged-out guest's piece link is meant to be
+ * rerouted to the player (clean URL kept), so reaching the gate with
+ * access means that lookup failed (a Backend blip during `reroute`) or the
+ * visitor is signed in to an account that isn't a member, which the
+ * player's own code lookup doesn't cover. Either way the old
+ * `/piece/{id}?code=...` redirect still works, and the visitor has already
+ * passed this group's password, so the code in it is theirs to see. */
 function guestDestination(joinCode: string, segment: string | null, pieceId: string | null): string | null {
-	if (segment !== null && !isTabSegment(segment)) return pieceId ? `/piece/${pieceId}?code=${encodeURIComponent(joinCode)}` : null;
+	if (segment !== null && !isTabSegment(segment)) return pieceId ? guestPieceFallback(pieceId, joinCode) : null;
 	const tab = guestTabForSegment(segment);
 	return `/join/${joinCode}${tab ? `?tab=${tab}` : ''}`;
 }
@@ -93,14 +109,23 @@ export async function loadNicknameGate(ctx: GateContext): Promise<{ gate: Nickna
  * would, then:
  *  - group URL or a tab: back to the same clean URL, which `reroute` now
  *    serves as the guest view (`/join/{code}`), tab included
- *  - piece URL: the guest player at `/piece/{id}?code=...`. A slug that
- *    isn't one of the group's shared pieces lands on the group instead. */
+ *  - piece URL: back to the same clean URL too, which `reroute` now serves
+ *    as the guest player (`/piece/{id}`, code looked up server-side by its
+ *    load, never in the address bar). A signed-in non-member, or a
+ *    response with no token to put in the cookie, goes to
+ *    `/piece/{id}?code=...` instead (see `guestPieceFallback`). A slug that
+ *    isn't one of the group's shared pieces lands on the group.
+ *
+ * History works out as it does for a tab URL: the player sits on the
+ * same clean URL the gate was on, and any later load of it (cookie now
+ * set) reroutes to the player rather than re-prompting. */
 export async function unlockNicknameGate(
 	nickname: string,
 	segment: string | null,
 	request: Request,
 	cookies: Cookies,
-	fetchFn: typeof fetch
+	fetchFn: typeof fetch,
+	token: string | null = null
 ) {
 	const form = await request.formData();
 	const password = String(form.get('password') ?? '');
@@ -117,8 +142,10 @@ export async function unlockNicknameGate(
 
 	const { access } = result;
 	if (access.token) setGuestCookie(cookies, access.join_code, access.token);
+	const groupPath = `/${nickname.toLowerCase()}`;
 	if (wantsPiece && access.piece_id) {
-		throw redirect(303, lh(`/piece/${access.piece_id}?code=${encodeURIComponent(access.join_code)}`));
+		if (access.token && !token) throw redirect(303, lh(`${groupPath}/${segment!.toLowerCase()}`));
+		throw redirect(303, lh(guestPieceFallback(access.piece_id, access.join_code)));
 	}
-	throw redirect(303, lh(`/${nickname.toLowerCase()}${segment && !wantsPiece ? `/${segment.toLowerCase()}` : ''}`));
+	throw redirect(303, lh(`${groupPath}${segment && !wantsPiece ? `/${segment.toLowerCase()}` : ''}`));
 }
