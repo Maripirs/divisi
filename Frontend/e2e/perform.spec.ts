@@ -99,6 +99,11 @@ test('the on-screen arrows turn the page and keep the controls up', async ({ pag
 
 	await page.getByRole('button', { name: 'Previous page' }).click();
 	await expect(counter(page)).toHaveText(`1 / ${pages}`);
+
+	// The music starts below the top bar, not under it.
+	const header = (await page.locator('.perform header').boundingBox())!;
+	const stage = (await page.locator('.perform .stage').boundingBox())!;
+	expect(stage.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
 });
 
 test('a tap while a piece is still loading does not skip it', async ({ page }) => {

@@ -183,6 +183,10 @@
 	const view = $derived(current && views[current.id]);
 	let position = $state({ page: 0, pages: 0 });
 	let chrome = $state(true);
+	/** The top bar's height while it shows: the music starts below it rather
+	 * than under it, and gets the whole screen back when the bar hides. */
+	let headerHeight = $state(0);
+	let headerShown = $derived(chrome && !view?.isDrawing());
 	let listOpen = $state(false);
 
 	// The pieces either side load once the current one is up, so they don't
@@ -360,7 +364,13 @@
 		<!-- Page turns by tap and swipe; the keyboard does the same through
 		     the window listener, and the controls have real buttons. -->
 		<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-		<div class="stage" onclickcapture={handleClick} ontouchstart={handleTouchStart} ontouchend={handleTouchEnd}>
+		<div
+			class="stage"
+			style:top="{headerShown ? headerHeight : 0}px"
+			onclickcapture={handleClick}
+			ontouchstart={handleTouchStart}
+			ontouchend={handleTouchEnd}
+		>
 			{#each mounted as { item, offset } (item.id)}
 				<PerformPiece
 					bind:this={views[item.id]}
@@ -383,8 +393,8 @@
 		</div>
 
 		<!-- Out of the way of the pen, which has its own toolbar. -->
-		{#if chrome && !view?.isDrawing()}
-			<header>
+		{#if headerShown}
+			<header bind:offsetHeight={headerHeight}>
 				<a class="tool" href={exitHref} aria-label={m.perform_exit()}>✕</a>
 				<button
 					type="button"
