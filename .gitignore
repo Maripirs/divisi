@@ -16,3 +16,6 @@ Backend/**/*.egg-info/
 Backend/.pytest_cache/
 .neon
 .env.local
+
+# UI review screenshots and capture scripts (local only, see docs/UI_REVIEW.md)
+docs/ui-review/

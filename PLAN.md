@@ -88,6 +88,36 @@ branch, not on `main`.
 
 ## Open work
 
+**Handoff (2026-12-24, end of session):**
+- Prod runs `c41c84a` (engine-only renderer, OSMD removed). `main` is ahead
+  and NOT deployed: show-only-active-pages toggle and admin join link
+  (a3dedb2, b5c5735), review page `.mxl` fix (b9a6548), annotations hidden
+  (965ecd6, `ANNOTATIONS_VISIBLE`), password change keeps the device signed in
+  (2686255, backend + frontend), Sing mode on the piece page replacing Wait for
+  note (cb6093b), performance view arrows keep controls / music below the top
+  bar / labelled Draw button (c3726aa, effbd2e, d1123a5). No new migration.
+  Deploy: push, wait for Render, `npm run build && npx wrangler deploy`.
+- Open bug, not reproduced: the owner says the performance view "won't let me
+  scroll properly". Wheel scrolling worked in Chromium and WebKit, PDF and
+  Score, on the local "Ensayo" set list. Ask what goes wrong (snaps back,
+  jumps a page, no movement; trackpad or touch) before changing anything.
+- Prod data added this session: group "TesteosChilensis" (owner admin) with the
+  4 Requiem pieces copied from the Divisi Demo Choir.
+- Local dev data: the owner's account with the same group, pieces and an
+  "Ensayo" set list; plus test users from subagents.
+- Device checks still open now that the engine is the only renderer: iOS
+  Safari, long scores like Der Abend, a divisi-section piece, Sing mode on a
+  phone (echo cancellation and quiet mics).
+
+### UI cohesion [ ] (reviewed 2026-12-24)
+
+Full review with ranked proposals, a design-system table and quick wins in
+`docs/UI_REVIEW.md` (screenshots kept locally, gitignored, in
+`docs/ui-review/`). Nothing started. Suggested first: proposal 1 (one name per
+concept: admin mode never renames tabs) and 2 (piece page icons: sliders for
+Practice Setup, one pencil only, pen z-index bug). Then shared `ui/`
+primitives (Segmented, IconButton, TabStrip) before the dock and group header.
+
 ### Practice modes [ ]
 
 Scoped 2026-11-12. Slices 2, 3, 4, 5, 7 done; engine is the only renderer (52e1326). Adds Step mode (note by note) and Pitch
