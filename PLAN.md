@@ -108,6 +108,10 @@ Listen mode already drives the engine cursor from the app's own player.
 - The step-sequence builder is built in **Divisi first** and moved into
   notation-engine once Step and Pitch mode have settled its shape.
 - Pitch mode is one part at a time (monophonic detection, no chords).
+- Wait for note is removed (human, 2026-12-24): the sing game is the piece
+  page's third mode, **Sing**, in place of the score under the same header and
+  dock (see Sing game below). Slice 7's `PitchSession`, `PitchModeController`,
+  `PitchPracticePanel` and `PitchSettingsPopover` are gone.
 
 **Where things live:**
 - Divisi: everything in Slices 0 to 8: step sequence (for now), mode UI,
@@ -120,8 +124,9 @@ Listen mode already drives the engine cursor from the app's own player.
 - [x] Engine is the only score renderer (OSMD removed, 52e1326)
 - [ ] Step mode steps a chosen part (or all parts) onset by onset on real
       pieces, with touch buttons and arrow keys, playing each step
-- [ ] Pitch mode advances on a held, in-tune sung note and shows how far
-      off the singer is
+- [x] ~~Pitch mode advances on a held, in-tune sung note and shows how far
+      off the singer is~~ Dropped 2026-12-24 with Wait for note; Sing mode
+      (the sing game) is the pitch practice
 - [ ] `npm run check` / `test` / `build` green throughout
 
 **Tasks (Claude):**
@@ -194,7 +199,8 @@ Listen mode already drives the engine cursor from the app's own player.
       (default ±30 cents), hold time (default 400 ms) and "any octave".
       Acceptance: unit tests on synthetic frame sequences (hold, wobble
       out and back, wrong octave with and without "any octave", rests).
-- [ ] **Slice 8: Pitch mode UI.** Mic permission flow (prompt, denied,
+- [x] **Slice 8: Pitch mode UI.** Removed 2026-12-24 (Wait for note dropped,
+      Sing mode replaces it); kept below as history. Mic permission flow (prompt, denied,
       unavailable), tuner-style cents needle, settings, matched note turns
       green. Until `setNoteColors` lands in the engine, mark the current
       note with the selection colour instead. Matching the last step goes
@@ -236,20 +242,33 @@ Listen mode already drives the engine cursor from the app's own player.
 - [ ] Slice 6 manual mic check: on localhost, start a `MicTracker` from a
       tap, sing or play A4 and confirm the note and cents, then stop and
       confirm the browser's mic indicator goes off.
-- [ ] Sing-test Step and Pitch mode on a laptop, a phone, and iOS Safari.
+- [ ] Sing-test Step and Sing mode on a laptop, a phone, and iOS Safari.
 
 ### Sing game [ ] (built 2026-12-23)
 
-**Status (2026-12-24):** on `main` (through 4c6200e), not yet deployed. Next:
-push (no backend change, no migration), `npm run build && npx wrangler
-deploy`, then the human sing-tests under **Left** below. Unchecked: the dock's
-Sing along chip on a narrow phone, and whether echo cancellation turns quiet
-phone mics down too far for the lower silence level.
+**Status (2026-12-24):** on `main` (through 4c6200e), not yet deployed. Then
+moved into the piece page as Sing mode (below). Next: push (no backend change,
+no migration), `npm run build && npx wrangler deploy`, then the human
+sing-tests under **Left** below. Unchecked: whether echo cancellation turns
+quiet phone mics down too far for the lower silence level.
 
-Pitch practice as a game on its own page, `/piece/[id]/sing` (microphone
-button in the piece page's top bar, and Sing along in Pitch mode, which opens
-it on the part and bar practised there). It replaced Pitch mode's own Sing
-along; Pitch mode itself is now only Wait for note. The singer's line is one endless staff
+**Sing mode (human, 2026-12-24):** the game is the piece page's Pitch mode,
+named **Sing** in the dock (Listen / Step / Sing), and Wait for note is gone.
+Picking it lays `SingGame` (`embedded`) over the score and dock, which stay
+mounted underneath so leaving is instant; the page's header stays. The game
+follows the drawer voice (`partId`, no part menu of its own), the page's tempo
+(`tempo`) and the page's mixer (no My part / Other parts sliders of its own;
+own part audible, echo-cancelling mic), and opens at the bar practice was on.
+Its own strip names the part and opens Sing settings (loop, count-in,
+strictness, mic test, trail timing); the page's mode switch sits in its bottom
+bar (`dock`). Leaving goes back to the score at the bar where singing stopped.
+`/piece/[id]/sing` is now only a redirect to `/piece/[id]?mode=sing` (a join
+`code` is kept; the old `part` and `at` are not), and `?mode=sing` opens the
+piece in Sing mode.
+
+Pitch practice as a game; until 2026-12-24 on its own page, `/piece/[id]/sing`
+(microphone button in the piece page's top bar, and Sing along in Pitch mode,
+which opened it on the part and bar practised there). The singer's line is one endless staff
 sliding under a fixed playhead, with a pill behind each note, the sung pitch
 as a glowing trail over the notes, points, streaks, stars and a best score.
 It follows the app theme, and its bars, Practice Setup drawer and controls
@@ -271,10 +290,9 @@ on pause and in the results.
   their full length here (`buildStepSequence`'s `joinTies`).
 - Own part audible, as decided for Sing along on 2026-12-18: "My part" starts
   at the same level as the other parts (it can still be turned down), and the
-  mic asks for echo cancellation (`createSingAlongTracker`). Practice modes on
-  the piece page still follow the drawer voice; the game opens on it (or on
-  the part Pitch mode sends) and keeps its own part menu, since it is a page
-  of its own with no drawer voice control.
+  mic asks for echo cancellation (`createSingAlongTracker`). On the piece page
+  it follows the drawer voice; only the standalone test page keeps a part
+  menu.
 - Covers S4 (trail) and S5 (summary, drilling misses) below. `practice/pitchLine.ts`
   is not used by it.
 - `standalone/`: the same game as a self-contained page, for phone tests.
@@ -316,7 +334,9 @@ tracker, YIN, step sequence, engine score view).
 **Decisions (human, 2026-12-18):**
 - Sing-along is the main Pitch mode. Today's wait-for-the-note mode stays,
   as "Practice missed notes": it walks only the notes that were red (and
-  amber?) in the last run.
+  amber?) in the last run. Dropped (human, 2026-12-24): Wait for note is
+  removed, so is this drill; the sing game's practice loop on the most
+  missed bars covers it.
 - Each missed note is drilled with context: play a one or two measure
   lead-in before it, then stop on the missed note and wait for the singer
   to sing it in tune (today's wait-for-pitch, with Hear note available).
@@ -404,7 +424,9 @@ tracker, YIN, step sequence, engine score view).
       space, map with `layoutToContainer`). Left: the canvas overlay and wiring. Canvas overlay following the rule above;
       trims to the current system; hides on silence/low confidence. Pure
       geometry function unit-tested; visual check by human.
-- [ ] **S5: Summary + Practice missed notes.** End-of-run score, tap to jump,
+- [x] **S5: Summary + Practice missed notes.** Dropped 2026-12-24 with Wait
+      for note (the sing game has the summary and a loop over missed bars).
+      Kept as written: End-of-run score, tap to jump,
       then a drill over last run's misses, in order. Per miss: seek to one
       or two measures before it (setting, default 1), play the lead-in with
       the singer's own part audible, stop at the missed note, then wait for
@@ -436,7 +458,8 @@ tracker, YIN, step sequence, engine score view).
       is open, own part audible and not scored as sung with echo
       cancellation on (speaker vs headphones), verdict colours readable in
       all three themes.
-- [ ] Decide whether amber notes also go into "Practice missed notes".
+- [x] ~~Decide whether amber notes also go into "Practice missed notes".~~
+      Dropped with the drill, 2026-12-24.
 
 ### Custom lines [ ] (design not started)
 

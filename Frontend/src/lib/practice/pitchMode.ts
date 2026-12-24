@@ -1,14 +1,15 @@
-// Pitch mode's glue between a mic pitch tracker and `PitchSession`: owns the
-// mic permission flow and feeds the tracker's frames into the session,
-// reporting one immutable snapshot for the UI after every change.
+// The mic permission flow for singing practice: what a mic pitch tracker
+// must offer, the errors it can fail with, and `MicListener`, which asks for
+// the mic and forwards its frames. The sing game (`SingAlongController`)
+// builds on it.
 //
 // The tracker is injected (`PitchTrackerFactory`) so this file never touches
 // getUserMedia or Web Audio. The real one is Slice 6's mic tracker; tests and
 // the Playwright fake mic pass their own.
 
-import { PitchSession, type PitchFrame, type PitchSessionSettings, type PitchSessionState, type PitchStep } from './pitchSession';
+import type { PitchFrame } from './pitchSession';
 
-/** What Pitch mode needs from a mic tracker. `start` asks for the mic (so it
+/** What singing practice needs from a mic tracker. `start` asks for the mic (so it
  * must run from a user gesture on iOS Safari) and then calls `onFrame` for
  * every detector reading until `stop`. It rejects with a `MicError`, or any
  * error `micErrorKind` can classify, when the mic cannot be used. */
@@ -26,10 +27,6 @@ export interface PitchTracker {
 }
 
 export type PitchTrackerFactory = () => PitchTracker;
-
-/** How long mic frames stay ignored after a reference tone ends, for the
- * speaker's ring and room echo to die away. */
-export const REFERENCE_TAIL_MS = 250;
 
 /** 'denied': the singer (or the browser's settings) refused the mic, so
  * asking again will not help until they change it. 'unavailable': no mic,
@@ -59,18 +56,11 @@ export function micErrorKind(error: unknown): MicErrorKind {
  * the browser's permission prompt is up. 'listening': frames are flowing. */
 export type MicStatus = 'prompt' | 'requesting' | 'listening' | MicErrorKind;
 
-export interface PitchModeState {
-	readonly mic: MicStatus;
-	readonly session: PitchSessionState;
-}
-
 /**
  * The mic permission flow on its own: asks a tracker for the mic, reports
  * prompt / requesting / listening / denied / unavailable, and forwards frames
  * only from the current start (a late resolve or frame from an abandoned
- * start is dropped). Shared by Pitch mode's two sub-modes, wait-for-note
- * (`PitchModeController`) and sing-along (`SingAlongController`), so both
- * show the same mic states.
+ * start is dropped).
  */
 export class MicListener {
 	readonly #createTracker: PitchTrackerFactory;
@@ -138,108 +128,4 @@ export class MicListener {
 		this.#status = mic;
 		this.#onStatus(mic);
 	}
-}
-
-export class PitchModeController<S extends PitchStep = PitchStep> {
-	readonly #onChange: (state: PitchModeState) => void;
-	#session: PitchSession<S>;
-	readonly #mic: MicListener;
-	#state: PitchModeState;
-	readonly #now: () => number;
-	/** Clock time (`#now`) until which mic frames are dropped. */
-	#suppressedUntil = -Infinity;
-
-	constructor(
-		session: PitchSession<S>,
-		createTracker: PitchTrackerFactory,
-		onChange: (state: PitchModeState) => void = () => {},
-		now: () => number = () => performance.now()
-	) {
-		this.#session = session;
-		this.#onChange = onChange;
-		this.#now = now;
-		this.#mic = new MicListener(createTracker, () => this.#emit(this.#session.state));
-		this.#state = { mic: this.#mic.status, session: session.state };
-	}
-
-	get state(): PitchModeState {
-		return this.#state;
-	}
-
-	get session(): PitchSession<S> {
-		return this.#session;
-	}
-
-	/** Asks for the mic and starts listening. Safe to call again after a
-	 * denial (the singer may have changed the browser setting). */
-	async start(): Promise<void> {
-		await this.#mic.start((frame) => {
-			if (this.suppressed) return;
-			this.#emit(this.#session.update(frame));
-		});
-	}
-
-	/** Stops the tracker and releases the mic. Back to 'prompt' unless the
-	 * mic was refused, which stays visible. */
-	stop(): void {
-		this.#mic.stop();
-	}
-
-	setSettings(settings: Partial<PitchSessionSettings>): void {
-		this.#session.setSettings(settings);
-	}
-
-	/** Ignores mic frames for the next `ms` (on the injected clock), for a
-	 * reference tone the mic would otherwise hear and match: on a phone
-	 * speaker the singer would advance without singing. The hold in progress
-	 * is dropped too, so after the window the singer holds the full `holdMs`
-	 * from scratch. Meanwhile the needle rests idle (no reading). A longer
-	 * window already running is kept. */
-	suppressFor(ms: number): void {
-		this.#suppressedUntil = Math.max(this.#suppressedUntil, this.#now() + Math.max(0, ms));
-		this.#emit(this.#session.interrupt());
-	}
-
-	/** True while mic frames are being ignored (see `suppressFor`). */
-	get suppressed(): boolean {
-		return this.#now() < this.#suppressedUntil;
-	}
-
-	goTo(stepIndex: number): void {
-		this.#emit(this.#session.goTo(stepIndex));
-	}
-
-	/** Swaps in a new session (other steps), keeping the mic as it is. */
-	setSession(session: PitchSession<S>): void {
-		this.#session = session;
-		this.#emit(session.state);
-	}
-
-	#emit(session: PitchSessionState): void {
-		const mic = this.#mic.status;
-		if (session === this.#state.session && mic === this.#state.mic) return;
-		this.#state = { mic, session };
-		this.#onChange(this.#state);
-	}
-}
-
-/** How far the tuner needle swings either side, in cents. */
-export const NEEDLE_RANGE_CENTS = 50;
-
-/** The needle's position from -1 (far flat) to 1 (far sharp), clamped, or
- * null with no usable pitch (the needle rests, dimmed, at centre). */
-export function needlePosition(centsOff: number | null, rangeCents = NEEDLE_RANGE_CENTS): number | null {
-	if (centsOff === null) return null;
-	return Math.max(-1, Math.min(1, centsOff / rangeCents));
-}
-
-/** The step the singer just got right, which the UI turns green: the
- * matched step for one frame, and the last step once finished (matching
- * the last step skips 'matched'). Null otherwise. A 'finished' reached by
- * jumping past the end matched nothing, so it is only green when the hold
- * completed (`holdProgress` 1). */
-export function matchedStepIndex(state: PitchSessionState): number | null {
-	if (state.status === 'matched') return state.stepIndex;
-	if (state.status === 'finished' && state.holdProgress >= 1) return state.stepIndex;
-	return null;
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, tick as nextTick, untrack } from 'svelte';
 	import { get } from 'svelte/store';
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { MAX_TEMPO_BPM, MIN_TEMPO_BPM, MidiPlayer } from '$lib/audio/player';
 	import { pieceAdminForDiagnostics } from '$lib/audio/audioDiagnostics';
@@ -53,11 +53,8 @@
 		type PracticeStep
 	} from '$lib/practice/stepSequence';
 	import { StepSession, stepSoundMs, stepSounds, type StepSessionState } from '$lib/practice/stepSession';
-	import { DEFAULT_PITCH_SESSION_SETTINGS, PitchSession, type PitchSessionSettings } from '$lib/practice/pitchSession';
-	import { PitchModeController, REFERENCE_TAIL_MS, type PitchModeState } from '$lib/practice/pitchMode';
-	import { createPitchTracker } from '$lib/practice/pitchTracker';
-	import PitchPracticePanel from '$lib/components/PitchPracticePanel.svelte';
-	import PitchSettingsPopover from '$lib/components/PitchSettingsPopover.svelte';
+	import { createSingAlongTracker } from '$lib/practice/pitchTracker';
+	import SingGame from '$lib/components/SingGame.svelte';
 	import type { NoteId, OnsetIndex, Score as EngineScore } from 'notation-engine';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
@@ -406,14 +403,14 @@
 	// --- Practice modes --------------------------------------------------
 	// Listen is the player as it always was. Step walks the score note by
 	// note (see `$lib/practice/stepSequence` and `stepSession`), sounding
-	// each step as it lands; Pitch (mic, "wait for pitch") walks the same
-	// steps as the singer sings them in tune, and shows disabled until a mic
-	// tracker is wired in. Step mode needs the engine view's note ids, so
-	// the switch only shows on the plain engine view, not on a declared
-	// divisi layout (`AdaptiveScoreView`), whose sections are separate
-	// scores with different staves each. Session-only, never
-	// persisted: a piece always opens in Listen mode.
-	type PracticeMode = 'listen' | 'step' | 'pitch';
+	// each step as it lands; Sing puts the sing game (`SingGame`) in place of
+	// the score, on the same player, mix and tempo. Step mode needs the
+	// engine view's note ids, so the switch only shows on the plain engine
+	// view, not on a declared divisi layout (`AdaptiveScoreView`), whose
+	// sections are separate scores with different staves each. Session-only,
+	// never persisted: a piece opens in Listen mode, or in Sing from a
+	// `?mode=sing` link (the old `/piece/{id}/sing` page redirects there).
+	type PracticeMode = 'listen' | 'step' | 'sing';
 	// How loud the other parts are under a step with "also play the other
 	// parts" on. A step sounds for its written length (`stepSoundMs`).
 	const STEP_OTHERS_VOLUME = 0.4;
@@ -431,11 +428,11 @@
 		!adaptiveSections && hasPlayer && viewMode === 'player' && loadState.kind === 'ready'
 	);
 	let stepParts = $derived(engineScore ? practiceParts(engineScore.score) : []);
-	// The part Step and Pitch practise: the singer's voice from the Practice
+	// The part Step and Sing practise: the singer's voice from the Practice
 	// Setup drawer (`voicePart`), narrowed to their desk when the piece splits
 	// it (`subPart`). There is no picker of its own: changing the voice in
-	// the drawer changes it, and the part Sing along opens the sing game on
-	// (`singHref`). Found by each staff's mixer ids and base voice (one staff
+	// the drawer changes it (`singPart` for the game). Found by each staff's
+	// mixer ids and base voice (one staff
 	// per `<part>` in `xml`, so they line up with the engine's staves).
 	// `missing` when the voice has no staff in this score: practice falls
 	// back to the first part and says so (`practicePartNotice`). While the
@@ -458,34 +455,20 @@
 	let stepSteps = $derived(
 		engineScore ? buildStepSequence(engineScore.score, engineScore.onsets, { staves: stepStaves }) : []
 	);
-	// Pitch mode: the same steps, advanced by singing them in tune (see
-	// `$lib/practice/pitchMode`). The mic tracker is injected; Pitch stays
-	// disabled until one is wired into `createPitchTracker`.
-	let pitchController = $state.raw<PitchModeController<PracticeStep> | null>(null);
-	let pitchState = $state.raw<PitchModeState | null>(null);
-	let pitchSettings = $state.raw<PitchSessionSettings>({ ...DEFAULT_PITCH_SESSION_SETTINGS });
-	// The dock's Pitch settings popover (`PitchSettingsPopover`).
-	let pitchSettingsOpen = $state(false);
-	/** The sing game (`/piece/[id]/sing`) on the part being practised, from
-	 * the bar the practice cursor is in. Pitch mode's Sing along opens it. */
-	let singHref = $derived.by(() => {
-		const query = new URLSearchParams();
-		if (guestJoinCode) query.set('code', guestJoinCode);
+	// Sing mode's part, as a mixer id the game knows: the practised staff's
+	// own desk when the staff lists line up, else the drawer's pick.
+	let singPart = $derived.by((): string => {
 		const aligned = visibleStaffMixParts.length === engineScore?.score.staves.length;
 		const part = aligned && stepStaves ? visibleStaffMixParts[stepStaves[0]]?.[0] : undefined;
-		if (part) query.set('part', part);
-		query.set('at', String(practiceWholes()));
-		return lh(`/piece/${data.id}/sing?${query}`);
+		return part ?? subPart ?? voicePart;
 	});
-	// Until the engine can colour notes (`setNoteColors`), the current pitch
-	// step is marked with the selection colour like Step mode's; the panel
-	// shows the green "in tune" for a match, and for the last step from
-	// 'finished' (which skips 'matched').
+	// What Sing mode's game runs on, set on entering it: the page's own
+	// player and piece, and where it opens (whole notes, the bar practice
+	// was on). Null outside Sing mode.
+	let singing = $state.raw<{ player: MidiPlayer; parsed: ParsedMIDI; from: number } | null>(null);
+	// Step mode marks its current step in the selection colour.
 	let currentStepNoteIds = $derived.by(() => {
 		if (practiceMode === 'step' && stepState) return stepSession?.steps[stepState.stepIndex]?.noteIds ?? [];
-		if (practiceMode === 'pitch' && pitchState && pitchController) {
-			return pitchController.session.steps[pitchState.session.stepIndex]?.noteIds ?? [];
-		}
 		return null;
 	});
 	let pdfView: PdfView | undefined = $state();
@@ -527,7 +510,7 @@
 		firstMeasure: 0,
 		staffKeys: visibleStaffKeys
 	});
-	// Step and pitch practice use taps on the score themselves.
+	// Step mode uses taps on the score itself; Sing hides the score.
 	const canDrawOnScore = $derived(
 		canAnnotate && viewMode === 'player' && practiceMode === 'listen' && loadState.kind === 'ready'
 	);
@@ -720,7 +703,6 @@
 	}
 
 	onDestroy(() => {
-		pitchController?.stop();
 		destroyed = true;
 		cancelAnimationFrame(rafHandle);
 		clearTimeout(wakeRetryTimer);
@@ -984,11 +966,6 @@
 			soundStep();
 			return;
 		}
-		if (practiceMode === 'pitch' && pitchController) {
-			pitchController.goTo(stepIndexAt(pitchController.session.steps, wholeNotes));
-			hearPitchStep();
-			return;
-		}
 		seek(wholeNotes * msPerWholeNote);
 		const playing = audioSource === 'reference' ? referencePlayer?.isPlaying : player?.isPlaying;
 		if (midiPitch !== null && !playing) player?.previewNote(midiPitch);
@@ -1061,7 +1038,7 @@
 	// the singer knows which part they are practising and where to change
 	// it. Not while the first-time voice card is up: it asks already.
 	let practicePartNotice = $derived.by(() => {
-		if ((practiceMode !== 'step' && practiceMode !== 'pitch') || !practicePart.missing || showVoicePrompt) return null;
+		if ((practiceMode !== 'step' && practiceMode !== 'sing') || !practicePart.missing || showVoicePrompt) return null;
 		const index = practicePart.part ? stepParts.indexOf(practicePart.part) : 0;
 		return m.piece_practice_part_missing({
 			voice: VOICE_PART_LABELS[voicePart](),
@@ -1170,40 +1147,26 @@
 		persistSettings();
 	}
 
-	/** The step at or before `wholes`, by the same rule Step mode uses. */
-	function stepIndexAt(steps: readonly PracticeStep[], wholes: number): number {
-		return Math.max(0, new StepSession(steps, wholes).state.stepIndex);
-	}
-
-	/** Where the practice cursor is in the music: the current step or pitch
-	 * step's onset, or the playback position. */
+	/** Where the practice cursor is in the music: the current step's onset,
+	 * or the playback position (which the sing game moves too). */
 	function practiceWholes(): number {
 		if (stepSession?.currentStep) return stepSession.currentStep.wholes;
-		if (pitchController && pitchState) {
-			const step = pitchController.session.steps[pitchState.session.stepIndex];
-			if (step) return step.wholes;
-		}
 		return msPerWholeNote > 0 ? positionMs / msPerWholeNote : 0;
-	}
-
-	function newPitchSession(steps: readonly PracticeStep[], wholes: number): PitchSession<PracticeStep> {
-		const session = new PitchSession(steps, pitchSettings);
-		session.goTo(stepIndexAt(steps, wholes));
-		return session;
 	}
 
 	function setPracticeMode(mode: PracticeMode) {
 		if (mode === practiceMode) return;
-		if (mode === 'pitch' && !createPitchTracker) return;
+		if (mode === 'sing' && (!player || !parsed)) return;
 		const wholes = practiceWholes();
-		pitchSettingsOpen = false;
-		// Leaving Pitch mode always releases the mic.
-		pitchController?.stop();
-		pitchController = null;
-		pitchState = null;
+		const leftSinging = practiceMode === 'sing';
+		// Stepping, singing and playback would talk over each other; leaving
+		// Sing also stops its run and releases the mic (the game unmounts).
+		player?.pause();
+		if (leftSinging) {
+			singing = null;
+			void backFromSinging();
+		}
 		if (mode === 'step') {
-			// Stepping and playback would talk over each other.
-			player?.pause();
 			stepSession = new StepSession(stepSteps, wholes);
 			stepState = stepSession.state;
 			practiceMode = 'step';
@@ -1212,13 +1175,9 @@
 		}
 		stepSession = null;
 		stepState = null;
-		if (mode === 'pitch' && createPitchTracker) {
-			player?.pause();
-			// The mic is only asked for when the singer presses start (a user
-			// gesture, which iOS Safari needs), never on entering the mode.
-			pitchController = new PitchModeController(newPitchSession(stepSteps, wholes), createPitchTracker, (state) => (pitchState = state));
-			pitchState = pitchController.state;
-			practiceMode = 'pitch';
+		if (mode === 'sing' && player && parsed) {
+			singing = { player, parsed, from: wholes };
+			practiceMode = 'sing';
 			return;
 		}
 		// Back to Listen from where practising left off.
@@ -1226,26 +1185,39 @@
 		practiceMode = mode;
 	}
 
-	function setPitchSettings(settings: Partial<PitchSessionSettings>) {
-		pitchSettings = { ...pitchSettings, ...settings };
-		pitchController?.setSettings(settings);
+	/** Once the game is gone: the lock screen's controls are the page's
+	 * again, and the score shows where the singing stopped. */
+	async function backFromSinging() {
+		await nextTick();
+		setupMediaSession();
+		scoreView?.scrollCursorIntoView();
 	}
+
+	// `?mode=sing` (and the old sing page's redirect) opens the piece in Sing
+	// mode once the score view is up. The query is dropped then, so a reload
+	// after leaving Sing stays in Listen.
+	let singFromLink = page.url.searchParams.get('mode') === 'sing';
+	$effect(() => {
+		if (!singFromLink || !stepModeAvailable) return;
+		singFromLink = false;
+		untrack(() => setPracticeMode('sing'));
+		const url = new URL(page.url);
+		url.searchParams.delete('mode');
+		replaceState(url, page.state);
+	});
 
 	// The piece reloaded its score (a display change): keep the step session
 	// on the new steps, at the same place in the music.
 	$effect(() => {
 		const steps = stepSteps;
-		if (practiceMode !== 'step' && practiceMode !== 'pitch') return;
+		if (practiceMode !== 'step') return;
 		untrack(() => {
 			if (stepSession && stepSession.steps !== steps) stepState = stepSession.setSteps(steps);
-			if (pitchController && pitchController.session.steps !== steps) {
-				pitchController.setSession(newPitchSession(steps, practiceWholes()));
-			}
 		});
 	});
 
 	// Leaving the score view (the PDF tab, a divisi layout, a load error)
-	// leaves Step mode too.
+	// leaves Step and Sing mode too.
 	$effect(() => {
 		if (!stepModeAvailable && untrack(() => practiceMode) !== 'listen') untrack(() => setPracticeMode('listen'));
 	});
@@ -1283,21 +1255,13 @@
 		playPracticeStep(stepSession?.currentStep, stepPlayOthers);
 	}
 
-	/** Pitch mode's "hear the note": sounds the current target, the chosen
-	 * part only, and has the controller ignore the mic until the tone and
-	 * its tail are over, so the mic hearing the speaker cannot match it. */
-	function hearPitchStep() {
-		if (!pitchController) return;
-		const ms = playPracticeStep(pitchController.session.currentStep, false);
-		if (ms !== null) pitchController.suppressFor(ms + REFERENCE_TAIL_MS);
-	}
-
 	function handleGlobalKeydown(event: KeyboardEvent) {
 		if (event.key === 'Escape') {
 			menuOpen = false;
-			pitchSettingsOpen = false;
 			return;
 		}
+		// The sing game has its own keys.
+		if (practiceMode === 'sing') return;
 		const target = event.target as HTMLElement | null;
 		const tag = target?.tagName;
 		// Step mode's arrows also work with focus on a button (the previous /
@@ -1613,21 +1577,6 @@
 				{/if}
 			</div>
 
-			{#if hasPlayer}
-				<!-- The sing game: this piece's part as a scrolling line, scored
-				     through the microphone, on its own page. -->
-				<a
-					class="icon-btn"
-					href={lh(`/piece/${data.id}/sing${guestJoinCode ? `?code=${encodeURIComponent(guestJoinCode)}` : ''}`)}
-					aria-label={m.sing_open()}
-					title={m.sing_open()}
-				>
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4zM5 11a7 7 0 0 0 14 0M12 18v3" />
-					</svg>
-				</a>
-			{/if}
-
 			{#if isOwningGroupAdmin && hasPlayer && hasPdfPane}
 				<!-- Review & AI-edit page is only ever reachable for a piece
 				     with both a music file and a PDF (see that route's own
@@ -1722,7 +1671,11 @@
 			</section>
 		{/if}
 
-		<div class="score-stage">
+		<!-- Sing mode lays the game over the score and the dock, which stay
+		     mounted underneath (hidden), so leaving it is instant and the score
+		     keeps its place. -->
+		<div class="practice-area">
+		<div class="score-stage" class:sing-hidden={practiceMode === 'sing'}>
 		<main class="score-area">
 			<!-- Both panes stay mounted once shown, toggling only via `hidden` —
 			     switching view modes used to swap them with an {#if}, which tore
@@ -1845,48 +1798,12 @@
 			     playable audio is its reference recording — `audioSource` is
 			     forced to `'reference'` for that shape (see the `$effect`
 			     above), so every control below already routes correctly. -->
-			<footer class="bottom-bar" class:bottom-bar--dock={stepModeAvailable}>
-				{#if practicePartNotice}
-					<p class="practice-notice" role="status">
-						{practicePartNotice}
-						<button type="button" class="text-link" onclick={() => (menuOpen = true)}>
-							{m.piece_practice_change_voice()}
-						</button>
-					</p>
-				{/if}
-				{#if stepModeAvailable}
-					<!-- Listen / Step / Pitch and the mode's own controls share this
-					     one dock, so practising costs the score a single slim row
-					     (two on a narrow phone). -->
-					<div class="segmented practice-modes" role="group" aria-label={m.piece_practice_mode()}>
-						<button
-							type="button"
-							class:active={practiceMode === 'listen'}
-							aria-pressed={practiceMode === 'listen'}
-							onclick={() => setPracticeMode('listen')}
-						>
-							{m.piece_mode_listen()}
-						</button>
-						<button
-							type="button"
-							class:active={practiceMode === 'step'}
-							aria-pressed={practiceMode === 'step'}
-							onclick={() => setPracticeMode('step')}
-						>
-							{m.piece_mode_step()}
-						</button>
-						<button
-							type="button"
-							class:active={practiceMode === 'pitch'}
-							aria-pressed={practiceMode === 'pitch'}
-							disabled={!createPitchTracker}
-							title={createPitchTracker ? undefined : m.piece_mode_pitch_soon()}
-							onclick={() => setPracticeMode('pitch')}
-						>
-							{m.piece_mode_pitch()}
-						</button>
-					</div>
-				{/if}
+			<footer
+				class="bottom-bar"
+				class:bottom-bar--dock={stepModeAvailable}
+				class:sing-hidden={practiceMode === 'sing'}
+			>
+				{@render practiceDock()}
 				<div class="transport">
 				{#if practiceMode === 'step'}
 					<!-- Step mode's transport: touch-sized previous / replay /
@@ -1932,17 +1849,6 @@
 							{m.piece_step_position({ current: stepState.stepIndex + 1, total: stepState.stepCount })}
 						</span>
 					{/if}
-				{:else if practiceMode === 'pitch' && pitchState && pitchController}
-					<PitchPracticePanel
-						mic={pitchState.mic}
-						session={pitchState.session}
-						stepCount={pitchController.session.steps.length}
-						settings={pitchSettings}
-						onStart={() => void pitchController?.start()}
-						onStop={() => pitchController?.stop()}
-						onRestart={() => pitchController?.goTo(0)}
-						onHear={hearPitchStep}
-					/>
 				{:else}
 				<button class="play-btn" onclick={togglePlay} aria-label={isPlaying ? m.piece_pause() : m.piece_play()}>
 					{#if isPlaying}
@@ -2010,22 +1916,71 @@
 						/>
 						{m.piece_step_hear_others()}
 					</label>
-				{:else if practiceMode === 'pitch' && pitchController}
-					<!-- Sing along at tempo is the sing game, on its own page. -->
-					<a class="practice-chip sing-link" href={singHref}>
-						<svg viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4zM5 11a7 7 0 0 0 14 0M12 18v3" />
-						</svg>
-						<span>{m.piece_pitch_sing_along()}</span>
-					</a>
-					<PitchSettingsPopover
-						bind:open={pitchSettingsOpen}
-						settings={pitchSettings}
-						onSettings={setPitchSettings}
-					/>
 				{/if}
 			</footer>
 		{/if}
+
+		{#if singing && piece}
+			<div class="sing-pane">
+				<SingGame
+					embedded
+					pieceId={piece.id}
+					title={piece.title}
+					parsed={singing.parsed}
+					player={singing.player}
+					baseTempo={baseTempoBpm}
+					tempo={tempoBpm}
+					partId={singPart}
+					initialWholes={singing.from}
+					createTracker={createSingAlongTracker}
+					dock={practiceDock}
+				/>
+			</div>
+		{/if}
+		</div>
+
+		{#snippet practiceDock()}
+			{#if practicePartNotice}
+				<p class="practice-notice" role="status">
+					{practicePartNotice}
+					<button type="button" class="text-link" onclick={() => (menuOpen = true)}>
+						{m.piece_practice_change_voice()}
+					</button>
+				</p>
+			{/if}
+			{#if stepModeAvailable}
+				<!-- Listen / Step / Sing and the mode's own controls share this
+				     one dock, so practising costs the score a single slim row
+				     (two on a narrow phone). Sing's game draws it in its own
+				     bottom bar. -->
+				<div class="segmented practice-modes" role="group" aria-label={m.piece_practice_mode()}>
+					<button
+						type="button"
+						class:active={practiceMode === 'listen'}
+						aria-pressed={practiceMode === 'listen'}
+						onclick={() => setPracticeMode('listen')}
+					>
+						{m.piece_mode_listen()}
+					</button>
+					<button
+						type="button"
+						class:active={practiceMode === 'step'}
+						aria-pressed={practiceMode === 'step'}
+						onclick={() => setPracticeMode('step')}
+					>
+						{m.piece_mode_step()}
+					</button>
+					<button
+						type="button"
+						class:active={practiceMode === 'sing'}
+						aria-pressed={practiceMode === 'sing'}
+						onclick={() => setPracticeMode('sing')}
+					>
+						{m.piece_mode_sing()}
+					</button>
+				</div>
+			{/if}
+		{/snippet}
 
 		{#if menuOpen}
 			<!-- Named "Practice Setup", not "Settings" — this drawer only
@@ -2509,12 +2464,31 @@
 		border-radius: 0.5rem;
 	}
 
+	/* The score and the dock, with Sing mode's game laid over both. */
+	.practice-area {
+		position: relative;
+		flex: 1 1 auto;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
 	.score-stage {
 		position: relative;
 		flex: 1 1 auto;
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
+	}
+
+	/* Still laid out, so the score keeps its size and place for coming back. */
+	.sing-hidden {
+		visibility: hidden;
+	}
+
+	.sing-pane {
+		position: absolute;
+		inset: 0;
 	}
 
 	/* Spans the stage so the toolbar can size itself against it, without
@@ -2726,14 +2700,14 @@
 		color: var(--text-muted);
 	}
 
-	/* The bottom dock: Listen / Step / Pitch plus the mode's own controls
-	   (transport, Pitch mode's needle and count, Sing along, settings) in one slim row,
-	   so practising costs the score as little height as possible. Narrow
-	   phones wrap it into two short rows: the mode switch with the mode's
-	   extra (settings, hear others) above, the transport below.
-	   Positioned so the settings popover can float
-	   above it, over the score; on the zoom pill's layer (it comes later, so
-	   it paints over the pill) and under the drawer's backdrop. */
+	/* The bottom dock: Listen / Step / Sing plus the mode's own controls
+	   (transport, Step's buttons and hear others) in one slim row, so
+	   practising costs the score as little height as possible. Narrow phones
+	   wrap it into two short rows: the mode switch with the mode's extra
+	   (hear others) above, the transport below. Sing mode's game lays its
+	   bottom bar out the same way, around the same mode switch
+	   (`practiceDock`). On the zoom pill's layer (it comes later, so it
+	   paints over the pill) and under the drawer's backdrop. */
 	.bottom-bar {
 		position: relative;
 		z-index: 2;
@@ -2753,11 +2727,11 @@
 		gap: 0.75rem;
 	}
 
-	.bottom-bar .practice-modes {
+	.practice-modes {
 		flex: 0 0 15rem;
 	}
 
-	.bottom-bar .practice-modes button {
+	.practice-modes button {
 		min-height: 40px;
 	}
 
@@ -2791,27 +2765,12 @@
 		cursor: pointer;
 	}
 
-	.sing-link {
-		text-decoration: none;
-	}
-
-	.sing-link svg {
-		width: 16px;
-		height: 16px;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-
 	@media (max-width: 599px) {
-		.bottom-bar .practice-modes {
+		.practice-modes {
 			flex: 1 1 auto;
 			order: 1;
 		}
 
-		.bottom-bar--dock > :global(.settings-btn),
 		.bottom-bar--dock > .practice-chip {
 			order: 2;
 		}

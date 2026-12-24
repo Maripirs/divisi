@@ -64,7 +64,7 @@ describe('buildStepSequence on a single-voice part', () => {
 		for (const step of soprano) for (const id of step.noteIds) expect(continuations.has(id)).toBe(false);
 	});
 
-	it('is a list of onset groups and of Pitch mode steps', () => {
+	it('is a list of onset groups and of sung steps', () => {
 		for (const [i, step] of soprano.entries()) expect(groupIndexAt(soprano, step.wholes)).toBe(i);
 		const pitchSteps: readonly PitchStep[] = soprano;
 		expect(pitchSteps.every((step) => step.midiPitches.length === 1)).toBe(true);

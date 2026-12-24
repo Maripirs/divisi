@@ -30,7 +30,7 @@ test('steps a real piece forward and back in Step mode', async ({ page }) => {
 	await expect(page.locator('[data-renderer="engine"] canvas')).toBeVisible({ timeout: 30_000 });
 
 	const modes = page.getByRole('group', { name: 'Practice mode' });
-	await expect(modes.getByRole('button', { name: 'Pitch' })).toBeEnabled();
+	await expect(modes.getByRole('button', { name: 'Sing' })).toBeEnabled();
 	await modes.getByRole('button', { name: 'Step' }).click();
 	await expect(modes.getByRole('button', { name: 'Step' })).toHaveAttribute('aria-pressed', 'true');
 

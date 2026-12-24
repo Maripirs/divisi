@@ -1,4 +1,4 @@
-// The mic tracker Pitch mode uses on the piece page: a thin adapter that
+// The mic tracker the sing game uses: a thin adapter that
 // fits Slice 6's `MicTracker` to the `PitchTracker` shape. `start` takes the
 // frame callback and rejects with a `MicError` when the mic is refused or
 // missing; any other getUserMedia error passes through unchanged for
@@ -56,10 +56,6 @@ export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}, options: Mic
 		}
 	};
 }
-
-/** Wait for note's tracker: the mic as it is, no echo cancellation (the
- * reference tone and the mic never overlap there, see `suppressFor`). */
-export const createPitchTracker: PitchTrackerFactory | null = () => micPitchTracker();
 
 /** The sing game's tracker: the singer's own part plays while the mic listens,
  * so echo cancellation keeps a speaker's guide part from being scored as

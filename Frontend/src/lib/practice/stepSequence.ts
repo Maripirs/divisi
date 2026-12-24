@@ -1,10 +1,10 @@
-// Step and Pitch mode's walk through a score: one step per written onset of
+// Step and Sing mode's walk through a score: one step per written onset of
 // the chosen part (or parts), in written order, each with the notes that
 // start there and their MIDI pitches.
 //
 // Pure TypeScript over the engine's `Score` shape: no Svelte, no DOM, no
 // engine runtime (type-only imports, like `engineAdapter.ts`), so it can move
-// into notation-engine as a public helper once Step and Pitch mode have
+// into notation-engine as a public helper once Step and Sing mode have
 // settled its shape (see PLAN.md's Practice modes).
 
 import type { NoteId, OnsetIndex, Pitch } from 'notation-engine';
@@ -29,7 +29,7 @@ export interface StepSequenceSource {
 
 /**
  * One place to stop. Shaped as an `OnsetGroup` (so `groupIndexAt` finds the
- * step at a position) and as Pitch mode's `PitchStep`.
+ * step at a position) and as a sung `PitchStep`.
  * - `wholes`: the written onset, in whole notes from the score start.
  * - `noteIds`: the notes struck there in the chosen staves, chord heads and
  *   every voice included; for a rest step, the rests.

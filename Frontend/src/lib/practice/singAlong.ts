@@ -1,11 +1,12 @@
-// Sing-along: Pitch mode's main sub-mode. Playback runs from the current
-// position in the singer's own mix (their part included, so they can sing
-// along with it; the page's tracker uses echo cancellation so a speaker's
-// guide part is not scored as sung), the mic listens the whole time,
+// Sing-along: the run under the sing game (the piece page's Sing mode).
+// Playback runs from the current position in the singer's own mix (their
+// part included, so they can sing along with it; the page's tracker uses
+// echo cancellation so a speaker's guide part is not scored as sung), the mic
+// listens the whole time,
 // and each of the singer's notes gets a verdict (S1's `NoteScorer`) once it
 // has passed. This file is the run controller: start, the one clock, how a
-// run ends. The page wires it to the real `MidiPlayer` and mic tracker and
-// paints the verdicts on the score (S3).
+// run ends. `SingGame` wires it to the real `MidiPlayer` and mic tracker and
+// draws the verdicts on its moving line.
 //
 // Pure TypeScript over injected interfaces: no Web Audio, no getUserMedia, no
 // Svelte, so tests drive it with a fake player, fake frames and a fake clock.

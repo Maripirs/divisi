@@ -1,4 +1,4 @@
-// Pitch mode's mic tracker: opens the microphone, runs the YIN detector
+// The sing game's mic tracker: opens the microphone, runs the YIN detector
 // (Slice 5) on each animation frame, and reports the nearest note, how many
 // cents off it the singer is, and the detector's confidence.
 //

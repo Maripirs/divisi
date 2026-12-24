@@ -3,7 +3,8 @@
 	// choir plays, the microphone draws their pitch over the notes, and each
 	// note scores points as it passes. Scoring runs in `SingAlongController`,
 	// drawing in `GameStage`; this holds the game around them. Needs only a
-	// parsed piece and a player, so any page can host it.
+	// parsed piece and a player, so any page can host it: the piece page's
+	// Sing mode (`embedded`) and the standalone test page.
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 	import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from '$lib/audio/tempo';
 	import { clampZoom, pinchZoom } from '$lib/actions/pinchZoom';
@@ -54,12 +55,20 @@
 		createTracker: PitchTrackerFactory;
 		/** The tempo shown as 100%. */
 		baseTempo: number;
-		/** The tempo to start at, when not `baseTempo`. */
-		initialTempo?: number;
-		/** The mixer part (or its base voice) to start on. */
-		initialPart?: string | null;
+		/** The tempo, when not `baseTempo`. The game follows a change. */
+		tempo?: number;
+		/** The mixer part (or its base voice) to sing. The game follows a
+		 * change, keeping its place. */
+		partId?: string | null;
 		/** Where to start, whole notes: the bar it is in. */
 		initialWholes?: number;
+		/** Inside a page that has its own header, Practice Setup (part, tempo,
+		 * mix) and mode dock: no title, part menu, tempo or mix of its own,
+		 * and it fills its box instead of the screen. */
+		embedded?: boolean;
+		/** The host's controls, first in the bottom bar (the piece page's
+		 * mode switch). */
+		dock?: Snippet;
 		onBack?: () => void;
 		/** Where the music font is, for a host that serves its own copy. */
 		fontUrl?: string;
@@ -71,7 +80,24 @@
 		moreSettings?: Snippet;
 	}
 
-	let { pieceId, title, parsed, player, createTracker, baseTempo, initialTempo, initialPart = null, initialWholes = 0, onBack, fontUrl, micHelp, listeningLabel, moreSettings }: Props = $props();
+	let {
+		pieceId,
+		title,
+		parsed,
+		player,
+		createTracker,
+		baseTempo,
+		tempo,
+		partId = null,
+		initialWholes = 0,
+		embedded = false,
+		dock,
+		onBack,
+		fontUrl,
+		micHelp,
+		listeningLabel,
+		moreSettings
+	}: Props = $props();
 
 	const SETTINGS_KEY = 'divisi:sing-settings';
 	const STRICTNESS = {
@@ -121,19 +147,33 @@
 
 	// The page mounts a fresh game per piece, so these never change under it.
 	const choices = untrack(() => partChoices(parsed));
-	let choiceKey = $state(
-		untrack(
-			() =>
-				(
-					choices.find((c) => c.key === initialPart || c.mixParts.includes(initialPart as MixPart)) ??
-					choices.find((c) => parsed.parts.some((p) => c.mixParts.includes(p.id) && p.base === initialPart)) ??
-					choices[0]
-				)?.key ?? ''
-		)
-	);
+	function choiceFor(id: string | null): string {
+		return (
+			(
+				choices.find((c) => c.key === id || c.mixParts.includes(id as MixPart)) ??
+				choices.find((c) => parsed.parts.some((p) => c.mixParts.includes(p.id) && p.base === id)) ??
+				choices[0]
+			)?.key ?? ''
+		);
+	}
+	let choiceKey = $state(untrack(() => choiceFor(partId)));
 	let choice = $derived(choices.find((c) => c.key === choiceKey));
 	let settings = $state.raw<Settings>(storedSettings());
-	let tempoBpm = $state(untrack(() => initialTempo ?? baseTempo));
+	let tempoBpm = $state(untrack(() => tempo ?? baseTempo));
+
+	// The host's part and tempo, as they change (the piece page's drawer).
+	$effect(() => {
+		const key = choiceFor(partId);
+		untrack(() => {
+			if (key !== choiceKey) choosePart(key, true);
+		});
+	});
+	$effect(() => {
+		const next = tempo;
+		untrack(() => {
+			if (next !== undefined && next !== tempoBpm) setTempo(next);
+		});
+	});
 
 	/** The bars going round, or null. */
 	let loop = $state.raw<BarRange | null>(null);
@@ -437,8 +477,9 @@
 		void wakeLock?.release().catch(() => {});
 	});
 
-	function loadPart() {
+	function loadPart(keepPlace = false) {
 		if (!engine || !stage || !choice) return;
+		const place = restWholes;
 		part = buildGamePart(engine, parsed, choice);
 		stepOf = new Map(part.steps.map((step, i) => [step.noteIds[0], i]));
 		stage.setPart(part);
@@ -451,17 +492,19 @@
 		best = loadBest(pieceId, choice.key);
 		applyVolumes();
 		player.setTempo(tempoBpm);
-		goTo(0);
+		goTo(keepPlace ? stage.barStart(place) : 0);
 	}
 
-	function choosePart(key: string) {
+	function choosePart(key: string, keepPlace = false) {
 		pause();
 		choiceKey = key;
 		showResults = false;
-		loadPart();
+		loadPart(keepPlace);
 	}
 
+	/** Embedded, the host's mixer sets every part's volume. */
 	function applyVolumes() {
+		if (embedded) return;
 		for (const one of parsed.parts) player.setPartVolume(one.id, choice?.mixParts.includes(one.id) ? settings.guide : settings.others);
 	}
 
@@ -483,8 +526,12 @@
 	}
 
 	function stepTempo(delta: number) {
+		setTempo(Math.min(MAX_TEMPO_BPM, Math.max(MIN_TEMPO_BPM, tempoBpm + delta)));
+	}
+
+	function setTempo(bpm: number) {
 		pause();
-		tempoBpm = Math.min(MAX_TEMPO_BPM, Math.max(MIN_TEMPO_BPM, tempoBpm + delta));
+		tempoBpm = bpm;
 		player.setTempo(tempoBpm);
 		// The same delay is another distance on the score now.
 		sung = [];
@@ -719,6 +766,39 @@
 	const RESULT_TITLES = [m.sing_result_title_0, m.sing_result_title_1, m.sing_result_title_2, m.sing_result_title_3];
 </script>
 
+{#snippet message()}
+	{#if (mic === 'denied' || mic === 'unavailable') && micHelp}
+		{@render micHelp()}
+	{:else if mic === 'denied'}
+		<p role="alert">{m.piece_pitch_mic_denied()}</p>
+	{:else if mic === 'unavailable'}
+		<p role="alert">{m.piece_pitch_mic_unavailable()}</p>
+	{:else if mic === 'requesting'}
+		<p>{m.piece_pitch_mic_requesting()}</p>
+	{:else}
+		<p>
+			{#if micOpen}<i role="img" aria-label={m.sing_mic_on()} style:--level={meter}></i>{/if}
+			{#if cutOff}
+				<strong role="alert">{cutOff === 'headphones' ? m.sing_disconnected() : m.sing_mic_cut()}</strong>
+			{:else if unheard}
+				<strong role="alert">{unheard === 'dead' ? m.sing_mic_dead() : m.sing_mic_quiet()}</strong>
+				{#if !running}<button type="button" class="text-link" onclick={openMicTest}>{m.sing_mic_test()}</button>{/if}
+			{:else if !running && lateMs !== null}
+				{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
+				<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
+			{:else if loop}
+				{m.sing_looping({ bars: barsLabel(loop) })}
+				{#if rounds.length > 0}<strong>{m.sing_round({ round: rounds.length, percent: asPercent(rounds[rounds.length - 1]) })}</strong>{/if}
+			{:else if !running && suggestion}
+				{m.sing_suggest({ bars: barsLabel(suggestion) })}
+				<button type="button" class="text-link" onclick={loopSuggestion}>{m.sing_loop_them()}</button>
+			{:else if micOpen}{listeningLabel ?? m.sing_mic_on()}
+			{:else if totals.judged === 0}{m.sing_intro()} {m.sing_headphones()}
+			{:else if best}{m.sing_best({ points: best.points })}{/if}
+		</p>
+	{/if}
+{/snippet}
+
 <svelte:window onkeydown={keydown} />
 <svelte:document
 	onvisibilitychange={() => {
@@ -730,19 +810,33 @@
 	}}
 />
 
-<div class="game" style:--in-tune={inks.green} style:--close={inks.amber} style:--off={inks.red}>
+<div class="game" class:embedded style:--in-tune={inks.green} style:--close={inks.amber} style:--off={inks.red}>
 	<header>
-		{#if onBack}
-			<button type="button" class="icon-btn back" onclick={onBack} aria-label={m.sing_back()}>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+		{#if !embedded}
+			{#if onBack}
+				<button type="button" class="icon-btn back" onclick={onBack} aria-label={m.sing_back()}>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+				</button>
+			{/if}
+			<h1>{title}</h1>
+			<button type="button" class="icon-btn menu" onclick={openSettings} aria-label={m.piece_open_practice_setup()} aria-expanded={settingsOpen}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
 			</button>
 		{/if}
-		<h1>{title}</h1>
-		<button type="button" class="icon-btn menu" onclick={openSettings} aria-label={m.piece_open_practice_setup()} aria-expanded={settingsOpen}>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
-		</button>
 		<div class="strip">
-			{#if choices.length > 0}
+			{#if embedded}
+				<!-- The host's drawer picks the part; this names it. -->
+				<button type="button" class="icon-btn" onclick={openSettings} aria-label={m.sing_settings()} title={m.sing_settings()} aria-expanded={settingsOpen}>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
+						<circle cx="16" cy="6" r="2" />
+						<circle cx="10" cy="12" r="2" />
+						<circle cx="18" cy="18" r="2" />
+					</svg>
+				</button>
+				{#if choice}<span class="part-name" data-testid="sing-part">{choice.label}</span>{/if}
+				<div class="message">{@render message()}</div>
+			{:else if choices.length > 0}
 				<select aria-label={m.sing_part()} value={choiceKey} onchange={(e) => choosePart(e.currentTarget.value)}>
 					{#each choices as one (one.key)}<option value={one.key}>{one.label}</option>{/each}
 				</select>
@@ -800,112 +894,89 @@
 	</div>
 
 	<footer>
-		<div class="message">
-			{#if (mic === 'denied' || mic === 'unavailable') && micHelp}
-				{@render micHelp()}
-			{:else if mic === 'denied'}
-				<p role="alert">{m.piece_pitch_mic_denied()}</p>
-			{:else if mic === 'unavailable'}
-				<p role="alert">{m.piece_pitch_mic_unavailable()}</p>
-			{:else if mic === 'requesting'}
-				<p>{m.piece_pitch_mic_requesting()}</p>
-			{:else}
-				<p>
-					{#if micOpen}<i role="img" aria-label={m.sing_mic_on()} style:--level={meter}></i>{/if}
-					{#if cutOff}
-						<strong role="alert">{cutOff === 'headphones' ? m.sing_disconnected() : m.sing_mic_cut()}</strong>
-					{:else if unheard}
-						<strong role="alert">{unheard === 'dead' ? m.sing_mic_dead() : m.sing_mic_quiet()}</strong>
-						{#if !running}<button type="button" class="text-link" onclick={openMicTest}>{m.sing_mic_test()}</button>{/if}
-					{:else if !running && lateMs !== null}
-						{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
-						<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
-					{:else if loop}
-						{m.sing_looping({ bars: barsLabel(loop) })}
-						{#if rounds.length > 0}<strong>{m.sing_round({ round: rounds.length, percent: asPercent(rounds[rounds.length - 1]) })}</strong>{/if}
-					{:else if !running && suggestion}
-						{m.sing_suggest({ bars: barsLabel(suggestion) })}
-						<button type="button" class="text-link" onclick={loopSuggestion}>{m.sing_loop_them()}</button>
-					{:else if micOpen}{listeningLabel ?? m.sing_mic_on()}
-					{:else if totals.judged === 0}{m.sing_intro()} {m.sing_headphones()}
-					{:else if best}{m.sing_best({ points: best.points })}{/if}
-				</p>
-			{/if}
-		</div>
-		<button type="button" class="icon-btn" disabled={!ready} onclick={restart} aria-label={m.sing_restart()} title={m.sing_restart()}>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5L9 12l10 7z" /></svg>
-		</button>
-		<button type="button" class="icon-btn" disabled={!ready} onclick={backBars} aria-label={m.sing_back_bars()} title={m.sing_back_bars()}>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4" /></svg>
-		</button>
-		<button
-			type="button"
-			class="play-btn"
-			disabled={!ready || choices.length === 0}
-			onclick={() => (running ? pause() : void start())}
-			aria-label={running ? m.sing_pause() : progress > 0 ? m.sing_resume() : m.sing_start()}
-		>
-			<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-				{#if running}<path d="M6 5h4v14H6zM14 5h4v14h-4z" />{:else}<path d="M8 5v14l11-7z" />{/if}
-			</svg>
-		</button>
-		<div class="progress">
-			<div class="track" aria-hidden="true">
-				<div class="done" style:width="{progress * 100}%"></div>
-				{#if loopBar}<div class="loop" style:left="{loopBar.left}%" style:width="{loopBar.width}%"></div>{/if}
-				{#each marks as mark (mark.step)}
-					<i class={mark.grade} style:left="{mark.left}%" style:width="{mark.width}%"></i>
-				{/each}
+		{#if dock}<div class="dock">{@render dock()}</div>{/if}
+		{#if !embedded}<div class="message">{@render message()}</div>{/if}
+		<div class="controls">
+			<button type="button" class="icon-btn" disabled={!ready} onclick={restart} aria-label={m.sing_restart()} title={m.sing_restart()}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5L9 12l10 7z" /></svg>
+			</button>
+			<button type="button" class="icon-btn" disabled={!ready} onclick={backBars} aria-label={m.sing_back_bars()} title={m.sing_back_bars()}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4" /></svg>
+			</button>
+			<button
+				type="button"
+				class="play-btn"
+				disabled={!ready || choices.length === 0}
+				onclick={() => (running ? pause() : void start())}
+				aria-label={running ? m.sing_pause() : progress > 0 ? m.sing_resume() : m.sing_start()}
+			>
+				<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+					{#if running}<path d="M6 5h4v14H6zM14 5h4v14h-4z" />{:else}<path d="M8 5v14l11-7z" />{/if}
+				</svg>
+			</button>
+			<div class="progress">
+				<div class="track" aria-hidden="true">
+					<div class="done" style:width="{progress * 100}%"></div>
+					{#if loopBar}<div class="loop" style:left="{loopBar.left}%" style:width="{loopBar.width}%"></div>{/if}
+					{#each marks as mark (mark.step)}
+						<i class={mark.grade} style:left="{mark.left}%" style:width="{mark.width}%"></i>
+					{/each}
+				</div>
+				<input
+					type="range"
+					min="0"
+					max="1"
+					step="0.001"
+					aria-label={m.sing_position()}
+					value={progress}
+					disabled={!ready}
+					oninput={(e) => goTo(Number(e.currentTarget.value) * (stage?.endWholes ?? 0))}
+				/>
 			</div>
-			<input
-				type="range"
-				min="0"
-				max="1"
-				step="0.001"
-				aria-label={m.sing_position()}
-				value={progress}
-				disabled={!ready}
-				oninput={(e) => goTo(Number(e.currentTarget.value) * (stage?.endWholes ?? 0))}
-			/>
+			<button
+				type="button"
+				class="icon-btn"
+				class:icon-btn--active={loop !== null}
+				disabled={!ready || choices.length === 0}
+				onclick={toggleLoop}
+				aria-pressed={loop !== null}
+				aria-label={m.sing_loop()}
+				title={m.sing_loop()}
+			>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" /></svg>
+			</button>
 		</div>
-		<button
-			type="button"
-			class="icon-btn"
-			class:icon-btn--active={loop !== null}
-			disabled={!ready || choices.length === 0}
-			onclick={toggleLoop}
-			aria-pressed={loop !== null}
-			aria-label={m.sing_loop()}
-			title={m.sing_loop()}
-		>
-			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" /></svg>
-		</button>
 	</footer>
 
 	{#if settingsOpen}
-		<button type="button" class="backdrop" onclick={() => (settingsOpen = false)} aria-label={m.piece_close_practice_setup()}></button>
-		<aside class="drawer" aria-label={m.piece_practice_setup()}>
+		{@const name = embedded ? m.sing_settings() : m.piece_practice_setup()}
+		{@const close = embedded ? m.sing_settings_close() : m.piece_close_practice_setup()}
+		<button type="button" class="backdrop" onclick={() => (settingsOpen = false)} aria-label={close}></button>
+		<aside class="drawer" aria-label={name}>
 			<div class="drawer-head">
-				<h2>{m.piece_practice_setup()}</h2>
-				<button type="button" class="icon-btn" onclick={() => (settingsOpen = false)} aria-label={m.piece_close_practice_setup()}>
+				<h2>{name}</h2>
+				<button type="button" class="icon-btn" onclick={() => (settingsOpen = false)} aria-label={close}>
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
 				</button>
 			</div>
-			<section>
-				<h3>{m.piece_tempo()}</h3>
-				<div class="tempo-row">
-					<button type="button" class="step-btn" disabled={tempoBpm <= MIN_TEMPO_BPM} aria-label={m.piece_decrease_tempo()} onclick={() => stepTempo(-1)}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
-					</button>
-					<span>{tempoBpm} BPM ({asPercent(tempoBpm / baseTempo)})</span>
-					<button type="button" class="step-btn" disabled={tempoBpm >= MAX_TEMPO_BPM} aria-label={m.piece_increase_tempo()} onclick={() => stepTempo(1)}>
-						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-					</button>
-				</div>
-				{#if tempoBpm !== baseTempo}
-					<button type="button" class="text-link" onclick={() => stepTempo(baseTempo - tempoBpm)}>{m.piece_reset_to_default({ bpm: baseTempo })}</button>
-				{/if}
-			</section>
+			<!-- Embedded, tempo and mix are the host's Practice Setup's. -->
+			{#if !embedded}
+				<section>
+					<h3>{m.piece_tempo()}</h3>
+					<div class="tempo-row">
+						<button type="button" class="step-btn" disabled={tempoBpm <= MIN_TEMPO_BPM} aria-label={m.piece_decrease_tempo()} onclick={() => stepTempo(-1)}>
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+						</button>
+						<span>{tempoBpm} BPM ({asPercent(tempoBpm / baseTempo)})</span>
+						<button type="button" class="step-btn" disabled={tempoBpm >= MAX_TEMPO_BPM} aria-label={m.piece_increase_tempo()} onclick={() => stepTempo(1)}>
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+						</button>
+					</div>
+					{#if tempoBpm !== baseTempo}
+						<button type="button" class="text-link" onclick={() => stepTempo(baseTempo - tempoBpm)}>{m.piece_reset_to_default({ bpm: baseTempo })}</button>
+					{/if}
+				</section>
+			{/if}
 			<section>
 				<h3>{m.sing_loop()}</h3>
 				{#if ready && barStarts.length > 0}
@@ -940,24 +1011,26 @@
 					{/if}
 				{/if}
 			</section>
-			<section>
-				<h3>{m.piece_mix()}</h3>
-				{#each [{ key: 'guide', label: m.sing_guide() }, { key: 'others', label: m.sing_others() }] as const as row (row.key)}
-					<div class="balance-row">
-						<label for="sing-{row.key}" class:active={row.key === 'guide'}>{row.label}</label>
-						<input
-							id="sing-{row.key}"
-							type="range"
-							min="0"
-							max="1"
-							step="0.05"
-							value={settings[row.key]}
-							oninput={(e) => setSettings({ [row.key]: Number(e.currentTarget.value) })}
-						/>
-						<output>{asPercent(settings[row.key])}</output>
-					</div>
-				{/each}
-			</section>
+			{#if !embedded}
+				<section>
+					<h3>{m.piece_mix()}</h3>
+					{#each [{ key: 'guide', label: m.sing_guide() }, { key: 'others', label: m.sing_others() }] as const as row (row.key)}
+						<div class="balance-row">
+							<label for="sing-{row.key}" class:active={row.key === 'guide'}>{row.label}</label>
+							<input
+								id="sing-{row.key}"
+								type="range"
+								min="0"
+								max="1"
+								step="0.05"
+								value={settings[row.key]}
+								oninput={(e) => setSettings({ [row.key]: Number(e.currentTarget.value) })}
+							/>
+							<output>{asPercent(settings[row.key])}</output>
+						</div>
+					{/each}
+				</section>
+			{/if}
 			<section>
 				<h3 id="sing-count-in">{m.sing_count_in()}</h3>
 				<div class="segmented" role="group" aria-labelledby="sing-count-in">
@@ -1096,6 +1169,19 @@
 		/* Nothing here scrolls but the drawer and results: a drag on the bars
 		   would otherwise move the page around the game. */
 		touch-action: none;
+	}
+
+	/* Embedded in the piece page's Sing mode: that page's header is above, so
+	   the game's own is one slim strip, and the page's mode switch (`dock`)
+	   shares the bottom bar, laid out like the page's practice dock. */
+	.game.embedded {
+		position: absolute;
+		z-index: 1;
+	}
+
+	.dock,
+	.controls {
+		display: contents;
 	}
 
 	header,
@@ -1816,6 +1902,69 @@
 		border-color: var(--accent);
 		background: var(--accent);
 		color: var(--accent-contrast);
+	}
+
+	.embedded header {
+		display: block;
+		padding: 0 calc(0.75rem + env(safe-area-inset-right, 0px)) 0 calc(0.75rem + env(safe-area-inset-left, 0px));
+	}
+
+	.embedded .strip {
+		flex-wrap: wrap;
+		justify-content: flex-start;
+		gap: 0.25rem 0.75rem;
+		max-width: none;
+		padding: 0.35rem 0;
+	}
+
+	.part-name {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		font-size: 0.875rem;
+		font-weight: 700;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.embedded dl {
+		margin-left: auto;
+	}
+
+	/* Under the strip on a phone, between part and counts on a wide screen. */
+	.embedded .strip .message {
+		order: 3;
+		flex: 1 0 100%;
+		min-height: 0;
+	}
+
+	.embedded footer {
+		flex-wrap: wrap;
+		gap: 0.5rem 0.75rem;
+		padding: 0.5rem calc(0.75rem + env(safe-area-inset-right, 0px)) calc(0.5rem + env(safe-area-inset-bottom, 0px))
+			calc(0.75rem + env(safe-area-inset-left, 0px));
+	}
+
+	.embedded .controls {
+		flex: 1 1 0;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	@media (max-width: 599px) {
+		.embedded .controls {
+			order: 3;
+			flex-basis: 100%;
+		}
+	}
+
+	@media (min-width: 900px), (orientation: landscape) and (max-height: 500px) {
+		.embedded .strip .message {
+			order: 0;
+			flex: 1 1 0;
+		}
 	}
 
 	/* A phone on its side: every pixel of height goes to the score. */
