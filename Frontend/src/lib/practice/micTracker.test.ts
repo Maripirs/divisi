@@ -246,4 +246,31 @@ describe('MicTracker', () => {
 		for (let i = 0; i < 60; i++) mic.frame();
 		expect(context.resume).toHaveBeenCalledTimes(2);
 	});
+
+	it('knows when the mic was taken away', async () => {
+		const mic = fakeMic();
+		const context = Object.assign(mic.context, { state: 'running', resume: vi.fn(() => Promise.resolve()) });
+		const track0 = mic.tracks[0] as { readyState?: string; muted?: boolean };
+		const { tracker } = track(mic);
+		await tracker.start();
+		expect(tracker.live).toBe(true);
+		track0.muted = true;
+		for (let i = 0; i < 30; i++) mic.frame();
+		expect(tracker.live).toBe(true);
+		for (let i = 0; i < 60; i++) mic.frame();
+		expect(tracker.live).toBe(false);
+		track0.muted = false;
+		mic.frame();
+		expect(tracker.live).toBe(true);
+		context.state = 'interrupted';
+		for (let i = 0; i < 60; i++) mic.frame();
+		expect(tracker.live).toBe(true);
+		for (let i = 0; i < 80; i++) mic.frame();
+		expect(tracker.live).toBe(false);
+		context.state = 'running';
+		mic.frame();
+		expect(tracker.live).toBe(true);
+		track0.readyState = 'ended';
+		expect(tracker.live).toBe(false);
+	});
 });

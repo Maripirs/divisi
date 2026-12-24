@@ -997,5 +997,6 @@
 	"sing_trail_early": "Tu línea llega unos {ms} ms antes.",
 	"sing_trail_fix": "Corregir",
 	"sing_result_low": "Tus notas casi afinadas quedaron un poco bajas.",
-	"sing_result_high": "Tus notas casi afinadas quedaron un poco altas."
+	"sing_result_high": "Tus notas casi afinadas quedaron un poco altas.",
+	"sing_disconnected": "Auriculares desconectados: pausé la música."
 }

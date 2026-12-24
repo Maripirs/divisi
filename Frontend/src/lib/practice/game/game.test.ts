@@ -9,6 +9,8 @@ import { CountInPlayer, countInBeats } from './countIn';
 import { buildGamePart, partChoices } from './gamePart';
 import { judge, multiplierFor, totalsOf, type Grade, type JudgedNote } from './gameScore';
 import { HeldMic, MIC_IDLE_MS } from './heldMic';
+import { MicListener } from '../pitchMode';
+import type { PitchFrame } from '../pitchSession';
 import { placePitch, positionInKey, staffPosition } from './pitchTrail';
 import { buildTimeLane } from './timeLane';
 
@@ -218,5 +220,74 @@ describe('held mic', () => {
 		await expect(mic.createTracker().start(() => {})).rejects.toThrow('no');
 		await mic.createTracker().start(() => {});
 		expect(start).toHaveBeenCalledTimes(2);
+	});
+
+	/** A mic that opens when told to, as a phone's takes a moment. */
+	const slow = () => {
+		const opened: (() => void)[] = [];
+		const feeds: ((frame: PitchFrame) => void)[] = [];
+		const stop = vi.fn();
+		const lost = vi.fn();
+		let live = true;
+		const mic = new HeldMic(() => ({
+			start: (onFrame) => {
+				feeds.push(onFrame);
+				return new Promise<void>((resolve) => opened.push(resolve));
+			},
+			stop,
+			live: () => live
+		}), undefined, undefined, lost);
+		return { mic, opened, feeds, stop, lost, die: () => (live = false), frame: { timeMs: 1, frequency: 440, confidence: 1 } };
+	};
+
+	it('keeps listening when paused and started again while the mic opens', async () => {
+		const { mic, opened, feeds, stop, frame } = slow();
+		const listener = new MicListener(mic.createTracker);
+		const heard = vi.fn();
+		const abandoned = listener.start(() => {});
+		listener.stop();
+		const run = listener.start(heard);
+		opened[0]();
+		expect(await abandoned).toBe(false);
+		expect(await run).toBe(true);
+		feeds[0](frame);
+		expect(heard).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(MIC_IDLE_MS * 2);
+		expect(stop).not.toHaveBeenCalled();
+		listener.stop();
+		await vi.advanceTimersByTimeAsync(MIC_IDLE_MS);
+		expect(stop).toHaveBeenCalledTimes(1);
+	});
+
+	it('opens a new mic when the phone has ended the held one', async () => {
+		const { mic, opened, feeds, stop, die, frame } = slow();
+		const first = mic.createTracker();
+		const started = first.start(() => {});
+		opened[0]();
+		await started;
+		first.stop();
+		die();
+		const heard = vi.fn();
+		const again = mic.createTracker().start(heard);
+		expect(feeds).toHaveLength(2);
+		expect(stop).toHaveBeenCalledTimes(1);
+		opened[1]();
+		await again;
+		feeds[1](frame);
+		expect(heard).toHaveBeenCalledTimes(1);
+	});
+
+	it('reports a mic lost mid-run once, and lets it go', async () => {
+		const { mic, opened, feeds, stop, die, frame, lost } = slow();
+		const started = mic.createTracker().start(() => {});
+		opened[0]();
+		await started;
+		feeds[0](frame);
+		expect(lost).not.toHaveBeenCalled();
+		die();
+		feeds[0](frame);
+		feeds[0](frame);
+		expect(lost).toHaveBeenCalledTimes(1);
+		expect(stop).toHaveBeenCalledTimes(1);
 	});
 });

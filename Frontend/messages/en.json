@@ -997,5 +997,6 @@
 	"sing_trail_early": "Your trail lands about {ms} ms early.",
 	"sing_trail_fix": "Fix timing",
 	"sing_result_low": "Your close notes were mostly a little low.",
-	"sing_result_high": "Your close notes were mostly a little high."
+	"sing_result_high": "Your close notes were mostly a little high.",
+	"sing_disconnected": "Headphones disconnected, so I paused."
 }

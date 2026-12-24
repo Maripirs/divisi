@@ -37,6 +37,10 @@ export interface MicReading {
 
 export interface MicTrack {
 	stop(): void;
+	/** 'ended' once the mic is taken away for good. */
+	readonly readyState?: string;
+	/** True while the system keeps the mic's sound to itself. */
+	readonly muted?: boolean;
 	/** A real `MediaStreamTrack` reports its input latency (seconds) as
 	 * `latency` here on some browsers; optional so fakes can leave it out. */
 	getSettings?(): object;
@@ -106,6 +110,10 @@ export const VOICE_YIN = { threshold: 0.2, silenceRms: 0.002 } as const;
 export const RUMBLE_CUTOFF_HZ = 75;
 /** How often a context that is not running is asked to resume. */
 const RESUME_EVERY_MS = 500;
+/** A context that has not come back after this long is given up on. */
+const ASLEEP_MS = 2_000;
+/** So is a mic the system has muted this long; one may start out muted. */
+const MUTED_MS = 1_000;
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
@@ -136,6 +144,10 @@ export class MicTracker {
 	private source: MicSourceNode | null = null;
 	private filter: MicFilterNode | null = null;
 	private lastResumeMs = -Infinity;
+	private asleepSinceMs: number | null = null;
+	private asleep = false;
+	private mutedSinceMs: number | null = null;
+	private muted = false;
 	private analyser: MicAnalyserNode | null = null;
 	private frameId: number | null = null;
 	private samples: Float32Array<ArrayBuffer> | null = null;
@@ -159,6 +171,14 @@ export class MicTracker {
 
 	get running(): boolean {
 		return this.frameId !== null;
+	}
+
+	/** False once this mic will hear nothing more: its track has ended or is
+	 * muted by the system, or its audio context will not wake. */
+	get live(): boolean {
+		if (!this.stream) return true;
+		if (this.asleep || this.muted) return false;
+		return this.stream.getTracks().every((track) => track.readyState !== 'ended');
 	}
 
 	/** How late a reading reports the sound it heard, in ms: the mic track's
@@ -204,6 +224,10 @@ export class MicTracker {
 			this.filter.connect(this.analyser);
 		} else this.source.connect(this.analyser);
 		this.lastResumeMs = -Infinity;
+		this.asleepSinceMs = null;
+		this.asleep = false;
+		this.mutedSinceMs = null;
+		this.muted = false;
 		this.samples = new Float32Array(this.frameSize);
 		this.scratch = new Float32Array(yinLagRange(this.frameSize, this.context.sampleRate, this.yin).maxLag + 1);
 		this.frameId = this.deps.requestFrame(this.tick);
@@ -230,7 +254,13 @@ export class MicTracker {
 
 	private readonly tick = (timeMs: number): void => {
 		if (!this.analyser || !this.samples || !this.context) return;
+		if (this.stream?.getTracks().some((track) => track.muted)) this.mutedSinceMs ??= timeMs;
+		else this.mutedSinceMs = null;
+		this.muted = this.mutedSinceMs !== null && timeMs - this.mutedSinceMs >= MUTED_MS;
 		const { state } = this.context;
+		if (state === undefined || state === 'running') this.asleepSinceMs = null;
+		else this.asleepSinceMs ??= timeMs;
+		this.asleep = this.asleepSinceMs !== null && timeMs - this.asleepSinceMs >= ASLEEP_MS;
 		if (state !== undefined && state !== 'running' && timeMs - this.lastResumeMs >= RESUME_EVERY_MS) {
 			this.lastResumeMs = timeMs;
 			void this.context.resume?.().catch(() => {});

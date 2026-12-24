@@ -4,18 +4,23 @@
 	import { m } from '$lib/paraglide/messages';
 	import { setThemeMode, themeMode, type ThemeMode } from '$lib/theme';
 	import { micPitchTracker } from '$lib/practice/pitchTracker';
+	import { audioLog, recordAudio } from './audioLog.svelte';
 	import { demoVoice } from './demoVoice';
 	import { SimplePlayer } from './simplePlayer';
 
 	let { parsed }: { parsed: ParsedMIDI } = $props();
 
 	let demo = $state(location.hash === '#demo');
+	const player = $derived.by(() => {
+		void demo;
+		return new SimplePlayer(parsed);
+	});
+	$effect(() => recordAudio(player));
 	// The demo voice only knows the soprano line, so that is the one on offer.
 	const soprano = $derived({ ...parsed, parts: parsed.parts.filter((part) => part.base === 'soprano' || part.base === 'accompaniment') });
 </script>
 
-{#key demo}
-	{@const player = new SimplePlayer(parsed)}
+{#key player}
 	<SingGame
 		pieceId="lacrymosa"
 		title={demo ? 'Lacrymosa (demo voice)' : 'Lacrymosa'}
@@ -47,6 +52,10 @@
 			<option value="classic">{m.settings_theme_classic()}</option>
 		</select>
 	</label>
+	<details>
+		<summary>Audio log (test page only)</summary>
+		<pre>{audioLog.lines.join('\n')}</pre>
+	</details>
 {/snippet}
 
 <style>
@@ -68,6 +77,16 @@
 		justify-content: space-between;
 		font-size: 0.875rem;
 		font-weight: 700;
+	}
+	details {
+		margin-top: 1rem;
+		font-size: 0.8125rem;
+	}
+	pre {
+		margin: 0.5rem 0 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		font-size: 0.6875rem;
 	}
 	select {
 		padding: 0.4rem 0.6rem;

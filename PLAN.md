@@ -258,6 +258,10 @@ on pause and in the results.
   is not used by it. Pitch mode on the piece page is unchanged.
 - `standalone/`: the same game as a self-contained page, for phone tests.
 
+- Headphones unplugged: `audio/routeWatch.ts` and a cut-off mic pause the game
+  at once. A web page gets no direct signal on iOS, so several are watched.
+  Only the game uses it; the piece page does not yet. The test page's Practice
+  Setup has an audio log of what the phone reports.
 - Vibrato is judged by its centre (`NoteScorer`'s `vibratoMs`, on in the game
   only). Tried with synthetic voices on all four parts: a good amateur scores
   93-100% on Normal, wide vibrato 83-95% (55-60% before), a semitone off 0%.
@@ -266,6 +270,7 @@ on pause and in the results.
 - [ ] Human: sing-test on a phone and on iOS Safari; does the trail land on
       time (Settings, Trail timing)?
 - [ ] Human: keep, or remove, Pitch mode's Sing along on the piece page.
+- [ ] Human: unplug headphones mid-song on an iPhone (wired and Bluetooth).
 - [ ] Human: without headphones, does the lower silence level pick up the
       other parts from the speaker?
 - [ ] Automatic calibration (S6): the game offers a one-tap fix after a run;
