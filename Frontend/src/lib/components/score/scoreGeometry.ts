@@ -194,9 +194,13 @@ export function placeMark(
 	return { ...mark, x: originX + (mark.x ?? 0), y: originY + (mark.y ?? 0) };
 }
 
+/** Room kept below the last line of music, in staff spaces, for lyrics and
+ * low notes. */
+const LAST_LINE_ROOM = 12;
+
 /** Each line of music as a vertical px range, all its staves included, with
  * some room for what sits above and below them. For page turns. */
-export function systemRanges(geometry: ScoreGeometry): { top: number; bottom: number }[] {
+export function systemRanges(geometry: ScoreGeometry): { top: number; bottom: number; firstMeasure: number }[] {
 	const byMeasure = new Map<number, { top: number; bottom: number }>();
 	for (const box of geometry.measures) {
 		const range = byMeasure.get(box.measure);
@@ -207,14 +211,18 @@ export function systemRanges(geometry: ScoreGeometry): { top: number; bottom: nu
 			range.bottom = Math.max(range.bottom, bottom);
 		}
 	}
-	const systems: { top: number; bottom: number }[] = [];
-	for (const [, range] of [...byMeasure].sort(([a], [b]) => a - b)) {
+	const systems: { top: number; bottom: number; firstMeasure: number }[] = [];
+	for (const [firstMeasure, range] of [...byMeasure].sort(([a], [b]) => a - b)) {
 		const last = systems[systems.length - 1];
-		if (!last || Math.abs(last.top - range.top) > 1) systems.push(range);
+		if (!last || Math.abs(last.top - range.top) > 1) systems.push({ ...range, firstMeasure });
 	}
 	// Split the gap between lines so notes and lyrics in it stay with theirs.
 	return systems.map((system, i) => ({
+		firstMeasure: system.firstMeasure,
 		top: i === 0 ? 0 : (systems[i - 1].bottom + system.top) / 2,
-		bottom: i === systems.length - 1 ? geometry.height : (system.bottom + systems[i + 1].top) / 2
+		bottom:
+			i === systems.length - 1
+				? Math.min(geometry.height, system.bottom + LAST_LINE_ROOM * geometry.space)
+				: (system.bottom + systems[i + 1].top) / 2
 	}));
 }

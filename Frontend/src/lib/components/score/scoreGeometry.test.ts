@@ -142,10 +142,10 @@ describe('what a mark hangs on', () => {
 });
 
 describe('systemRanges', () => {
-	it('covers the whole score, one range per line', () => {
+	it('gives one range per line, down to just below the last', () => {
 		const ranges = systemRanges(wide);
 		expect(ranges).toHaveLength(2);
-		expect(ranges[0]).toEqual({ top: 0, bottom: 260 });
-		expect(ranges[1]).toEqual({ top: 260, bottom: 1300 });
+		expect(ranges[0]).toEqual({ top: 0, bottom: 260, firstMeasure: 0 });
+		expect(ranges[1]).toEqual({ top: 260, bottom: 600, firstMeasure: 4 });
 	});
 });

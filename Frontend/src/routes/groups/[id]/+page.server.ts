@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { backendJson, BackendApiError } from '$lib/server/backend';
 import { selectDefaultCarpoolEventId } from '$lib/utils/carpool';
-import type { CarpoolPostOut, KnownNameOut, LibraryEntryOut, ResponsibilityScheduleOut } from '$lib/server/backendTypes';
+import type { CarpoolPostOut, KnownNameOut, LibraryEntryOut, ResponsibilityScheduleOut, SetListOut } from '$lib/server/backendTypes';
 import type { Actions, PageServerLoad } from './$types';
 import { groupActions } from './actions/group';
 import { memberActions } from './actions/members';
@@ -13,6 +13,7 @@ import { carpoolActions } from './actions/carpool';
 import { teamActions } from './actions/teams';
 import { groupResourceActions } from './actions/groupResources';
 import { knownNameActions } from './actions/knownNames';
+import { setListActions } from './actions/setLists';
 
 // F31/B31: the group/role lookup, the five built-in pages' lists (+ their
 // enabled flags, carpool's events among them), and the admin-only real
@@ -45,6 +46,7 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 			gate: parentData.gate,
 			homework: [],
 			tracks: [],
+			setLists: [],
 			schedules: [],
 			pageSettings: [],
 			carpoolSelectedEventId: null,
@@ -63,7 +65,15 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 	}
 
 	try {
-		const library = await backendJson<LibraryEntryOut[]>(locals.token, '/library/pieces', undefined, fetch);
+		const [library, setLists] = await Promise.all([
+			backendJson<LibraryEntryOut[]>(locals.token, '/library/pieces', undefined, fetch),
+			// An extra on the Tracks tab: a page switched off for members (403),
+			// or a Backend from before set lists (404), only means none show.
+			backendJson<SetListOut[]>(locals.token, `/groups/${group.id}/set-lists`, undefined, fetch).catch((err) => {
+				if (err instanceof BackendApiError) return [];
+				throw err;
+			})
+		]);
 
 		// Admin-only management data — this endpoint 403s for a non-admin, so
 		// only fetched when the caller actually is one. (`page-settings` used
@@ -116,6 +126,7 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 				pieceSlug: hw.piece_id ? (trackSlugById.get(hw.piece_id) ?? null) : null
 			})),
 			tracks,
+			setLists,
 			schedules,
 			pageSettings,
 			carpoolSelectedEventId,
@@ -143,5 +154,6 @@ export const actions: Actions = {
 	...carpoolActions,
 	...teamActions,
 	...groupResourceActions,
-	...knownNameActions
+	...knownNameActions,
+	...setListActions
 };

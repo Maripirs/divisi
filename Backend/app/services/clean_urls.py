@@ -47,6 +47,7 @@ RESERVED_NICKNAMES: frozenset[str] = frozenset(
         "join",
         "login",
         "logout",
+        "perform",
         "piece",
         "reset-password",
         "settings",

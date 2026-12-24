@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { type DisplayMode, type VisualState } from '$lib/midi/types';
 	import { THEME_PALETTES, highlightedMutedInk, type ResolvedTheme } from '$lib/theme';
 	import {
@@ -406,8 +406,11 @@
 		const { width, height } = svg.getBoundingClientRect();
 		// Hidden behind the PDF pane: no size yet, a later layout will do.
 		if (width === 0) return;
-		geometry = { space, width, height, measures };
-		onLayout?.(geometry);
+		// Runs inside the effects that paint the score: reading `geometry` back
+		// (or anything the listener reads) must not re-run them.
+		const measured = { space, width, height, measures };
+		geometry = measured;
+		untrack(() => onLayout?.(measured));
 	}
 
 	function showCursor(): void {

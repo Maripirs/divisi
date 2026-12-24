@@ -6,6 +6,7 @@
 	// SvelteKit's SSR can't statically import, and this route already
 	// disables SSR (`+page.ts`) for exactly this reason.
 	import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
+	import { openPdf } from '$lib/components/pdf/openPdf';
 	import PdfMarkupLayer from '$lib/components/pdf/PdfMarkupLayer.svelte';
 	import PdfMarkupPanel from '$lib/components/pdf/PdfMarkupPanel.svelte';
 	import { createPdfMarkupController } from '$lib/components/pdf/pdfMarkup.svelte';
@@ -210,23 +211,11 @@
 		const token = ++renderToken;
 		const previousTask = loadingTask;
 		try {
-			const pdfjsLib = await import('pdfjs-dist');
-			const workerUrl = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-			pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
-			// pdfjs v6 fetches these at runtime from URLs it's handed — there's
-			// no build-time import for them. The directories are copied out of
-			// the `pdfjs-dist` package into `static/pdfjs/` by an inline Vite
-			// plugin (see `vite.config.ts`). Without `wasmUrl`, a scanned PDF
-			// (one JBIG2/JPEG2000 image per page) fails to decode and every page
-			// renders blank white; `cMapUrl` covers CJK/non-Latin text and
-			// `standardFontDataUrl` non-embedded base-14 fonts.
-			const task = pdfjsLib.getDocument({
-				url,
-				wasmUrl: '/pdfjs/wasm/',
-				cMapUrl: '/pdfjs/cmaps/',
-				cMapPacked: true,
-				standardFontDataUrl: '/pdfjs/standard_fonts/'
-			});
+			const task = await openPdf(url);
+			if (token !== renderToken) {
+				void task.destroy();
+				return;
+			}
 			loadingTask = task;
 			const loaded = await task.promise;
 			if (token !== renderToken) {

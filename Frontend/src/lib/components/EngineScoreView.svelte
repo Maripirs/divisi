@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { type DisplayMode, type VisualState } from '$lib/midi/types';
 	import { THEME_PALETTES, highlightedMutedInk, type ResolvedTheme } from '$lib/theme';
 	import { pinchZoom } from '$lib/actions/pinchZoom';
@@ -426,7 +426,8 @@
 	});
 
 	$effect(() => {
-		if (geometry) onLayout?.(geometry);
+		const measured = geometry;
+		if (measured) untrack(() => onLayout?.(measured));
 	});
 
 	/** The container-space strip a cursor or marker at `noteIds` sits on:

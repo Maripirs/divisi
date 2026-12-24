@@ -179,6 +179,27 @@ export interface GroupResourceOut {
 	created_at: string;
 }
 
+export interface SetListItemOut {
+	id: string;
+	piece_id: string;
+	title: string;
+	composer: string | null;
+	/** Which files are current: changes whenever one is replaced. */
+	version_id: string | null;
+	has_music: boolean;
+	has_pdf: boolean;
+	archived: boolean;
+}
+
+/** A named, admin-ordered list of a group's pieces for the performance view. */
+export interface SetListOut {
+	id: string;
+	group_id: string;
+	name: string;
+	created_at: string;
+	items: SetListItemOut[];
+}
+
 export type CarpoolEventStatus = 'open' | 'locked' | 'archived';
 
 /** B24/F28: one dated carpool occurrence on the group's built-in carpool

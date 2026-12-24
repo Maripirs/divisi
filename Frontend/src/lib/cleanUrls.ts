@@ -25,6 +25,7 @@ export const APP_TOP_LEVEL_SEGMENTS: ReadonlySet<string> = new Set([
 	'join',
 	'login',
 	'logout',
+	'perform',
 	'piece',
 	'reset-password',
 	'settings',

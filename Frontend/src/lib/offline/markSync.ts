@@ -22,6 +22,7 @@ import { dbAll, dbDelete, dbGet, dbPut } from './db';
 import { applyMarkOp, opOutcome, withPendingOps, type MarkOp } from './markOps';
 
 const RETRY_MS = 15_000;
+const SAVED_COPY_AFTER_MS = 5_000;
 
 /** How many changes have not reached the Backend yet, and whether the last
  * attempt got no answer (as opposed to simply being under way). */
@@ -94,6 +95,10 @@ export function queueMarkOp(userId: string, pieceId: string, markId: string, cha
 	void startMarkSync(userId).then(flush);
 }
 
+function giveUpAfter(ms: number): Promise<never> {
+	return new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms));
+}
+
 export function marksKey(userId: string, pieceId: string, scope: MarkupScope, surface: MarkupSurface): string {
 	return `${userId}:${pieceId}:${scope}:${surface}`;
 }
@@ -113,11 +118,15 @@ export async function loadMarks(
 	// may not be in the answer, and applying it twice is harmless.
 	const before = mine();
 	let marks: MarkupMark[];
+	const saved = await dbGet<MarkupMark[]>('marks', key).catch(() => undefined);
+	const fetched = fetchMarks(pieceId, scope, surface).then((fresh) => {
+		void dbPut('marks', key, fresh).catch(() => {});
+		return fresh;
+	});
 	try {
-		marks = await fetchMarks(pieceId, scope, surface);
-		void dbPut('marks', key, marks).catch(() => {});
+		// With a copy at hand, don't make the singer wait out a dead network.
+		marks = await (saved ? Promise.race([fetched, giveUpAfter(SAVED_COPY_AFTER_MS)]) : fetched);
 	} catch (error) {
-		const saved = await dbGet<MarkupMark[]>('marks', key).catch(() => undefined);
 		if (!saved && !before.some((op) => op.pieceId === pieceId)) throw error;
 		marks = saved ?? [];
 	}

@@ -6,6 +6,7 @@
 	import Disclosure from '$lib/components/Disclosure.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
 	import { PIECE_NOTES_VISIBLE } from '$lib/features';
+	import SetListsPanel from './SetListsPanel.svelte';
 	import { getPieceByTitle } from '$lib/pieces/registry';
 	import { pieceAvailability, resourceCount } from '$lib/pieces/availability';
 	import { parseMusicBytes } from '$lib/pieces/parseMusicBytes';
@@ -145,6 +146,12 @@
 	);
 </script>
 
+<SetListsPanel
+	setLists={data.setLists}
+	tracks={data.tracks}
+	{mode}
+	error={form?.form === 'saveSetList' ? form.error : undefined}
+/>
 {#if mode === 'admin'}
 	<p class="tab-meta">{m.groups_shared_count({ count: activeTracks.length })}</p>
 {/if}
