@@ -5,8 +5,50 @@ import { lh } from '$lib/i18n';
 import { groupTabHref, isNicknameShaped } from '$lib/cleanUrls';
 import { extractMusicXmlText, isMxl } from '$lib/musicxml/mxl';
 import { backendFetch, backendJson, BackendApiError } from '$lib/server/backend';
-import type { GroupOut, LibraryEntryOut } from '$lib/server/backendTypes';
+import type { GroupOut, LibraryEntryOut, WorkingDraftOut } from '$lib/server/backendTypes';
 import type { PageServerLoad, Actions } from './$types';
+
+/** Overwrites a draft version's music file in place (`PUT
+ * /library/versions/{id}/file`, no new version row), the save behind both
+ * Confirm parts and the note editor. Always plain MusicXML text: the page
+ * only ever holds unpacked MusicXML (see `load` below), so a piece that came
+ * in as `.mxl` is stored as `.musicxml` from its first save on. Raw `fetch`
+ * (not `backendFetch`) for the multipart body, same reasoning as
+ * `groups/[id]/actions/tracks.ts`'s uploads: `backendFetch` force-sets
+ * `Content-Type: application/json` whenever a body is present, which breaks
+ * a multipart body. Returns the failure, or null on success. */
+async function putDraftFile(
+	token: string | null,
+	fetchFn: typeof fetch,
+	draftId: string,
+	xml: string,
+	fileName: string
+): Promise<{ status: number; error: string } | null> {
+	const body = new FormData();
+	body.set('file', new Blob([xml], { type: 'application/xml' }), fileName);
+	let res: Response;
+	try {
+		res = await fetchFn(`${PUBLIC_API_BASE_URL}/library/versions/${draftId}/file`, {
+			method: 'PUT',
+			headers: { Authorization: `Bearer ${token}` },
+			body
+		});
+	} catch {
+		return { status: 503, error: m.errors_could_not_reach_server() };
+	}
+	if (!res.ok) {
+		const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
+		return { status: res.status, error: errBody.detail ?? m.upload_failed({ status: res.status }) };
+	}
+	return null;
+}
+
+/** `score.mxl` -> `score.musicxml`: the name a saved edit goes under, so
+ * the stored name keeps saying what the bytes are. */
+function musicXmlFileName(original: string | null | undefined): string {
+	const base = (original ?? '').replace(/\.[^./]*$/, '').trim();
+	return `${base || 'score'}.musicxml`;
+}
 
 /** Admin-only "review & AI edit" page, always reachable for a piece that
  * has both a music file and a PDF -- not gated on anything having been
@@ -25,6 +67,10 @@ import type { PageServerLoad, Actions } from './$types';
  *   the AI-edit measure-range-and-message form active instead (submitting
  *   it lands a new draft and redirects back to this same page, which then
  *   shows that draft's Approve/Discard state).
+ *
+ * Either way the score pane has an "Edit notes" mode for fixing notes by
+ * hand (`saveEdits` below writes them to the working draft; Approve
+ * publishes it as before).
  *
  * Blocking SSR load here on purpose, unlike the player at
  * `piece/[id]/+page.server.ts` -- that route's `ssr:false`/deferred-fetch
@@ -106,7 +152,8 @@ export const load: PageServerLoad = async ({ params, locals, url, fetch }) => {
 		// than render one against a version with nothing there.
 		hasPdf: entry.has_pdf,
 		pdfUrl: `/piece/${params.id}/versions/${versionId}/pdf`,
-		xml
+		xml,
+		saveFileName: musicXmlFileName(entry.music_file_name)
 	};
 };
 
@@ -137,41 +184,54 @@ export const actions: Actions = {
 
 	// Writes the reviewer's part-confirmation choices (built client-side by
 	// `+page.svelte` via `musicxml/partNameRewriter.ts`'s
-	// `applyPartNameAssignments`) into the draft's music file in place --
-	// same "overwrite a draft's file, no new version row" endpoint an F16
-	// editor save uses (`PUT /library/versions/{id}/file`), just with a
-	// corrected MusicXML string instead of a picked file. Raw `fetch` (not
-	// `backendFetch`) for the multipart body, same reasoning as
-	// `groups/[id]/actions/tracks.ts`'s uploads -- `backendFetch` force-sets
-	// `Content-Type: application/json` whenever a body is present, which
-	// breaks a multipart body.
+	// `applyPartNameAssignments`, on top of any unsaved note edits) into the
+	// draft's music file in place, via `putDraftFile` above.
 	resolveParts: async ({ params, locals, fetch, request }) => {
 		const form = await request.formData();
 		const draftId = String(form.get('draftId') ?? '');
 		const correctedXml = String(form.get('correctedXml') ?? '');
 		if (!draftId || !correctedXml) return fail(400, { error: m.groups_missing_track() });
 
-		const body = new FormData();
-		body.set('file', new Blob([correctedXml], { type: 'application/xml' }), 'corrected.musicxml');
-
-		let res: Response;
-		try {
-			res = await fetch(`${PUBLIC_API_BASE_URL}/library/versions/${draftId}/file`, {
-				method: 'PUT',
-				headers: { Authorization: `Bearer ${locals.token}` },
-				body
-			});
-		} catch {
-			return fail(503, { error: m.errors_could_not_reach_server() });
-		}
-		if (!res.ok) {
-			const errBody = (await res.json().catch(() => ({}))) as { detail?: string };
-			return fail(res.status, { error: errBody.detail ?? m.upload_failed({ status: res.status }) });
-		}
+		const failed = await putDraftFile(locals.token, fetch, draftId, correctedXml, 'corrected.musicxml');
+		if (failed) return fail(failed.status, { error: failed.error });
 
 		// Back to this same page -- the next `load()` re-fetches `xml` from
 		// the now-corrected draft file, so the client-side re-parse's
 		// `ambiguousParts` reflects exactly what was just resolved.
+		throw redirect(303, lh(`/piece/${params.id}/review`));
+	},
+
+	// The note editor's "Save draft". On a pending draft it overwrites that
+	// draft's file; on the live version it first opens the piece's working
+	// draft (`POST .../working-draft` copies the live version's music + PDF,
+	// or returns the open draft if one appeared meanwhile) and writes to
+	// that. The live version stays untouched until Approve publishes the
+	// draft, and the redirect brings this page back showing the draft with
+	// its Approve/Discard bar.
+	saveEdits: async ({ params, locals, fetch, request }) => {
+		const form = await request.formData();
+		let draftId = String(form.get('draftId') ?? '');
+		const editedXml = String(form.get('editedXml') ?? '');
+		const fileName = String(form.get('fileName') ?? '') || 'score.musicxml';
+		if (!editedXml) return fail(400, { error: m.groups_missing_track() });
+
+		if (!draftId) {
+			try {
+				const draft = await backendJson<WorkingDraftOut>(
+					locals.token,
+					`/library/pieces/${params.id}/working-draft`,
+					{ method: 'POST' },
+					fetch
+				);
+				draftId = draft.version.id;
+			} catch (err) {
+				if (err instanceof BackendApiError) return fail(err.status, { error: err.message });
+				throw err;
+			}
+		}
+
+		const failed = await putDraftFile(locals.token, fetch, draftId, editedXml, fileName);
+		if (failed) return fail(failed.status, { error: failed.error });
 		throw redirect(303, lh(`/piece/${params.id}/review`));
 	},
 

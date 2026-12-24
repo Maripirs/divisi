@@ -498,3 +498,12 @@ export interface PieceVersionOut {
 	status: VersionStatus;
 	source: VersionSource;
 }
+
+/** `POST /library/pieces/{id}/working-draft`: the piece's one open working
+ * draft, created from the live version on the first call (`forked_from_live`)
+ * and returned as is after that. See `Backend/app/api/schemas/library.py`'s
+ * `WorkingDraftOut`. */
+export interface WorkingDraftOut {
+	version: PieceVersionOut;
+	forked_from_live: boolean;
+}

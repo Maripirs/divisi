@@ -1,6 +1,10 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { enhance } from '$app/forms';
+	import { beforeNavigate } from '$app/navigation';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	// Type-only: the engine runtime stays in `EngineScoreView`'s own lazy chunk.
+	import type { NoteId, OnsetIndex, Score } from 'notation-engine';
 	import AppHeader from '$lib/components/AppHeader.svelte';
 	import { MidiPlayer } from '$lib/audio/player';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
@@ -13,6 +17,10 @@
 	import { clampZoom, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP } from '$lib/actions/pinchZoom';
 	import { parseMusicXmlFile } from '$lib/musicxml/parser';
 	import { applyPartNameAssignments, type PartNameAssignment } from '$lib/musicxml/partNameRewriter';
+	import { EditableScore, type DurationType, type NotePitch } from '$lib/musicxml/editableScore';
+	import { EditHistory } from '$lib/musicxml/editHistory';
+	import { matchEditableNotes, stepEditableNote, type NoteMatch } from '$lib/components/score/editableNoteMatch';
+	import { printedMeasureNumber } from '$lib/components/score/engineAdapter';
 	import { capitalize } from '$lib/notation/voicePartAssignment';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -73,12 +81,15 @@
 		return choice.subIndex !== undefined ? `${capitalize(choice.base)} ${choice.subIndex}` : capitalize(choice.base);
 	}
 
+	// Built on top of any unsaved note edits: Confirm parts rewrites the
+	// draft's file and reloads the page, which would otherwise drop them.
 	let correctedXml = $derived.by(() => {
 		if (!parsed?.ambiguousParts?.length) return '';
 		const partAssignments: PartNameAssignment[] = parsed.ambiguousParts
 			.filter((p) => assignments[p.partId] !== undefined)
 			.map((p) => ({ partId: p.partId, label: choiceLabel(assignments[p.partId]) }));
-		return applyPartNameAssignments(data.xml, partAssignments);
+		// `dirty` reads `workingXml`, so this re-derives after every edit.
+		return applyPartNameAssignments(dirty && editable ? editable.exportMusicXml() : data.xml, partAssignments);
 	});
 
 	// `EngineScoreView`'s own built-in zoom pill is hidden here (see the
@@ -172,8 +183,8 @@
 	// already there) and a client-side nav to a different piece reusing this
 	// same component instance.
 	$effect(() => {
-		if (!player || !parsed) return;
-		void player.load(parsed).then(() => {
+		if (!player || !playbackParsed) return;
+		void player.load(playbackParsed).then(() => {
 			durationMs = player?.duration ?? 0;
 		});
 	});
@@ -196,7 +207,438 @@
 	}
 
 	let seekPct = $derived(durationMs > 0 ? (positionMs / durationMs) * 100 : 0);
+
+	// --- Note editor ---------------------------------------------------------
+	//
+	// "Edit notes" mode: tap a note on the engraved score, fix it with the
+	// toolbar or the keyboard, save to the working draft, publish with the
+	// existing Approve. The model is `EditableScore` (the MusicXML DOM itself,
+	// mutated in place, so everything the tools never touch survives a save
+	// byte for byte); the score view only ever redraws its `serialize()`d
+	// text. Taps come back as engine note ids and are paired with the model's
+	// notes by staff, bar, onset and pitch (`matchEditableNotes`), which keeps
+	// a soprano/alto unison or the piano doubling a voice apart.
+
+	// Edits coalesce into one redraw: notation-engine re-imports and relays
+	// out the whole score per redraw, a few hundred ms on a long one.
+	const RENDER_DEBOUNCE_MS = 150;
+	const NO_NOTES: readonly NoteId[] = [];
+
+	let editing = $state(false);
+	// Built lazily on the first "Edit notes", from `data.xml`.
+	let editable = $state.raw<EditableScore | null>(null);
+	let editableSource: string | null = null;
+	let editorUnavailable = $state(false);
+	const history = new EditHistory();
+	let canUndo = $state(false);
+	let canRedo = $state(false);
+	// `serialize()` of the model now, and as last loaded from the server.
+	let workingXml = $state('');
+	let savedXml = $state('');
+	// What the score view draws: `data.xml` until the first edit, then the
+	// model's text, `RENDER_DEBOUNCE_MS` behind it.
+	let renderXml = $state(untrack(() => data.xml));
+	let renderTimer: ReturnType<typeof setTimeout> | undefined;
+	// Bumped per edit so what reads the (non-reactive) model re-derives.
+	let modelVersion = $state(0);
+	let selectedIndex = $state<number | null>(null);
+	let notice = $state<string | null>(null);
+	let savingEdits = $state(false);
+	let saveError = $state<string | null>(null);
+	// Set while one of this page's own forms is leaving (save, discard, a new
+	// AI draft), so the unsaved-edits guard stays quiet for it.
+	let leavingOnPurpose = false;
+	// A save reloads the same notes, so the selection can stay put.
+	let keepSelectionOnReload = false;
+	let engineScore = $state.raw<Score | null>(null);
+	let engineOnsets: OnsetIndex | null = null;
+	let noteMatch = $state.raw<NoteMatch | null>(null);
+	let scoreScroller = $state<HTMLDivElement | undefined>();
+	let scoreView = $state<ReturnType<typeof EngineScoreView> | undefined>();
+	let scoreRendering = $state(false);
+	let pendingScrollTop: number | null = null;
+	// The text the score view last finished drawing (for the e2e probe).
+	let drawnXml = '';
+
+	let dirty = $derived(editable !== null && workingXml !== savedXml);
+
+	// The playback bar plays what is on screen, edits included.
+	let playbackParsed = $derived.by(() => {
+		const xml = renderXml;
+		if (xml === data.xml) return parsed;
+		try {
+			return parseMusicXmlFile(xml);
+		} catch {
+			return null;
+		}
+	});
+
+	// A new `data.xml` (a save, Confirm parts, Discard, a new AI draft) is a
+	// fresh baseline: history starts over and the model is rebuilt from it.
+	$effect(() => {
+		const source = data.xml;
+		untrack(() => {
+			if (source === editableSource) return;
+			const keepSelection = keepSelectionOnReload;
+			keepSelectionOnReload = false;
+			const shown = renderXml;
+			editable = null;
+			editableSource = null;
+			history.reset();
+			syncHistory();
+			notice = null;
+			if (!keepSelection) selectedIndex = null;
+			if (editing) buildEditable();
+			// `buildEditable` sets it; TS narrowed it to null above.
+			const model = editable as EditableScore | null;
+			// After a save the view already shows exactly these notes: no
+			// redraw for the round trip.
+			if (!model || model.serialize() !== shown) {
+				clearTimeout(renderTimer);
+				renderTimer = undefined;
+				renderXml = source;
+			}
+			if (selectedIndex !== null && !model?.get(selectedIndex)) selectedIndex = null;
+			rematch();
+		});
+	});
+
+	function buildEditable(): boolean {
+		if (editable && editableSource === data.xml) return true;
+		try {
+			editable = new EditableScore(data.xml);
+		} catch {
+			editable = null;
+			editorUnavailable = true;
+			return false;
+		}
+		editableSource = data.xml;
+		workingXml = savedXml = editable.serialize();
+		modelVersion++;
+		return true;
+	}
+
+	function toggleEditing(): void {
+		if (editing) {
+			editing = false;
+			selectedIndex = null;
+			notice = null;
+			return;
+		}
+		if (!buildEditable()) return;
+		editing = true;
+		rematch();
+	}
+
+	function syncHistory(): void {
+		canUndo = history.canUndo;
+		canRedo = history.canRedo;
+	}
+
+	/** Pairs the drawn notes with the model's, after every redraw (and when
+	 * the model is first built over an already drawn score). */
+	function rematch(): void {
+		noteMatch =
+			editable && engineScore && engineOnsets
+				? matchEditableNotes(engineScore, (id) => engineOnsets?.onsetWholes(id), editable)
+				: null;
+	}
+
+	function handleScore(score: Score, onsets: OnsetIndex): void {
+		drawnXml = renderXml;
+		engineScore = score;
+		engineOnsets = onsets;
+		rematch();
+		// The engine relays the whole score out on a redraw; put the pane
+		// back where the editor was looking.
+		const top = pendingScrollTop;
+		pendingScrollTop = null;
+		if (top !== null && scoreScroller) {
+			scoreScroller.scrollTop = top;
+			requestAnimationFrame(() => {
+				if (scoreScroller) scoreScroller.scrollTop = top;
+			});
+		}
+	}
+
+	function scheduleRender(): void {
+		clearTimeout(renderTimer);
+		renderTimer = setTimeout(() => {
+			renderTimer = undefined;
+			if (renderXml === workingXml) return;
+			pendingScrollTop = scoreScroller?.scrollTop ?? null;
+			renderXml = workingXml;
+		}, RENDER_DEBOUNCE_MS);
+	}
+
+	// Edit mode paints the selection with the view's practice-step channel:
+	// the note in the cursor colour with a ring round its head, scrolled
+	// into view only when it is off screen, and a tap only reported back
+	// (the view paints nothing of its own). An empty list while nothing is
+	// selected keeps the playback cursor off too.
+	let editHighlight = $derived.by((): readonly NoteId[] | null => {
+		if (!editing) return null;
+		const id = selectedIndex !== null ? noteMatch?.editableToEngine.get(selectedIndex) : undefined;
+		return id ? [id] : NO_NOTES;
+	});
+
+	function handleNoteClick(_wholeNotes: number, _midiPitch: number | null, noteId: NoteId): void {
+		if (!editing) return;
+		// A redraw is pending: the drawn notes are a step behind the model.
+		if (renderTimer !== undefined) return;
+		const index = noteMatch?.engineToEditable.get(noteId);
+		if (index === undefined) return;
+		selectedIndex = index;
+		notice = null;
+	}
+
+	// In edit mode a tap selects a note; it must not also move the AI-edit
+	// range.
+	function handleScoreMeasureClick(measureNumber: number): void {
+		if (!editing) handleMeasureClick(measureNumber);
+	}
+
+	let selected = $derived.by(() => {
+		modelVersion;
+		const score = editable;
+		const index = selectedIndex;
+		if (!score || index === null) return null;
+		const note = score.get(index);
+		if (!note) return null;
+		const engineId = noteMatch?.editableToEngine.get(index);
+		const measure = engineId ? engineScore?.measureOfNote(engineId) : undefined;
+		return {
+			note,
+			duration: score.noteDuration(index),
+			partName: score.partName(note.partId) || note.partId,
+			bar: measure ? printedMeasureNumber(measure) : note.measureIndex + 1
+		};
+	});
+
+	const ACCIDENTAL_SIGN: Record<number, string> = { [-2]: '𝄫', [-1]: '♭', 0: '', 1: '♯', 2: '𝄪' };
+	function pitchLabel(pitch: NotePitch | null): string {
+		if (!pitch) return m.review_editor_rest_label();
+		return `${pitch.step}${ACCIDENTAL_SIGN[pitch.alter] ?? ''}${pitch.octave}`;
+	}
+
+	/** Applies one edit to the selected note. A refusal (the model returns
+	 * `false`, or nothing changed) leaves history alone and shows `refused`. */
+	function edit(apply: (score: EditableScore, index: number) => boolean | void, refused?: string): void {
+		if (!editable || selectedIndex === null) return;
+		const before = workingXml;
+		const result = apply(editable, selectedIndex);
+		const after = editable.serialize();
+		if (result === false || after === before) {
+			notice = refused ?? m.review_editor_edit_refused();
+			return;
+		}
+		history.record(before);
+		commit(after);
+	}
+
+	function commit(xml: string): void {
+		workingXml = xml;
+		syncHistory();
+		modelVersion++;
+		notice = null;
+		saveError = null;
+		scheduleRender();
+	}
+
+	function transpose(semitones: number): void {
+		if (selected?.note.isRest) return;
+		edit((score, index) => score.transpose(index, semitones));
+	}
+
+	function toRest(): void {
+		if (selected?.note.isRest) return;
+		edit((score, index) => score.deleteToRest(index));
+	}
+
+	function setAccidental(alter: number): void {
+		edit((score, index) => score.setAccidental(index, alter));
+	}
+
+	function setDuration(type: DurationType): void {
+		const dots = selected?.duration?.dots ?? 0;
+		edit((score, index) => score.setDuration(index, { type, dots }), m.review_editor_duration_refused());
+	}
+
+	function toggleDot(): void {
+		const current = selected?.duration;
+		if (!current?.type) return;
+		const type = current.type;
+		edit(
+			(score, index) => score.setDuration(index, { type, dots: current.dots ? 0 : 1 }),
+			m.review_editor_duration_refused()
+		);
+	}
+
+	/** Undo and redo swap the whole model for a snapshot. Indices only shift
+	 * after a note whose length changed, so the selection usually holds. */
+	function restore(snapshot: string | undefined): void {
+		if (snapshot === undefined) return;
+		editable = new EditableScore(snapshot);
+		if (selectedIndex !== null && !editable.get(selectedIndex)) selectedIndex = null;
+		commit(editable.serialize());
+	}
+
+	function undo(): void {
+		restore(history.undo(workingXml));
+	}
+
+	function redo(): void {
+		restore(history.redo(workingXml));
+	}
+
+	function stepSelection(direction: 1 | -1): void {
+		if (!editable || selectedIndex === null) return;
+		const next = stepEditableNote(editable.list(), selectedIndex, direction);
+		if (next !== null) {
+			selectedIndex = next;
+			notice = null;
+		}
+	}
+
+	const DURATIONS: { type: DurationType; label: () => string }[] = [
+		{ type: 'whole', label: m.review_editor_whole },
+		{ type: 'half', label: m.review_editor_half },
+		{ type: 'quarter', label: m.review_editor_quarter },
+		{ type: 'eighth', label: m.review_editor_eighth },
+		{ type: '16th', label: m.review_editor_16th }
+	];
+	const ACCIDENTALS: { alter: number; sign: string; label: () => string }[] = [
+		{ alter: -1, sign: '♭', label: m.review_editor_flat },
+		{ alter: 0, sign: '♮', label: m.review_editor_natural },
+		{ alter: 1, sign: '♯', label: m.review_editor_sharp }
+	];
+
+	/** Desktop shortcuts, only in edit mode and never while typing in a
+	 * field (the AI-edit form, the part pickers). */
+	function handleKeydown(event: KeyboardEvent): void {
+		if (!editing || !editable || event.defaultPrevented) return;
+		if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return;
+		const mod = event.metaKey || event.ctrlKey;
+		const key = event.key.toLowerCase();
+		if (mod && key === 'z') {
+			event.preventDefault();
+			if (event.shiftKey) redo();
+			else undo();
+			return;
+		}
+		if (mod && key === 'y') {
+			event.preventDefault();
+			redo();
+			return;
+		}
+		if (mod || event.altKey || selectedIndex === null) return;
+		switch (event.key) {
+			case 'ArrowUp':
+				transpose(event.shiftKey ? 12 : 1);
+				break;
+			case 'ArrowDown':
+				transpose(event.shiftKey ? -12 : -1);
+				break;
+			case 'ArrowLeft':
+				stepSelection(-1);
+				break;
+			case 'ArrowRight':
+				stepSelection(1);
+				break;
+			case 'Backspace':
+			case 'Delete':
+				toRest();
+				break;
+			case 'Escape':
+				selectedIndex = null;
+				notice = null;
+				break;
+			default:
+				return;
+		}
+		event.preventDefault();
+	}
+
+	// --- Saving and leaving ---
+
+	/** "Save draft": the model's full MusicXML goes in at submit time rather
+	 * than through a bound hidden input, so a long score's text is not
+	 * copied into the DOM on every edit. */
+	const submitSave: SubmitFunction = ({ formData, cancel }) => {
+		if (!editable) {
+			cancel();
+			return;
+		}
+		formData.set('editedXml', editable.exportMusicXml());
+		savingEdits = true;
+		saveError = null;
+		leavingOnPurpose = true;
+		keepSelectionOnReload = true;
+		return async ({ result, update }) => {
+			savingEdits = false;
+			if (result.type === 'failure') {
+				keepSelectionOnReload = false;
+				const failure = result.data as { error?: string } | undefined;
+				saveError = failure?.error ?? m.errors_could_not_reach_server();
+			}
+			await update({ reset: false });
+			leavingOnPurpose = false;
+		};
+	};
+
+	/** A form that reloads this page with new content (Discard, Confirm
+	 * parts, a new AI draft). `askFirst` confirms dropping unsaved edits
+	 * first, for the ones that would silently replace them. */
+	function submitLeaving(set: (value: boolean) => void, askFirst = false): SubmitFunction {
+		return ({ cancel }) => {
+			if (askFirst && dirty && !confirm(m.review_editor_replace_confirm())) {
+				cancel();
+				return;
+			}
+			set(true);
+			leavingOnPurpose = true;
+			return async ({ update }) => {
+				set(false);
+				await update();
+				leavingOnPurpose = false;
+			};
+		};
+	}
+
+	beforeNavigate((navigation) => {
+		if (!dirty || leavingOnPurpose) return;
+		// Closing the tab or leaving the app: `handleBeforeUnload` asks.
+		if (navigation.willUnload) return;
+		if (!confirm(m.review_editor_leave_confirm())) navigation.cancel();
+	});
+
+	function handleBeforeUnload(event: BeforeUnloadEvent): void {
+		if (!dirty || leavingOnPurpose) return;
+		event.preventDefault();
+		event.returnValue = '';
+	}
+
+	// The e2e probe (`e2e/review-editor.spec.ts`): where a note is on screen
+	// and what is selected. Dev server or `?e2e` only.
+	onMount(() => {
+		if (!import.meta.env.DEV && !new URLSearchParams(location.search).has('e2e')) return;
+		const probe = {
+			notes: () => editable?.list() ?? [],
+			noteRect: (index: number) => {
+				const id = noteMatch?.editableToEngine.get(index);
+				return id ? (scoreView?.noteClientRect(id) ?? null) : null;
+			},
+			selected: () => (selectedIndex !== null ? (editable?.get(selectedIndex) ?? null) : null),
+			settled: () => !scoreRendering && renderTimer === undefined && drawnXml === renderXml
+		};
+		(window as unknown as { __divisiReviewProbe?: typeof probe }).__divisiReviewProbe = probe;
+		return () => {
+			delete (window as unknown as { __divisiReviewProbe?: typeof probe }).__divisiReviewProbe;
+		};
+	});
 </script>
+
+<svelte:window onkeydown={handleKeydown} onbeforeunload={handleBeforeUnload} />
 
 <AppHeader title={data.pieceTitle} />
 
@@ -231,7 +673,7 @@
 						}
 					}}
 				/>
-				<form method="POST" action="?/resolveParts" use:enhance={withSubmitting((v) => (confirmingParts = v))}>
+				<form method="POST" action="?/resolveParts" use:enhance={submitLeaving((v) => (confirmingParts = v))}>
 					<input type="hidden" name="draftId" value={data.draftId} />
 					<input type="hidden" name="correctedXml" value={correctedXml} />
 					<div class="btn-row">
@@ -254,7 +696,7 @@
 					{/snippet}
 					{#snippet confirm(cancel)}
 						<p class="confirm-note">{m.review_draft_discard_confirm()}</p>
-						<form method="POST" action="?/discard" use:enhance={withSubmitting((v) => (discarding = v))}>
+						<form method="POST" action="?/discard" use:enhance={submitLeaving((v) => (discarding = v))}>
 							<input type="hidden" name="draftId" value={data.draftId} />
 							<button type="submit" class="text-link text-link--danger" disabled={discarding}>
 								{m.review_draft_discard()}
@@ -269,13 +711,16 @@
 					<input type="hidden" name="draftId" value={data.draftId} />
 					<input type="hidden" name="groupId" value={data.groupId} />
 					<input type="hidden" name="groupNickname" value={data.groupNickname ?? ''} />
-					<button type="submit" class="btn btn-primary" disabled={approving || discarding || !allResolved}>
+					<button type="submit" class="btn btn-primary" disabled={approving || discarding || !allResolved || dirty}>
 						{approving ? m.groups_uploading() : m.review_draft_approve()}
 					</button>
 				</form>
 			</div>
 			{#if !allResolved}
 				<p class="hint">{m.confirm_parts_all_resolved_hint()}</p>
+			{/if}
+			{#if dirty}
+				<p class="hint">{m.review_editor_save_before_approve()}</p>
 			{/if}
 		</div>
 	{/if}
@@ -305,13 +750,169 @@
 		     the same "non-positioned scroll wrapper, positioned parent"
 		     escape `PdfView` gets for free from its own internal structure. -->
 		<div class="pane pane-score">
-			<div class="pane-score-scroll">
+			<!-- The note editor's controls: a strip above the score's own
+			     scroll, so they stay put while the score scrolls. Off by
+			     default, so the page still reads as review first. -->
+			<div class="edit-bar">
+				<button
+					type="button"
+					class="tab"
+					class:active={editing}
+					aria-pressed={editing}
+					onclick={toggleEditing}
+					disabled={editorUnavailable}
+					title={m.review_editor_toggle_title()}
+				>
+					{m.review_editor_toggle()}
+				</button>
+				{#if editing}
+					<button type="button" class="tool-btn" onclick={undo} disabled={!canUndo} aria-label={m.review_editor_undo()} title={m.review_editor_undo()}>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h11a5 5 0 0 1 0 10h-3" /></svg>
+					</button>
+					<button type="button" class="tool-btn" onclick={redo} disabled={!canRedo} aria-label={m.review_editor_redo()} title={m.review_editor_redo()}>
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5" /><path d="M20 9H9a5 5 0 0 0 0 10h3" /></svg>
+					</button>
+				{/if}
+				{#if editing || dirty}
+					<form method="POST" action="?/saveEdits" class="save-form" use:enhance={submitSave}>
+						<input type="hidden" name="draftId" value={data.draftId ?? ''} />
+						<input type="hidden" name="fileName" value={data.saveFileName} />
+						{#if dirty}<span class="edit-status" role="status">{m.review_editor_unsaved()}</span>{/if}
+						<button type="submit" class="btn btn-primary btn-compact" disabled={!dirty || savingEdits}>
+							{savingEdits ? m.review_editor_saving() : m.review_editor_save()}
+						</button>
+					</form>
+				{/if}
+			</div>
+			{#if editorUnavailable}
+				<p class="edit-notice">{m.review_editor_unavailable()}</p>
+			{/if}
+			{#if saveError}
+				<p class="edit-notice edit-notice--error" role="alert">{saveError}</p>
+			{/if}
+			{#if editing}
+				<div class="note-tools" role="toolbar" aria-label={m.review_editor_tools()}>
+					{#if selected}
+						{@const note = selected.note}
+						{@const duration = selected.duration}
+						<div class="note-label">
+							<strong>{pitchLabel(note.isRest ? null : note.pitch)}</strong>
+							<span>{m.review_editor_selected({ part: selected.partName, bar: selected.bar })}</span>
+						</div>
+						<div class="tool-group">
+							<button
+								type="button"
+								class="tool-btn"
+								onclick={(e) => transpose(e.shiftKey ? -12 : -1)}
+								disabled={note.isRest}
+								aria-label={m.review_editor_pitch_down()}
+								title={m.review_editor_pitch_down()}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+							</button>
+							<button
+								type="button"
+								class="tool-btn"
+								onclick={(e) => transpose(e.shiftKey ? 12 : 1)}
+								disabled={note.isRest}
+								aria-label={m.review_editor_pitch_up()}
+								title={m.review_editor_pitch_up()}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+							</button>
+						</div>
+						<div class="segmented" role="group" aria-label={m.review_editor_accidentals()}>
+							{#each ACCIDENTALS as accidental (accidental.alter)}
+								<button
+									type="button"
+									class="glyph"
+									class:active={!note.isRest && note.pitch?.alter === accidental.alter}
+									onclick={() => setAccidental(accidental.alter)}
+									disabled={note.isRest}
+									aria-label={accidental.label()}
+									aria-pressed={!note.isRest && note.pitch?.alter === accidental.alter}
+									title={accidental.label()}>{accidental.sign}</button
+								>
+							{/each}
+						</div>
+						<div class="segmented" role="group" aria-label={m.review_editor_durations()}>
+							{#each DURATIONS as value (value.type)}
+								<button
+									type="button"
+									class:active={duration?.type === value.type}
+									onclick={() => setDuration(value.type)}
+									aria-label={value.label()}
+									aria-pressed={duration?.type === value.type}
+									title={value.label()}
+								>
+									<svg viewBox="0 0 24 24" aria-hidden="true" class="note-glyph">
+										{#if value.type === 'whole'}
+											<ellipse cx="12" cy="13" rx="5.2" ry="3.6" class="hollow" />
+										{:else}
+											<ellipse cx="9.5" cy="17" rx="4.4" ry="3.2" transform="rotate(-20 9.5 17)" class:hollow={value.type === 'half'} />
+											<path d="M13.6 16V3" class="stem" />
+											{#if value.type === 'eighth' || value.type === '16th'}
+												<path d="M13.6 3c0 3.5 4.4 4 4.4 8.5" class="stem" />
+											{/if}
+											{#if value.type === '16th'}
+												<path d="M13.6 7c0 3.5 4.4 4 4.4 8.5" class="stem" />
+											{/if}
+										{/if}
+									</svg>
+								</button>
+							{/each}
+							<button
+								type="button"
+								class:active={(duration?.dots ?? 0) > 0}
+								onclick={toggleDot}
+								disabled={!duration?.type}
+								aria-label={m.review_editor_dot()}
+								aria-pressed={(duration?.dots ?? 0) > 0}
+								title={m.review_editor_dot()}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true" class="note-glyph"><circle cx="12" cy="12" r="2.6" /></svg>
+							</button>
+						</div>
+						<button
+							type="button"
+							class="btn btn-compact"
+							onclick={toRest}
+							disabled={note.isRest}
+							aria-label={m.review_editor_to_rest()}
+							title={m.review_editor_to_rest()}
+						>
+							{m.review_editor_rest_label()}
+						</button>
+						<button
+							type="button"
+							class="tool-btn"
+							onclick={() => (selectedIndex = null)}
+							aria-label={m.review_editor_clear_selection()}
+							title={m.review_editor_clear_selection()}
+						>
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+						</button>
+					{:else}
+						<p class="hint">{m.review_editor_tap_hint()}</p>
+					{/if}
+				</div>
+				{#if notice}
+					<p class="edit-notice" role="status">{notice}</p>
+				{/if}
+			{/if}
+			<div class="pane-score-scroll" bind:this={scoreScroller}>
 				<EngineScoreView
-					xml={data.xml}
+					bind:this={scoreView}
+					xml={renderXml}
 					positionWholeNotes={0}
 					scoreTheme={$resolvedTheme}
 					showBadge={false}
-					onMeasureClick={handleMeasureClick}
+					onMeasureClick={handleScoreMeasureClick}
+					onNoteClick={handleNoteClick}
+					onScore={handleScore}
+					practiceNoteIds={editHighlight}
+					practiceMarker="ring"
+					bind:rendering={scoreRendering}
 					bind:zoom={scoreZoom}
 				/>
 			</div>
@@ -367,7 +968,7 @@
 			     than touching a pending one (see `+page.server.ts`'s own
 			     `generateLyrics` action). -->
 			{#if !data.draftId}
-				<form method="POST" action="?/generateLyrics" use:enhance={withSubmitting((v) => (generatingLyrics = v))}>
+				<form method="POST" action="?/generateLyrics" use:enhance={submitLeaving((v) => (generatingLyrics = v), true)}>
 					<button type="submit" class="btn btn-outline" disabled={generatingLyrics}>
 						{generatingLyrics ? m.groups_uploading() : m.groups_generate_lyrics_button()}
 					</button>
@@ -386,7 +987,7 @@
 				method="POST"
 				action="?/submitEdit"
 				class="chat-composer"
-				use:enhance={withSubmitting((v) => (submittingEdit = v))}
+				use:enhance={submitLeaving((v) => (submittingEdit = v), true)}
 			>
 				<div class="measure-fields">
 					<label class="field">
@@ -846,15 +1447,206 @@
 	   its own internal non-scrolling-outer/scrolling-inner structure). */
 	.pane-score {
 		overflow: hidden;
+		/* The edit bar and note tools on top, the scrolling score under them. */
+		display: flex;
+		flex-direction: column;
+	}
+
+	/* --- Note editor --- */
+
+	.edit-bar {
+		flex: 0 0 auto;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.5rem 0.6rem;
+		border-bottom: 1px solid var(--border);
+	}
+
+	/* `flex-direction` spelled out: shell.css's global `form` rule is a
+	   column. */
+	.save-form {
+		margin-left: auto;
+		display: flex;
+		flex-direction: row;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.edit-status {
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--accent);
+		white-space: nowrap;
+	}
+
+	.btn-compact {
+		min-height: 2rem;
+		padding: 0 0.75rem;
+	}
+
+	.note-tools {
+		flex: 0 0 auto;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.5rem;
+		padding: 0.45rem 0.6rem;
+		border-bottom: 1px solid var(--border);
+		background: var(--surface-2);
+	}
+
+	.note-tools .hint {
+		padding: 0.35rem 0;
+	}
+
+	.note-label {
+		display: flex;
+		align-items: baseline;
+		gap: 0.4rem;
+		min-width: 0;
+		margin-right: 0.15rem;
+		font-size: 0.8125rem;
+	}
+
+	.note-label strong {
+		font-size: 0.9375rem;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.note-label span {
+		color: var(--text-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.tool-group {
+		display: flex;
+		gap: 2px;
+	}
+
+	/* Same plain icon button as `PdfMarkupPanel.svelte`'s `.tool-btn`. */
+	.tool-btn {
+		min-width: 2.25rem;
+		min-height: 2.25rem;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid transparent;
+		border-radius: var(--radius-md);
+		background: transparent;
+		color: var(--text);
+		cursor: pointer;
+	}
+
+	.tool-btn:hover:not(:disabled) {
+		background: var(--surface);
+		border-color: var(--border);
+	}
+
+	.tool-btn:disabled {
+		opacity: 0.35;
+		cursor: default;
+	}
+
+	.tool-btn svg {
+		width: 18px;
+		height: 18px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	/* Same segmented picker as `PdfMarkupPanel.svelte`'s draw target, with
+	   square, tap-sized cells. */
+	.segmented {
+		display: flex;
+		gap: 2px;
+		padding: 2px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+	}
+
+	.segmented button {
+		min-width: 2.125rem;
+		min-height: 2.125rem;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 1px solid transparent;
+		border-radius: 0.35rem;
+		background: transparent;
+		color: var(--text);
+		padding: 0;
+		cursor: pointer;
+	}
+
+	.segmented button.glyph {
+		font-size: 1.1rem;
+		line-height: 1;
+	}
+
+	.segmented button:hover:not(:disabled) {
+		background: var(--surface-2);
+	}
+
+	.segmented button.active {
+		background: var(--surface-2);
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.segmented button:disabled {
+		opacity: 0.35;
+		cursor: default;
+	}
+
+	.note-glyph {
+		width: 20px;
+		height: 20px;
+		fill: currentColor;
+		stroke: none;
+	}
+
+	.note-glyph .hollow {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.8;
+	}
+
+	.note-glyph .stem {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.6;
+		stroke-linecap: round;
+	}
+
+	.edit-notice {
+		flex: 0 0 auto;
+		margin: 0;
+		padding: 0.4rem 0.75rem;
+		font-size: 0.8125rem;
+		color: var(--text-muted);
+		border-bottom: 1px solid var(--border);
+	}
+
+	.edit-notice--error {
+		color: var(--danger);
 	}
 
 	/* Deliberately NOT `position: absolute` -- an absolutely-positioned
 	   scroll wrapper would itself become the containing block for the zoom
 	   pill's own `position: absolute` below, defeating the whole point (the
 	   pill would go right back to scrolling with it). Plain in-flow sizing
-	   (`height: 100%` inside `.pane-score`'s own definite height) is enough. */
+	   (the rest of `.pane-score`'s column, under the edit bar) is enough. */
 	.pane-score-scroll {
-		height: 100%;
+		flex: 1;
+		min-height: 0;
 		overflow: auto;
 	}
 

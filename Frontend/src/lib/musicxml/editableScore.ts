@@ -104,9 +104,10 @@ const TYPE_IN_QUARTERS: Record<DurationType, number> = {
 };
 
 export interface EditableNote {
-	/** Position in document order across every `<note>` in the score: a
-	 * stable id that survives edits, since edits mutate a note in place and
-	 * never add or remove `<note>` elements. */
+	/** Position in document order across every `<note>` in the score. Pitch,
+	 * accidental and note-to-rest edits mutate a note in place, so it
+	 * survives those; a duration edit can add or drop a following rest (and
+	 * measure edits whole bars), which shifts the indices after it. */
 	index: number;
 	partId: string;
 	/** 0-based measure position within the part. */
@@ -117,8 +118,14 @@ export interface EditableNote {
 	 * unit the score view's `onNoteClick` and the engine's `onsetWholes`
 	 * report. */
 	onsetWholeNotes: number;
+	/** Onset from the start of its own measure, in whole notes. Unlike
+	 * `onsetWholeNotes` it does not depend on how long earlier bars are, so
+	 * it lines up with a renderer that lays bars end to end by a different
+	 * rule (the engine uses the longest voice on any staff of the score). */
+	offsetWholeNotes: number;
 	isRest: boolean;
 	isChord: boolean;
+	isGrace: boolean;
 	pitch: NotePitch | null;
 }
 
@@ -263,7 +270,8 @@ export class EditableScore {
 		for (const part of Array.from(this.doc.querySelectorAll('score-partwise > part'))) {
 			const partId = part.getAttribute('id') ?? '';
 			let divisions = 1;
-			let partStartDivisions = 0;
+			// In whole notes, not divisions: `<divisions>` can change mid-part.
+			let partStartWholes = 0;
 
 			const measures = Array.from(part.querySelectorAll(':scope > measure'));
 			for (let measureIndex = 0; measureIndex < measures.length; measureIndex++) {
@@ -304,9 +312,11 @@ export class EditableScore {
 						measureIndex,
 						staff,
 						voice,
-						onsetWholeNotes: (partStartDivisions + onsetDivisions) / (divisions * 4),
+						onsetWholeNotes: partStartWholes + onsetDivisions / (divisions * 4),
+						offsetWholeNotes: onsetDivisions / (divisions * 4),
 						isRest,
 						isChord,
+						isGrace,
 						pitch: pitchOf(child)
 					});
 					this.elFor.set(index, child);
@@ -319,7 +329,7 @@ export class EditableScore {
 					}
 				}
 
-				partStartDivisions += measureLength;
+				partStartWholes += measureLength / (divisions * 4);
 			}
 		}
 	}
@@ -1025,25 +1035,45 @@ export class EditableScore {
 		return part ? this.stavesCount(part) : 1;
 	}
 
+	/** Every staff of the score in document order: each part's staves
+	 * 1..N in turn. This is the order a renderer that numbers staves
+	 * globally (the engine's `Score.staves`) lays them out in. */
+	staffSlots(): { partId: string; staff: number }[] {
+		const slots: { partId: string; staff: number }[] = [];
+		for (const part of Array.from(this.doc.querySelectorAll('score-partwise > part'))) {
+			const partId = part.getAttribute('id') ?? '';
+			const count = Math.max(1, this.stavesCount(part));
+			for (let staff = 1; staff <= count; staff++) slots.push({ partId, staff });
+		}
+		return slots;
+	}
+
 	serialize(): string {
 		return new XMLSerializer().serializeToString(this.doc);
 	}
 
 	/** A complete, standalone MusicXML document for saving or download.
 	 * `serialize()` is the fast path a re-render uses and its output is fine
-	 * to feed straight back to the score view, but `XMLSerializer`
-	 * drops the `<?xml?>` declaration and (in some engines) the DOCTYPE: a
-	 * file written to disk and handed to another program wants both. Re-adds
-	 * the declaration always, and a partwise DOCTYPE when the serialized
-	 * tree doesn't already carry one. */
+	 * to feed straight back to the score view, but what `XMLSerializer` keeps
+	 * of the prolog differs by engine: jsdom drops the `<?xml?>` declaration
+	 * (some engines the DOCTYPE too), while Chrome keeps the declaration. A
+	 * file written to disk and handed to another program wants exactly one
+	 * of each, so this drops any serialized declaration, writes its own, and
+	 * adds a partwise DOCTYPE when the serialized prolog doesn't carry one. */
 	exportMusicXml(): string {
-		const body = this.serialize().replace(/^﻿/, '').trimStart();
+		const body = this.serialize()
+			.replace(/^﻿/, '')
+			.trimStart()
+			.replace(/^<\?xml\s[^?]*\?>\s*/, '');
 		const declaration = '<?xml version="1.0" encoding="UTF-8"?>';
 		const doctype =
 			'<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" ' +
 			'"http://www.musicxml.org/dtds/partwise.dtd">';
+		// The prolog is everything before the root element's start tag.
+		const rootAt = body.search(/<[A-Za-z]/);
+		const prolog = rootAt >= 0 ? body.slice(0, rootAt) : body;
 		const parts = [declaration];
-		if (!/^<!DOCTYPE/i.test(body)) parts.push(doctype);
+		if (!/<!DOCTYPE/i.test(prolog)) parts.push(doctype);
 		parts.push(body);
 		return parts.join('\n') + '\n';
 	}

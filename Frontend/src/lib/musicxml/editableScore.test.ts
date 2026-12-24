@@ -629,6 +629,17 @@ describe('EditableScore.exportMusicXml', () => {
 		const out = new EditableScore(withDoctype).exportMusicXml();
 		expect(out.match(/<!DOCTYPE/g)?.length ?? 0).toBe(1);
 	});
+
+	it('writes one declaration when the serializer keeps the original (Chrome does)', () => {
+		const score = new EditableScore(ONE_PART);
+		// Chrome's `XMLSerializer` output for a parsed document with a prolog.
+		score.serialize = () =>
+			'<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd"><score-partwise version="3.1"><part-list/></score-partwise>';
+		const out = score.exportMusicXml();
+		expect(out.match(/<\?xml/g)).toHaveLength(1);
+		expect(out.match(/<!DOCTYPE/g)).toHaveLength(1);
+		expect(reparse(out).querySelector('parsererror')).toBeNull();
+	});
 });
 
 // F15: mapping a paged OMR report's boundary measure number to an onset the

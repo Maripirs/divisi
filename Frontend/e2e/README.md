@@ -40,6 +40,13 @@ notation-engine engraving, and a real Backend round-trip.
   npx playwright test perform pdf-view step-mode --no-deps
   ```
 
+- `review-editor.spec.ts`: the review page's "Edit notes" mode: taps land
+  on the tapped note, transpose, undo/redo, save to the working draft,
+  reload, Discard. Needs the local Backend and a piece the test user
+  administers with music + PDF and no pending draft (`E2E_REVIEW_PIECE_ID`
+  to pick one); it writes a draft and discards it, so local only.
+  `E2E_SHOTS_DIR` saves desktop and phone screenshots.
+
 - `_diagnose.spec.ts` / `_profile.spec.ts` — opt-in investigation tools,
   tagged `@tools` and excluded from the default run. `_diagnose` reports
   rAF/`setInterval` cadence and long-task timing during playback;

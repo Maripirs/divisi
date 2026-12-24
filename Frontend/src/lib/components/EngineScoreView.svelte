@@ -82,6 +82,7 @@
 		showBadge = true,
 		showZoomControls = true,
 		practiceNoteIds = null,
+		practiceMarker = 'bar',
 		onScore,
 		markup,
 		onLayout
@@ -91,7 +92,9 @@
 		displayMode?: DisplayMode;
 		staffVisualStates?: VisualState[];
 		scoreTheme?: ResolvedTheme;
-		onNoteClick?: (wholeNotes: number, midiPitch: number | null) => void;
+		/** A tapped note: its onset, MIDI pitch and engine id (the id is for
+		 * a host that maps taps back to its own model, the review editor). */
+		onNoteClick?: (wholeNotes: number, midiPitch: number | null, noteId: NoteId) => void;
 		annotations?: Marker[];
 		annotateMode?: boolean;
 		onAnnotationPlace?: (wholeNotes: number) => void;
@@ -108,6 +111,10 @@
 		 * sits on these instead of following `positionWholeNotes`, and a tap
 		 * only reports the note (no selection). `null` outside Step mode. */
 		practiceNoteIds?: readonly NoteId[] | null;
+		/** How the practice step is marked beside its colour: Step mode's
+		 * system-tall bar, or a ring round the first note's head (the review
+		 * editor's selection, where a bar would read as a playback cursor). */
+		practiceMarker?: 'bar' | 'ring';
 		/** Called with every score the view shows (and its onset index), so
 		 * Step mode can walk the same note ids the view paints. */
 		onScore?: (score: Score, onsets: OnsetIndex) => void;
@@ -431,6 +438,16 @@
 
 	// --- Cursor ------------------------------------------------------------
 
+	// `practiceMarker: 'ring'`: the first practice note's head, in container
+	// space (the space `noteBox` reports in), re-derived per layout.
+	let ringBox = $derived.by(() => {
+		layoutVersion;
+		const ids = practiceNoteIds;
+		const current = view;
+		if (practiceMarker !== 'ring' || !current || !ids?.length) return null;
+		return current.noteBox(ids[0]);
+	});
+
 	let cursorBox = $state<{ x: number; top: number; height: number } | null>(null);
 	// The practice step the cursor was last painted and scrolled to.
 	let practiceShown: readonly NoteId[] | null = null;
@@ -656,7 +673,7 @@
 		if (!info || timestamp === undefined) return;
 		if (annotateMode) onAnnotationPlace?.(timestamp);
 		// Step mode moves its own cursor there; no selection to paint.
-		else if (practiceNoteIds) onNoteClick?.(timestamp, midiPitchForEngineNote(info.note));
+		else if (practiceNoteIds) onNoteClick?.(timestamp, midiPitchForEngineNote(info.note), noteId);
 		else selectNote(current, noteId);
 		onMeasureClick?.(printedMeasureNumber(info.measure));
 	}
@@ -669,8 +686,23 @@
 		paintSelection(current, noteId);
 		selectedId = noteId;
 		selectionReached = false;
-		onNoteClick?.(info.onset, midiPitchForEngineNote(info.note));
+		onNoteClick?.(info.onset, midiPitchForEngineNote(info.note), noteId);
 		return true;
+	}
+
+	/** Where a note's head is on screen (viewport coordinates), or null when
+	 * it is not laid out. The inverse of `handleContainerClick`'s transform:
+	 * lets the review page's e2e probe tap an exact note. */
+	export function noteClientRect(noteId: NoteId): { x: number; y: number; width: number; height: number } | null {
+		const box = view?.noteBox(noteId);
+		if (!box || !container) return null;
+		const rect = container.getBoundingClientRect();
+		return {
+			x: box.x + rect.left + container.clientLeft - container.scrollLeft,
+			y: box.y + rect.top + container.clientTop - container.scrollTop,
+			width: box.width,
+			height: box.height
+		};
 	}
 
 	// --- Keyboard ----------------------------------------------------------
@@ -726,7 +758,17 @@
 		     engine's `noteBox`/`measureBox` report in; the engine appends its
 		     canvas after this. -->
 		<div class="overlay">
-			{#if cursorBox && cursorActive}
+			{#if ringBox}
+				<div
+					class="note-ring"
+					style:left="{ringBox.x}px"
+					style:top="{ringBox.y}px"
+					style:width="{ringBox.width}px"
+					style:height="{ringBox.height}px"
+					style:border-color={palette(scoreTheme).accent}
+				></div>
+			{/if}
+			{#if cursorBox && cursorActive && !ringBox}
 				<div
 					class="cursor-bar"
 					bind:this={cursorBar}
@@ -813,6 +855,16 @@
 		/* Above the engine's sticky canvas. */
 		z-index: 2;
 		pointer-events: none;
+	}
+
+	/* The review editor's selected note: a ring a little outside its head. */
+	.note-ring {
+		position: absolute;
+		box-sizing: content-box;
+		margin: -5px 0 0 -5px;
+		padding: 3px;
+		border: 2px solid;
+		border-radius: 999px;
 	}
 
 	/* The playback cursor: a 3px accent pill. */
