@@ -175,6 +175,9 @@ export class MidiPlayer {
 	private pausedAtMs = 0;
 	private startContextTime = 0;
 	private playing = false;
+	/** A `play()` still waiting for the audio to wake up. Whoever clears it
+	 * (`pause()` above all) calls that start off. */
+	private starting: { done: Promise<void> } | null = null;
 	// The tempo `msToTick` was built against — ticks in the loaded SMF are
 	// spaced for this tempo (see `playbackMidiBuilder.ts`), so it never
 	// changes after `load()` even while `currentTempoBPM` does live.
@@ -288,9 +291,21 @@ export class MidiPlayer {
 		this.synth.setPlayerTempo(window.JSSynth.Constants.PlayerSetTempoType.ExternalBpm, this.currentTempoBPM);
 	}
 
+	/** Resolves once playing, or without playing when paused meanwhile. A
+	 * second call while starting waits for the same start. */
 	async play(): Promise<void> {
 		if (this.destroyed) return;
 		if (this.playing) return;
+		if (this.starting) return this.starting.done;
+		const start = { done: Promise.resolve() };
+		this.starting = start;
+		start.done = this.startPlaying(start).finally(() => {
+			if (this.starting === start) this.starting = null;
+		});
+		return start.done;
+	}
+
+	private async startPlaying(start: object): Promise<void> {
 		this.cancelPreviewPause();
 		// Both fired before any other await, so the `<audio>` element's
 		// play() call still originates from the same user gesture that
@@ -299,14 +314,25 @@ export class MidiPlayer {
 		const resumeAudioEl = this.audioEl ? this.audioEl.play().catch(() => {}) : Promise.resolve();
 		const resumeContext = this.context.state === 'suspended' ? this.context.resume() : Promise.resolve();
 		await Promise.all([resumeAudioEl, resumeContext]);
+		if (this.starting !== start) return;
 		this.synth.seekPlayer(this.msToTick(this.pausedAtMs));
 		await this.synth.playPlayer();
+		if (this.starting !== start) {
+			// Called off after the synth had started. A newer start, or music
+			// already playing again, is left alone.
+			if (!this.starting && !this.playing && !this.destroyed) this.synth.stopPlayer();
+			return;
+		}
 		this.startContextTime = this.context.currentTime - this.pausedAtMs / 1000 / this.rate;
 		this.playing = true;
 	}
 
 	pause(): void {
 		if (this.destroyed) return;
+		if (this.starting) {
+			this.starting = null;
+			this.audioEl?.pause();
+		}
 		if (!this.playing) return;
 		this.pausedAtMs = this.positionMs;
 		this.synth.stopPlayer();
@@ -316,6 +342,7 @@ export class MidiPlayer {
 
 	private stop(): void {
 		if (this.destroyed) return;
+		this.starting = null;
 		this.synth.stopPlayer();
 		this.audioEl?.pause();
 		this.playing = false;
@@ -324,6 +351,7 @@ export class MidiPlayer {
 
 	destroy(): void {
 		if (this.destroyed) return;
+		this.starting = null;
 		this.endPreviewNote();
 		this.cancelPreviewPause();
 		this.synth.stopPlayer();

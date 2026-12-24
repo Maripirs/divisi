@@ -24,6 +24,8 @@ export class SimplePlayer {
 	#audio: { context: AudioContext; out: AudioNode; wave: PeriodicWave; parts: Map<MixPart, GainNode> } | null = null;
 	#restMs = 0;
 	#startedAt = 0;
+	/** A `play()` waiting for the audio to wake up; `pause()` calls it off. */
+	#starting: { done: Promise<void> } | null = null;
 	#next = 0;
 	#timer: ReturnType<typeof setInterval> | undefined;
 	#live = new Set<OscillatorNode>();
@@ -69,8 +71,19 @@ export class SimplePlayer {
 
 	async play(): Promise<void> {
 		if (this.isPlaying) return;
+		if (this.#starting) return this.#starting.done;
+		const start = { done: Promise.resolve() };
+		this.#starting = start;
+		start.done = this.#start(start).finally(() => {
+			if (this.#starting === start) this.#starting = null;
+		});
+		return start.done;
+	}
+
+	async #start(start: object): Promise<void> {
 		const { context } = this.#ensure();
 		await context.resume();
+		if (this.#starting !== start) return;
 		this.#startedAt = context.currentTime + 0.05;
 		this.#next = this.#sounds.findIndex((s) => s.startMs + s.durationMs > this.#restMs + 1);
 		if (this.#next < 0) this.#next = this.#sounds.length;
@@ -124,6 +137,7 @@ export class SimplePlayer {
 	}
 
 	pause(): void {
+		this.#starting = null;
 		if (!this.isPlaying) return;
 		this.#restMs = this.positionMs;
 		this.isPlaying = false;
@@ -132,14 +146,14 @@ export class SimplePlayer {
 	}
 
 	seek(ms: number): void {
-		const playing = this.isPlaying;
+		const playing = this.isPlaying || this.#starting !== null;
 		this.pause();
 		this.#restMs = Math.min(this.duration, Math.max(0, ms));
 		if (playing) void this.play();
 	}
 
 	setTempo(bpm: number): void {
-		const playing = this.isPlaying;
+		const playing = this.isPlaying || this.#starting !== null;
 		this.pause();
 		this.tempoBPM = bpm;
 		if (playing) void this.play();

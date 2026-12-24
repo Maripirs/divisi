@@ -534,8 +534,10 @@
 		restWholes = Math.min(stage?.endWholes ?? 0, Math.max(runStart, player.positionMs / (part?.msPerWholeNote || 1)));
 		void wakeLock?.release().catch(() => {});
 		wakeLock = null;
-		if (reason !== 'finished' || !part || !choice) return;
+		// However a run ends (the audio clock can jump when headphones are
+		// unplugged), the music stops with it: the button says play again.
 		player.pause();
+		if (reason !== 'finished' || !part || !choice) return;
 		if (loop) {
 			rounds = [...rounds, shown.accuracy];
 			goTo(loopSpan(barStarts, loop).from);
