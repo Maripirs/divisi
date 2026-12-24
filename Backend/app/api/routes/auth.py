@@ -178,21 +178,29 @@ def claim_participant(
     return summary
 
 
-@router.put("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.put("/me/password", response_model=Token)
 def change_password(
     payload: ChangePasswordRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> None:
+) -> Token:
     """Requires the current password, unlike `reset_password`'s token flow
     — a valid session alone isn't proof enough to change the one thing
     that would otherwise let the real owner lock out an attacker who
-    stole the session, or vice versa."""
+    stole the session, or vice versa.
+
+    Bumping `password_changed_at` revokes every token minted before it,
+    including the one this request came in on, so the response carries a
+    fresh token for the caller: the device that changed the password stays
+    signed in while every other session is signed out."""
     if not verify_password(payload.current_password, current_user.hashed_password):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
     current_user.hashed_password = hash_password(payload.new_password)
     current_user.password_changed_at = datetime.now(timezone.utc)
     db.commit()
+    return Token(
+        access_token=create_access_token(subject=current_user.id, password_changed_at=current_user.password_changed_at)
+    )
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)

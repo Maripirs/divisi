@@ -1,7 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { PUBLIC_API_BASE_URL } from '$env/static/public';
-import { backendFetch, BackendApiError } from '$lib/server/backend';
-import { clearSessionCookie } from '$lib/server/session';
+import { backendFetch, backendJson, BackendApiError } from '$lib/server/backend';
+import { clearSessionCookie, setSessionCookie } from '$lib/server/session';
 import { backendCookieHeader, readParticipantCookie } from '$lib/server/participantSession';
 import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
@@ -62,7 +62,7 @@ export const actions: Actions = {
 		return { success: true, form: 'updateGuestName' as const };
 	},
 
-	changePassword: async ({ request, locals, fetch }) => {
+	changePassword: async ({ request, locals, fetch, cookies }) => {
 		const form = await request.formData();
 		const currentPassword = String(form.get('currentPassword') ?? '');
 		const newPassword = String(form.get('newPassword') ?? '');
@@ -73,11 +73,15 @@ export const actions: Actions = {
 			return fail(400, { error: m.settings_password_too_short(), form: 'changePassword' });
 		}
 
+		// The change revokes every session token minted before it, this one
+		// included, so the Backend hands back a fresh token: store it, or the
+		// very next request from this device would be signed out.
 		try {
-			await backendFetch(locals.token, '/auth/me/password', {
+			const { access_token } = await backendJson<{ access_token: string }>(locals.token, '/auth/me/password', {
 				method: 'PUT',
 				body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
 			}, fetch);
+			setSessionCookie(cookies, access_token);
 		} catch (err) {
 			if (err instanceof BackendApiError) return fail(err.status, { error: err.message, form: 'changePassword' });
 			throw err;

@@ -67,7 +67,7 @@ def test_change_password_with_correct_current_password(client):
         json={"current_password": "hunter22", "new_password": "newhunter22"},
         headers=headers,
     )
-    assert res.status_code == 204
+    assert res.status_code == 200
 
     # Old password no longer works, new one does.
     assert client.post("/auth/login", json={"email": email, "password": "hunter22"}).status_code == 401
@@ -85,11 +85,15 @@ def test_password_change_revokes_old_session_token(client):
         json={"current_password": "hunter22", "new_password": "newhunter22"},
         headers=old_headers,
     )
-    assert res.status_code == 204
+    assert res.status_code == 200
 
     # The token minted before the change is now invalid, even though it
     # hasn't expired.
     assert client.get("/auth/me", headers=old_headers).status_code == 401
+
+    # The token handed back by the change itself keeps the caller signed in.
+    returned_headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
+    assert client.get("/auth/me", headers=returned_headers).status_code == 200
 
     # A fresh login with the new password gets a token that works.
     relogin = client.post("/auth/login", json={"email": email, "password": "newhunter22"})
