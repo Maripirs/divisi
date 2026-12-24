@@ -94,7 +94,11 @@
 		timingMs: number;
 		zoom: number;
 	}
-	const DEFAULTS: Settings = { guide: 0, others: 0.6, strictness: 'normal', countIn: 'start', anyOctave: true, timingMs: 0, zoom: 1 };
+	// The singer hears their own part as loud as the others, as on the piece
+	// page; the mic's echo cancellation (`createSingAlongTracker`) keeps a
+	// speaker's guide from being scored as sung, and the slider can still
+	// take it away.
+	const DEFAULTS: Settings = { guide: 0.6, others: 0.6, strictness: 'normal', countIn: 'start', anyOctave: true, timingMs: 0, zoom: 1 };
 
 	function storedSettings(): Settings {
 		try {

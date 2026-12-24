@@ -256,6 +256,12 @@ on pause and in the results.
   voice, or no sound at all, comes in, and Practice Setup has a mic test.
 - Scoring is still `SingAlongController` + `NoteScorer`; ties now count at
   their full length here (`buildStepSequence`'s `joinTies`).
+- Own part audible, as decided for Sing along on 2026-12-18: "My part" starts
+  at the same level as the other parts (it can still be turned down), and the
+  mic asks for echo cancellation (`createSingAlongTracker`). Practice modes on
+  the piece page still follow the drawer voice; the game opens on it (or on
+  the part Pitch mode sends) and keeps its own part menu, since it is a page
+  of its own with no drawer voice control.
 - Covers S4 (trail) and S5 (summary, drilling misses) below. `practice/pitchLine.ts`
   is not used by it.
 - `standalone/`: the same game as a self-contained page, for phone tests.

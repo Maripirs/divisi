@@ -15,7 +15,7 @@
 	import type { Piece } from '$lib/pieces/types';
 	import { loadPersistedSettings } from '$lib/player/persistence';
 	import { playerDefaults } from '$lib/playerDefaults';
-	import { micPitchTracker } from '$lib/practice/pitchTracker';
+	import { createSingAlongTracker } from '$lib/practice/pitchTracker';
 
 	let { data }: { data: { id: string } } = $props();
 
@@ -111,7 +111,7 @@
 		{initialTempo}
 		{initialPart}
 		initialWholes={askedWholes}
-		createTracker={() => micPitchTracker()}
+		createTracker={createSingAlongTracker}
 		onBack={() => void goto(pieceHref)}
 	/>
 {:else}

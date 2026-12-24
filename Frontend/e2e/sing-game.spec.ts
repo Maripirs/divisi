@@ -18,6 +18,16 @@ test.use({
 
 test('sings to the end of the piece and shows the result', async ({ page }) => {
 	test.setTimeout(120_000);
+	// Records each getUserMedia call's audio constraints.
+	await page.addInitScript(() => {
+		const calls: unknown[] = [];
+		(window as unknown as { __micCalls: unknown[] }).__micCalls = calls;
+		const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+		navigator.mediaDevices.getUserMedia = (constraints) => {
+			calls.push(constraints?.audio);
+			return original(constraints);
+		};
+	});
 	await page.goto('/piece/lacrymosa/sing');
 	const stage = page.getByTestId('sing-stage');
 	await expect(stage).toHaveAttribute('data-ready', 'true', { timeout: 40_000 });
@@ -26,6 +36,9 @@ test('sings to the end of the piece and shows the result', async ({ page }) => {
 	await position.fill('0.9');
 	await page.getByRole('button', { name: 'Keep singing' }).click();
 	await expect(page.getByText('Microphone on')).toBeVisible();
+	// The singer's own part plays, so the mic asks for echo cancellation.
+	const calls = await page.evaluate(() => (window as unknown as { __micCalls: unknown[] }).__micCalls);
+	expect(calls.at(-1)).toMatchObject({ echoCancellation: true, noiseSuppression: false, autoGainControl: false });
 	await expect.poll(async () => Number(await position.inputValue()), { timeout: 15_000 }).toBeGreaterThan(0.91);
 
 	// Dragging the score to the right goes back, and pauses.

@@ -3,7 +3,7 @@
 	import type { ParsedMIDI } from '$lib/midi/types';
 	import { m } from '$lib/paraglide/messages';
 	import { setThemeMode, themeMode, type ThemeMode } from '$lib/theme';
-	import { micPitchTracker } from '$lib/practice/pitchTracker';
+	import { createSingAlongTracker } from '$lib/practice/pitchTracker';
 	import { audioLog, recordAudio } from './audioLog.svelte';
 	import { demoVoice } from './demoVoice';
 	import { SimplePlayer } from './simplePlayer';
@@ -27,7 +27,7 @@
 		parsed={demo ? soprano : parsed}
 		{player}
 		baseTempo={player.baseBPM}
-		createTracker={() => (demo ? demoVoice(parsed, player) : micPitchTracker())}
+		createTracker={() => (demo ? demoVoice(parsed, player) : createSingAlongTracker())}
 		onBack={demo ? () => (demo = false) : undefined}
 		{micHelp}
 		{moreSettings}

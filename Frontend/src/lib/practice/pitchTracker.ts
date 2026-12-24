@@ -61,7 +61,7 @@ export function micPitchTracker(deps: Partial<MicTrackerDeps> = {}, options: Mic
  * reference tone and the mic never overlap there, see `suppressFor`). */
 export const createPitchTracker: PitchTrackerFactory | null = () => micPitchTracker();
 
-/** Sing-along's tracker: the singer's own part plays while the mic listens,
+/** The sing game's tracker: the singer's own part plays while the mic listens,
  * so echo cancellation keeps a speaker's guide part from being scored as
  * sung. Headphones still give the fairest score. */
 export const createSingAlongTracker: PitchTrackerFactory = () => micPitchTracker({}, { echoCancellation: true });
