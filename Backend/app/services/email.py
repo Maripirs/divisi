@@ -1,5 +1,6 @@
-"""B33: a small Resend wrapper backing the carpool match notification
-(`app/api/routes/carpool.py`'s `create_claim`/`create_interest`), the only
+"""B33: a small Resend wrapper backing the carpool match and release
+notifications (`app/api/routes/carpool.py`'s claim/interest create and
+release routes), the only
 place this repo actually sends outbound email, unlike `auth.py`'s
 password-reset flow, which still just logs its reset link server-side
 rather than emailing it (see that module's docstring).

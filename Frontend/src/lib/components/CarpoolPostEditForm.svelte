@@ -220,7 +220,7 @@
 				<span>{m.carpool_contact_email_field()}</span>
 				<input name="contactEmail" type="email" bind:value={contactEmailDraft} placeholder={m.groups_optional()} />
 			</label>
-			<p class="card-note">{m.carpool_contact_email_hint()}</p>
+			<p class="card-note">{m.carpool_contact_email_hint_member()}</p>
 		{/snippet}
 	</EditableCard>
 {/if}

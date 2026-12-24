@@ -1119,7 +1119,7 @@
 								<span>{m.carpool_contact_email_field()}</span>
 								<input name="contactEmail" type="email" placeholder={m.groups_optional()} />
 							</label>
-							<p class="card-note">{m.carpool_contact_email_hint()}</p>
+							<p class="card-note">{m.carpool_contact_email_hint_member()}</p>
 							{#if form?.form === 'offerRide' && form?.error}
 								<p class="error">{form.error}</p>
 							{/if}
@@ -1277,7 +1277,7 @@
 								<span>{m.carpool_contact_email_field()}</span>
 								<input name="contactEmail" type="email" placeholder={m.groups_optional()} />
 							</label>
-							<p class="card-note">{m.carpool_contact_email_hint()}</p>
+							<p class="card-note">{m.carpool_contact_email_hint_member()}</p>
 							{#if form?.form === 'requestRide' && form?.error}
 								<p class="error">{form.error}</p>
 							{/if}

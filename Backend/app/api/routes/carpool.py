@@ -38,6 +38,7 @@ switch. See that function's own docstring.
 
 from __future__ import annotations
 
+import html
 import logging
 from datetime import datetime, timezone
 
@@ -69,6 +70,7 @@ from app.db.models import (
     CarpoolRiderInterestStatus,
     CarpoolSeatClaim,
     CarpoolSeatClaimStatus,
+    Group,
     GroupPage,
     User,
 )
@@ -99,10 +101,71 @@ router = APIRouter(tags=["carpool"])
 logger = logging.getLogger("divisi.carpool")
 
 
+def _post_owner_email_target(post: CarpoolPost, event: CarpoolEvent, db: Session) -> tuple[str, str] | None:
+    """The one recipient/link resolver behind every carpool email to a
+    post's owner (`_notify_post_owner_of_match`/`_notify_post_owner_of_release`),
+    as `(to_address, board_url)`, or `None` when there's nobody to email.
+
+    Recipient: the post's own `contact_email` when set; otherwise a real
+    member owner's account email (never shown to anyone, only used as the
+    `to` address). A guest-owned post with no `contact_email` gets nothing,
+    since an anonymous participant's `email` is a synthetic
+    `participants.divisi.invalid` placeholder.
+
+    Link: a member owner gets the member group page. A guest owner can't
+    open that, so they get the guest carpool view instead: the group's
+    clean URL (`/<nickname>/carpool`) when it has a nickname *and* a guest
+    password, since that's the only nickname setup whose gate actually lets
+    a guest in (a password-less nicknamed group's gate just says "ask for
+    the join link", see `Frontend/src/lib/server/nicknameGate.ts`);
+    otherwise the join link's own carpool tab. The join code in that link
+    is one the guest already used to post."""
+    owner = db.get(User, post.user_id)
+    is_member_owner = owner is not None and not owner.is_anonymous
+    to = post.contact_email or (owner.email if is_member_owner and owner.email else None)
+    if not to:
+        return None
+    base = get_settings().frontend_base_url
+    if is_member_owner:
+        return to, f"{base}/groups/{event.group_id}?tab=carpool"
+    group = db.get(Group, event.group_id)
+    if group is not None and group.nickname and group.guest_password_hash is not None:
+        return to, f"{base}/{group.nickname}/carpool"
+    join_code = group.join_code if group is not None else ""
+    return to, f"{base}/join/{join_code}?tab=carpool"
+
+
+def _send_post_owner_email(
+    post: CarpoolPost, event: CarpoolEvent, db: Session, subject: str, body_html: str
+) -> None:
+    """Resolves the owner's address and board link, appends the link, and
+    sends. `body_html` must already have every user-supplied value passed
+    through `html.escape`. `send_email` (`app.services.email`) already
+    never raises on its own (unconfigured Resend, network failure, non-2xx
+    all just log and return), but this is wrapped in its own try/except
+    anyway -- belt-and-suspenders, so that nothing about building the
+    notification itself (a bad format string, a missing attribute) can ever
+    surface as a failure of the claim/interest write it's attached to."""
+    try:
+        target = _post_owner_email_target(post, event, db)
+        if target is None:
+            return
+        to, board_url = target
+        safe_url = html.escape(board_url)
+        send_email(
+            to,
+            subject,
+            f'{body_html}<p>Open Divisi to coordinate: <a href="{safe_url}">{safe_url}</a></p>',
+        )
+    except Exception:  # noqa: BLE001 - never let a notification failure break a claim/interest
+        logger.warning("Failed to send carpool notification for post %s", post.id, exc_info=True)
+
+
 def _notify_post_owner_of_match(
     post: CarpoolPost,
     event: CarpoolEvent,
     actor: User,
+    db: Session,
     contact_phone: str | None = None,
     contact_email: str | None = None,
 ) -> None:
@@ -111,7 +174,8 @@ def _notify_post_owner_of_match(
     (`create_claim`/`create_interest` below). Only the post's own owner is
     emailed, never `actor` (the person claiming/expressing interest) --
     they're already in the app and see the match immediately, so this is
-    purely for the owner who might not be looking.
+    purely for the owner who might not be looking. Recipient and link come
+    from `_post_owner_email_target`.
 
     B34: `contact_phone`/`contact_email` are the claim's/interest's own
     opt-in contact info (`CarpoolSeatClaim.contact_phone`/`.contact_email`
@@ -120,38 +184,62 @@ def _notify_post_owner_of_match(
     email always goes to the one person (`post.user_id`) who's entitled to
     see them anyway. When provided, they fold right into the email body;
     otherwise the email keeps its original "open the app to see who it is"
-    framing.
+    framing."""
+    # B34: when the claimant/interested party left their own contact info,
+    # fold it right into the email so the post owner can reach them without
+    # having to open the app first; otherwise keep the original "come see
+    # who it is" framing.
+    if contact_phone or contact_email:
+        reach_parts = [html.escape(value) for value in (contact_email, contact_phone) if value]
+        reach_line = f"<p>Reach them at {' / '.join(reach_parts)}.</p>"
+    else:
+        reach_line = ""
+    body_html = (
+        f"<p><strong>{html.escape(actor.name)}</strong> just matched with your carpool post for "
+        f"<strong>{html.escape(event.title)}</strong>.</p>"
+        f"{reach_line}"
+    )
+    _send_post_owner_email(post, event, db, f"{actor.name} wants to carpool with you", body_html)
 
-    `send_email` (`app.services.email`) already never raises on its own
-    (unconfigured Resend, network failure, non-2xx all just log and
-    return), but this is wrapped in its own try/except anyway --
-    belt-and-suspenders, so that nothing about building the notification
-    itself (a bad format string, a missing attribute) can ever surface as
-    a failure of the claim/interest creation it's attached to."""
-    if not post.contact_email:
+
+def _notify_post_owner_of_release(
+    post: CarpoolPost,
+    event: CarpoolEvent,
+    actor: User,
+    responder_id: str,
+    responder_name: str,
+    db: Session,
+) -> None:
+    """The release mirror of `_notify_post_owner_of_match`, fired after
+    `release_claim`/`release_interest` commit. Three people can release:
+    the responder themselves (backing out), the post's owner (dropping a
+    rider/driver), or a group admin. The owner already knows when they did
+    it, so that case sends nothing; the other two tell the owner who's no
+    longer matched, worded by whether the responder or an admin did it."""
+    if actor.id == post.user_id:
         return
-    try:
-        settings = get_settings()
-        board_url = f"{settings.frontend_base_url}/groups/{event.group_id}?tab=carpool"
-        subject = f"{actor.name} wants to carpool with you"
-        # B34: when the claimant/interested party left their own contact
-        # info, fold it right into the email so the post owner can reach
-        # them without having to open the app first; otherwise keep the
-        # original "come see who it is" framing.
-        if contact_phone or contact_email:
-            reach_parts = [value for value in (contact_email, contact_phone) if value]
-            reach_line = f"<p>Reach them at {' / '.join(reach_parts)}.</p>"
-        else:
-            reach_line = ""
-        html_body = (
-            f"<p><strong>{actor.name}</strong> just matched with your carpool post for "
-            f"<strong>{event.title}</strong>.</p>"
-            f"{reach_line}"
-            f'<p>Open Divisi to coordinate: <a href="{board_url}">{board_url}</a></p>'
+    name = html.escape(responder_name)
+    title = html.escape(event.title)
+    if actor.id == responder_id:
+        subject = f"{responder_name} backed out of your carpool"
+        body_html = f"<p><strong>{name}</strong> backed out of your carpool post for <strong>{title}</strong>.</p>"
+    else:
+        subject = f"{responder_name} is no longer matched with your carpool"
+        body_html = (
+            f"<p>A group admin removed <strong>{name}</strong> from your carpool post for "
+            f"<strong>{title}</strong>.</p>"
         )
-        send_email(post.contact_email, subject, html_body)
-    except Exception:  # noqa: BLE001 - never let a notification failure break a claim/interest
-        logger.warning("Failed to send carpool match notification for post %s", post.id, exc_info=True)
+    _send_post_owner_email(post, event, db, subject, body_html)
+
+
+def _require_open_post(post: CarpoolPost) -> None:
+    """A hidden (moderated) or cancelled post takes no new claims or
+    interest, from anyone, admin included: there's no live ride left to
+    match with. 409, same "state conflict" status as a locked event."""
+    if post.status != CarpoolPostStatus.open:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This post is no longer open"
+        )
 
 
 def _get_event_or_404(event_id: str, db: Session) -> CarpoolEvent:
@@ -337,6 +425,7 @@ def create_post(
         leave_time_text=payload.leave_time_text,
         notes=payload.notes,
         contact_phone=payload.contact_phone,
+        contact_email=payload.contact_email,
     )
     db.add(post)
     db.commit()
@@ -533,9 +622,10 @@ def create_claim(
     a seat, that's the whole reason `CarpoolSeatClaim` is its own table
     rather than a repurposed `CarpoolPost`.
 
-    Checked in this order: the post must be a driver post (400) before
-    anything else runs (no point minting a participant for a request
-    that's wrong regardless of who's asking); the actor can't be the
+    Checked in this order: the post must be a driver post (400) and still
+    open (409, `_require_open_post`) before anything else runs (no point
+    minting a participant for a request that's wrong regardless of who's
+    asking); the actor can't be the
     driver themselves (400, a seat claim only makes sense for someone else
     riding along); the event's lock/archive state (409, same as
     `create_post`) only blocks a non-admin; then full (400) and
@@ -546,6 +636,7 @@ def create_claim(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Only a driver post can be claimed"
         )
+    _require_open_post(post)
     event = _event_for_post(post, db)
 
     actor = resolve_or_mint_actor(
@@ -585,7 +676,7 @@ def create_claim(
     db.add(claim)
     db.commit()
     db.refresh(claim)
-    _notify_post_owner_of_match(post, event, actor, payload.contact_phone, payload.contact_email)
+    _notify_post_owner_of_match(post, event, actor, db, payload.contact_phone, payload.contact_email)
     if actor.is_anonymous:
         set_participant_cookie(response, actor, payload.local_id)
     return claim
@@ -603,7 +694,9 @@ def release_claim(
     seat; anyone else gets 403. Soft-removed (`status`/`removed_at`), not
     hard-deleted, so a released seat leaves a trace the same way a removed
     `ResponsibilitySignup` would. Actor resolution matches `update_post`/
-    `delete_post`: an actor must already exist, nothing is minted here."""
+    `delete_post`: an actor must already exist, nothing is minted here.
+    The post's owner is emailed unless they did the releasing themselves
+    (`_notify_post_owner_of_release`)."""
     claim = _get_claim_or_404(claim_id, db)
     post = _get_post_or_404(claim.driver_post_id, db)
     event = _event_for_post(post, db)
@@ -614,6 +707,7 @@ def release_claim(
     claim.status = CarpoolSeatClaimStatus.removed
     claim.removed_at = datetime.now(timezone.utc)
     db.commit()
+    _notify_post_owner_of_release(post, event, actor, claim.user_id, claim.display_name, db)
 
 
 @router.post(
@@ -636,7 +730,7 @@ def create_interest(
     no post of their own at all can still express interest.
 
     Checked in this order, same shape as `create_claim`: the post must be a
-    rider post (400) before anything else runs; the actor can't be the
+    rider post (400) and still open (409) before anything else runs; the actor can't be the
     rider themselves (400, expressing interest in your own request doesn't
     make sense); the event's lock/archive state (409, same as
     `create_post`/`create_claim`) only blocks a non-admin; then
@@ -648,6 +742,7 @@ def create_interest(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Only a rider post can get interest"
         )
+    _require_open_post(post)
     event = _event_for_post(post, db)
 
     actor = resolve_or_mint_actor(
@@ -686,7 +781,7 @@ def create_interest(
     db.add(interest)
     db.commit()
     db.refresh(interest)
-    _notify_post_owner_of_match(post, event, actor, payload.contact_phone, payload.contact_email)
+    _notify_post_owner_of_match(post, event, actor, db, payload.contact_phone, payload.contact_email)
     if actor.is_anonymous:
         set_participant_cookie(response, actor, payload.local_id)
     return interest
@@ -703,8 +798,8 @@ def release_interest(
     """The interested party, the rider post's own owner, or an admin can
     release an interest; anyone else gets 403. Soft-removed (`status`/
     `removed_at`), not hard-deleted, same trace-left-behind reasoning as
-    `release_claim`. Actor resolution matches `release_claim`: an actor
-    must already exist, nothing is minted here."""
+    `release_claim`. Actor resolution and the owner email match
+    `release_claim`: an actor must already exist, nothing is minted here."""
     interest = _get_interest_or_404(interest_id, db)
     post = _get_post_or_404(interest.rider_post_id, db)
     event = _event_for_post(post, db)
@@ -717,3 +812,4 @@ def release_interest(
     interest.status = CarpoolRiderInterestStatus.removed
     interest.removed_at = datetime.now(timezone.utc)
     db.commit()
+    _notify_post_owner_of_release(post, event, actor, interest.user_id, interest.display_name, db)
