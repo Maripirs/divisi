@@ -2003,11 +2003,80 @@
 				{/if}
 
 				<div class="menu-body" class:menu-body--updating={scoreRendering} inert={scoreRendering}>
+				{#if hasPlayer && audioSource !== 'reference'}
+				<!-- F13: the mixer balances the synthesized mix's own parts —
+				     meaningless with no player at all (a PDF-only piece), and
+				     just as meaningless while the bottom bar is actually
+				     playing the reference recording's single audio track
+				     instead. -->
+				<section class="menu-section">
+					<h3>{m.piece_mix()}</h3>
+					<div class="segmented" role="group" aria-label={m.piece_mix_mode()}>
+						{#each MIX_MODES as mode (mode)}
+							<button class:active={mixMode === mode} onclick={() => setMixMode(mode)}>
+								{MIX_MODE_LABELS[mode]()}
+							</button>
+						{/each}
+					</div>
+					{#if displayMode === 'custom' || mixMode === 'custom'}
+					<!-- Only the focus voice gets one row per desk — every other
+					     section collapses to a single row covering all its desks
+					     (see `mixerRows`'s doc comment). "Do you sing a specific
+					     desk?" above still reads the piece's real, unmerged
+					     `parsed.parts` — this collapsing is purely a mixer-display
+					     simplification, not a change to what desk the singer picks. -->
+					<div class="balances">
+						{#each mixerRows(parsed?.parts ?? [], voicePart) as row (row.id)}
+							<div class="balance-row">
+								{#if displayMode === 'custom'}
+									<button
+										type="button"
+										class="visual-state-btn"
+										class:visual-state-btn--off={visualStateFor(row.deskIds[0]) === 'off'}
+										class:visual-state-btn--muted={visualStateFor(row.deskIds[0]) === 'muted'}
+										class:visual-state-btn--active={visualStateFor(row.deskIds[0]) === 'active'}
+										aria-label={m.piece_visual_state_label({ part: row.label, state: VISUAL_STATE_LABELS[visualStateFor(row.deskIds[0])]() })}
+										title={VISUAL_STATE_LABELS[visualStateFor(row.deskIds[0])]()}
+										onclick={() => cycleVisualState(row.deskIds)}
+									>
+										<svg viewBox="0 0 24 24" aria-hidden="true">
+											<path d="M9 18h6" />
+											<path d="M10 22h4" />
+											<path
+												d="M8.3 14.8A6.5 6.5 0 1 1 15.7 14.8c-.9.6-1.2 1.4-1.2 2.2h-5c0-.8-.3-1.6-1.2-2.2Z"
+											/>
+										</svg>
+									</button>
+								{/if}
+								<span class="balance-label" class:active={voicePart === row.base}>{row.label}</span>
+								{#if mixMode === 'custom'}
+									<input
+										type="range"
+										min="0"
+										max="1"
+										step="0.01"
+										value={balance[row.deskIds[0]]}
+										aria-label={m.piece_balance_label({ part: row.label })}
+										oninput={(e) => setBalance(row.deskIds, Number((e.target as HTMLInputElement).value))}
+									/>
+									<span class="balance-value">{describeBalance(balance[row.deskIds[0]])}</span>
+								{/if}
+							</div>
+						{/each}
+					</div>
+					{/if}
+					{#if !mixMatchesDefault}
+						<button type="button" class="text-link default-link" onclick={saveMixAsDefault}>
+							{defaultFlash.mix ? m.piece_saved_as_default() : m.piece_make_my_default()}
+						</button>
+					{/if}
+				</section>
+				{/if}
 				{#if hasPlayer}
 				<!-- F13: tempo only means anything against the synthesized
 				     mix — a PDF-only piece (or one whose PDF view is showing
 				     the reference recording, see the Mix section's own gate
-				     below) has no player-driven clock to speed up/slow down. -->
+				     above) has no player-driven clock to speed up/slow down. -->
 				<section class="menu-section">
 					<h3>{m.piece_tempo()}</h3>
 					<div class="tempo-row">
@@ -2131,7 +2200,9 @@
 					</section>
 				{/if}
 
-				{#if canAnnotate}
+				<!-- Sing draws its own stage, so markup and display only show
+				     where they do something. Mix still sets Sing's volumes. -->
+				{#if canAnnotate && practiceMode !== 'sing'}
 					<!-- F21: two independent, additive toggles (was an exclusive
 					     None/Mine/Group picker). "Show director markup" only
 					     applies to a group-owned piece. `PdfView` two-way-binds
@@ -2165,7 +2236,7 @@
 					</section>
 				{/if}
 
-				{#if viewMode === 'player'}
+				{#if viewMode === 'player' && practiceMode !== 'sing'}
 					<section class="menu-section">
 						<h3>{m.settings_display()}</h3>
 						<div class="segmented" role="group" aria-label={m.piece_display_mode()}>
@@ -2187,75 +2258,6 @@
 				     here (see UX_WIREFRAME.md's Track Settings vs App
 				     Settings). -->
 
-				{#if hasPlayer && audioSource !== 'reference'}
-				<!-- F13: the mixer balances the synthesized mix's own parts —
-				     meaningless with no player at all (a PDF-only piece), and
-				     just as meaningless while the bottom bar is actually
-				     playing the reference recording's single audio track
-				     instead. -->
-				<section class="menu-section">
-					<h3>{m.piece_mix()}</h3>
-					<div class="segmented" role="group" aria-label={m.piece_mix_mode()}>
-						{#each MIX_MODES as mode (mode)}
-							<button class:active={mixMode === mode} onclick={() => setMixMode(mode)}>
-								{MIX_MODE_LABELS[mode]()}
-							</button>
-						{/each}
-					</div>
-					{#if displayMode === 'custom' || mixMode === 'custom'}
-					<!-- Only the focus voice gets one row per desk — every other
-					     section collapses to a single row covering all its desks
-					     (see `mixerRows`'s doc comment). "Do you sing a specific
-					     desk?" above still reads the piece's real, unmerged
-					     `parsed.parts` — this collapsing is purely a mixer-display
-					     simplification, not a change to what desk the singer picks. -->
-					<div class="balances">
-						{#each mixerRows(parsed?.parts ?? [], voicePart) as row (row.id)}
-							<div class="balance-row">
-								{#if displayMode === 'custom'}
-									<button
-										type="button"
-										class="visual-state-btn"
-										class:visual-state-btn--off={visualStateFor(row.deskIds[0]) === 'off'}
-										class:visual-state-btn--muted={visualStateFor(row.deskIds[0]) === 'muted'}
-										class:visual-state-btn--active={visualStateFor(row.deskIds[0]) === 'active'}
-										aria-label={m.piece_visual_state_label({ part: row.label, state: VISUAL_STATE_LABELS[visualStateFor(row.deskIds[0])]() })}
-										title={VISUAL_STATE_LABELS[visualStateFor(row.deskIds[0])]()}
-										onclick={() => cycleVisualState(row.deskIds)}
-									>
-										<svg viewBox="0 0 24 24" aria-hidden="true">
-											<path d="M9 18h6" />
-											<path d="M10 22h4" />
-											<path
-												d="M8.3 14.8A6.5 6.5 0 1 1 15.7 14.8c-.9.6-1.2 1.4-1.2 2.2h-5c0-.8-.3-1.6-1.2-2.2Z"
-											/>
-										</svg>
-									</button>
-								{/if}
-								<span class="balance-label" class:active={voicePart === row.base}>{row.label}</span>
-								{#if mixMode === 'custom'}
-									<input
-										type="range"
-										min="0"
-										max="1"
-										step="0.01"
-										value={balance[row.deskIds[0]]}
-										aria-label={m.piece_balance_label({ part: row.label })}
-										oninput={(e) => setBalance(row.deskIds, Number((e.target as HTMLInputElement).value))}
-									/>
-									<span class="balance-value">{describeBalance(balance[row.deskIds[0]])}</span>
-								{/if}
-							</div>
-						{/each}
-					</div>
-					{/if}
-					{#if !mixMatchesDefault}
-						<button type="button" class="text-link default-link" onclick={saveMixAsDefault}>
-							{defaultFlash.mix ? m.piece_saved_as_default() : m.piece_make_my_default()}
-						</button>
-					{/if}
-				</section>
-				{/if}
 				{#if isOwningGroupAdmin && hasPlayer && hasPdfPane}
 					<!-- Review & AI-edit page is only ever reachable for a piece
 					     with both a music file and a PDF (see that route's own
