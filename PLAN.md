@@ -149,10 +149,11 @@ instead of OSMD. Correction only; OMR (scan to score) and the old
       `components/score/barRange{,.svelte}.ts`, one `BarRange` each) or
       "Whole part" in one tap. Key goes in every part from the note's bar
       until the next key change. Pitches never change (`ClefSpec` gained
-      `octaveChange`; `clefRunEnd`, `nextKeyChange` added). Known: the
-      engine draws treble 8vb an octave low (it reads `<pitch>` as written
-      on a treble staff), so a tenor part set to it shows ledger lines;
-      fix belongs in `~/projects/notation-engine`.
+      `octaveChange`; `clefRunEnd`, `nextKeyChange` added). Fixed: the
+      engine drew treble 8vb an octave low (it read `<pitch>` as written
+      on a treble staff); since engine 47fefdc a pitch is sounding pitch
+      on every clef and treble 8vb's lines are E3 to F4, so the Lacrymosa
+      tenor's opening D4 sits on the fourth line.
 - [ ] 4. Bar tools: insert/delete bars (`insertMeasures`, `deleteMeasure`),
       a measures mode for range selection, side-by-side polish with the PDF.
 

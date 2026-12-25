@@ -1577,9 +1577,9 @@ const Pe = 3.5, _c = 0.65, bo = 0.25, Li = 0.4, $i = 1.3, Ve = {
     topLine: ht({ step: "F", octave: 5 })
   },
   treble8: {
-    bottomLine: ht({ step: "E", octave: 4 }),
-    middleLine: ht({ step: "B", octave: 4 }),
-    topLine: ht({ step: "F", octave: 5 })
+    bottomLine: ht({ step: "E", octave: 3 }),
+    middleLine: ht({ step: "B", octave: 3 }),
+    topLine: ht({ step: "F", octave: 4 })
   },
   bass: {
     bottomLine: ht({ step: "G", octave: 2 }),
@@ -1615,8 +1615,10 @@ const Io = {
     flat: [4, 5, 4, 5, 4, 5, 4]
   },
   treble8: {
-    sharp: [5, 5, 5, 5, 4, 5, 4],
-    flat: [4, 5, 4, 5, 4, 5, 4]
+    // F4 C4 G4 D4 A3 E4 B3
+    sharp: [4, 4, 4, 4, 3, 4, 3],
+    // B3 E4 A3 D4 G3 C4 F3
+    flat: [3, 4, 3, 4, 3, 4, 3]
   },
   bass: {
     // F3 C3 G3 D3 A2 E3 B2
@@ -2616,7 +2618,7 @@ function Vn(e, t, n, s = 1) {
     const a = Et(ht({ step: "C", octave: 4 }), n);
     return e.push({ kind: "glyph", glyph: "cClef", x: t, y: a, ...o }), t + (X.cClef.advance * s + rt.headerGap) * n.ss;
   }
-  const i = n.clef === "treble8" ? "gClef8vb" : "gClef", r = Et(ht({ step: "G", octave: 4 }), n);
+  const i = n.clef === "treble8" ? "gClef8vb" : "gClef", r = Et(ht({ step: "G", octave: n.clef === "treble8" ? 3 : 4 }), n);
   return e.push({ kind: "glyph", glyph: i, x: t, y: r, ...o }), t + (X[i].advance * s + rt.headerGap) * n.ss;
 }
 const Ts = 0.75, zi = 0.4;

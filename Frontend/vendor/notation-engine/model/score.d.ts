@@ -118,13 +118,14 @@ export interface EndingSpan {
 }
 /**
  * The clefs this engine draws. `treble` and `bass` are the ordinary G and F
- * clefs. `treble8` is the "octave treble" (vocal tenor) clef: notated on
- * exactly the same lines and spaces as plain `treble` (only the small "8"
- * beneath the glyph differs), but *sounding* an octave lower than written.
- * This engine has no sounding-pitch/playback concept yet (that is M3's
- * job), so nothing here ever needs to shift a `treble8` note's pitch down an
- * octave; `treble8` and `treble` share every position table in `layout.ts`
- * and differ only in which clef glyph gets drawn.
+ * clefs. `treble8` is the "octave treble" (vocal tenor) clef: a G clef with
+ * a small "8" beneath it, read an octave lower than plain `treble`. A note's
+ * `pitch` is always its *sounding* pitch, as MusicXML's `<pitch>` is, on
+ * every clef: a `treble8` D4 sits on the fourth line, where `treble` puts
+ * D5. So import, export and playback never shift a `treble8` pitch, and
+ * layout reads the staff an octave lower (`CLEF_LINES` in `layout.ts`: lines
+ * E3 to F4). Until this was settled layout drew `treble8` on `treble`'s own
+ * lines, which put every imported tenor note an octave too low on the staff.
  *
  * `alto` and `tenor` (M6 Slice 4) are the two C clefs choral and orchestral
  * music still uses: the same `cClef` glyph, centred on the line it names as
