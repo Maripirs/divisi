@@ -6,6 +6,7 @@
 	import ScoreZoomControls from '$lib/components/score/ScoreZoomControls.svelte';
 	import ScoreRenderBadge from '$lib/components/score/ScoreRenderBadge.svelte';
 	import {
+		barBandRects,
 		buildOnsetGroups,
 		groupIndexAt,
 		layoutToContainer,
@@ -85,7 +86,8 @@
 		practiceMarker = 'bar',
 		onScore,
 		markup,
-		onLayout
+		onLayout,
+		barBand = null
 	}: {
 		xml: string;
 		positionWholeNotes: number;
@@ -99,7 +101,9 @@
 		annotateMode?: boolean;
 		onAnnotationPlace?: (wholeNotes: number) => void;
 		onAnnotationMarkerClick?: (id: string) => void;
-		onMeasureClick?: (measureNumber: number) => void;
+		/** A tapped measure: its printed number and its 0-based index in the
+		 * score (the editing model's measure index). */
+		onMeasureClick?: (measureNumber: number, measureIndex: number) => void;
 		/** False for a section outside the current playback position. */
 		cursorActive?: boolean;
 		zoom?: number;
@@ -122,6 +126,10 @@
 		markup?: ScoreMarkupBinding;
 		/** Where every measure ended up, after each layout. */
 		onLayout?: (geometry: ScoreGeometry) => void;
+		/** Measures shown as selected, 0-based and inclusive: a translucent
+		 * band over every staff of them (the review editor's Bars mode).
+		 * `null` for none. */
+		barBand?: { start: number; end: number } | null;
 	} = $props();
 
 	// Staff space at zoom 1: 10 px, the scale persisted zoom levels were
@@ -448,6 +456,52 @@
 		return current.noteBox(ids[0]);
 	});
 
+	// `barBand`, in container space, one box per line of music it covers,
+	// re-derived per layout (load, zoom, resize, a redraw).
+	let bandBoxes = $derived.by(() => {
+		layoutVersion;
+		const band = barBand;
+		const current = view;
+		const transform = toContainer;
+		if (!band || !current || !transform) return [];
+		return barBandRects(current.layout, band.start, band.end).map((r) => ({
+			x: transform.originX + r.x * transform.scale,
+			y: transform.originY + r.y * transform.scale,
+			width: r.width * transform.scale,
+			height: r.height * transform.scale
+		}));
+	});
+
+	// The band last brought into view: a new selection scrolls (only when
+	// it is off screen), a relayout of the same one never does.
+	let bandShown: string | null = null;
+
+	$effect(() => {
+		const boxes = bandBoxes;
+		const band = barBand;
+		const key = band ? `${band.start}|${band.end}` : null;
+		if (key === bandShown || (key && boxes.length === 0)) return;
+		bandShown = key;
+		if (key) untrack(() => revealBand(boxes));
+	});
+
+	/** Scrolls whatever scrolls the score just enough to show the band's
+	 * first line when it is above the view, else its last when below. */
+	function revealBand(boxes: readonly { y: number; height: number }[]): void {
+		const scroller = outerScroller ?? container;
+		if (!scroller || !container) return;
+		const view = scroller.getBoundingClientRect();
+		const origin = container.getBoundingClientRect().top + container.clientTop - container.scrollTop;
+		const first = boxes[0];
+		const last = boxes[boxes.length - 1];
+		const firstTop = origin + first.y - view.top;
+		const lastBottom = origin + last.y + last.height - view.top;
+		if (firstTop < 0) scroller.scrollTop += firstTop - 8;
+		else if (lastBottom > scroller.clientHeight) {
+			scroller.scrollTop += Math.min(firstTop, lastBottom - scroller.clientHeight + 8);
+		}
+	}
+
 	let cursorBox = $state<{ x: number; top: number; height: number } | null>(null);
 	// The practice step the cursor was last painted and scrolled to.
 	let practiceShown: readonly NoteId[] | null = null;
@@ -666,6 +720,9 @@
 				current.layout.measures.find((lm) => lm.index === hit.measureIndex && lm.staffIndex === hit.staffIndex);
 			const near = measure ? nearestByX(measure.notes.map((n) => ({ id: n.id, box: n.bounds })), layoutX) : null;
 			noteId = near?.id ?? null;
+			// A measure with no note to land on still names its bar.
+			const tapped = hit && !noteId ? current.score.staves[hit.staffIndex]?.measures[hit.measureIndex] : undefined;
+			if (tapped && !annotateMode) onMeasureClick?.(printedMeasureNumber(tapped), tapped.index);
 		}
 		if (!noteId) return;
 		const info = noteInfo.get(noteId);
@@ -675,7 +732,7 @@
 		// Step mode moves its own cursor there; no selection to paint.
 		else if (practiceNoteIds) onNoteClick?.(timestamp, midiPitchForEngineNote(info.note), noteId);
 		else selectNote(current, noteId);
-		onMeasureClick?.(printedMeasureNumber(info.measure));
+		onMeasureClick?.(printedMeasureNumber(info.measure), info.measure.index);
 	}
 
 	/** Selects `noteId` and reports it like a tap (the host seeks there and,
@@ -758,6 +815,16 @@
 		     engine's `noteBox`/`measureBox` report in; the engine appends its
 		     canvas after this. -->
 		<div class="overlay">
+			{#each bandBoxes as band, i (i)}
+				<div
+					class="bar-band"
+					style:left="{band.x}px"
+					style:top="{band.y}px"
+					style:width="{band.width}px"
+					style:height="{band.height}px"
+					style:background={palette(scoreTheme).accent}
+				></div>
+			{/each}
 			{#if ringBox}
 				<div
 					class="note-ring"
@@ -865,6 +932,14 @@
 		padding: 3px;
 		border: 2px solid;
 		border-radius: 999px;
+	}
+
+	/* The review editor's selected bars: the accent, faint enough to read
+	   the notes through. */
+	.bar-band {
+		position: absolute;
+		border-radius: 4px;
+		opacity: 0.14;
 	}
 
 	/* The playback cursor: a 3px accent pill. */

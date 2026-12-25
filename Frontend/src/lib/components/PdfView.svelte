@@ -55,7 +55,8 @@
 		getReferencePositionMs = () => null,
 		canPlaceCue = () => false,
 		onCueTap = () => {},
-		cueLoader = () => null
+		cueLoader = () => null,
+		pageCount = $bindable(0)
 	}: {
 		pdfUrl: string;
 		zoom?: number;
@@ -108,10 +109,13 @@
 		 * the reference recording, independent of the `showDirectorMarkup`
 		 * toggle and of `canMarkup`. */
 		cueLoader?: () => (() => Promise<MarkupMark[]>) | null;
+		/** How many pages the loaded PDF has (0 until it loads). Bindable so
+		 * a host can pair it with `scrollToPage`: the review page follows the
+		 * editor's selection with them. Read only, from outside. */
+		pageCount?: number;
 	} = $props();
 
 	let container: HTMLDivElement;
-	let pageCount = $state(0);
 	let canvasRefs: HTMLCanvasElement[] = $state([]);
 	let doc = $state.raw<PDFDocumentProxy | null>(null);
 	// `getDocument()` returns this *loading task*, distinct from the
@@ -290,13 +294,16 @@
 		pageSizes = sizes;
 	}
 
-	/** F16: scroll a 1-based page into view within the pane — the editor
-	 * calls this when "Next seam" lands on a failed-OMR-page seam so the
-	 * reference scan for that page is right there beside the empty bars.
-	 * No-op until that page's canvas has mounted. */
+	/** Scroll a 1-based page to the top of the pane: the review page's
+	 * editor calls this so the scan beside the score shows the page of the
+	 * selected bar. Only this view's own scroller moves (`scrollIntoView`
+	 * would also scroll whatever holds it). No-op until that page's canvas
+	 * has mounted. */
 	export function scrollToPage(pageNumber: number): void {
 		const canvas = canvasRefs[pageNumber - 1];
-		if (canvas) canvas.scrollIntoView({ block: 'start', behavior: 'smooth' });
+		if (!canvas || !container) return;
+		const top = canvas.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+		container.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
 	}
 
 	/** For Now Playing lock-screen artwork: a cropped segment of page 1,

@@ -5,7 +5,8 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 // renderer picked the one before it), transpose it, undo, redo, save the
 // working draft, reload and find the edit in the draft, then Discard it.
 // The same round trip for the clef tool (over bars picked on the score, then
-// the whole part) and the key tool.
+// the whole part) and the key tool. Bars mode: select bars on the score,
+// insert and delete, undo, and leave with nothing saved.
 //
 // Needs a piece the test user administers, with a music file and a PDF and
 // no pending draft (so Discard can only ever drop the draft this test made).
@@ -371,6 +372,113 @@ test.describe('review page note editor', () => {
 				});
 			}
 		}
+	});
+
+	test('bars: select, insert after, undo, delete a range, undo, keyboard', async ({ page, request }) => {
+		const token = await authToken(page);
+		const pieceId = await findPiece(request, token);
+		test.skip(!pieceId, 'No piece with music + PDF and no pending draft for the test user.');
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`/piece/${pieceId}/review?e2e`);
+		await waitSettled(page);
+		await enterEditMode(page);
+		const draftBefore = await pendingDraft(request, token, pieceId!);
+
+		await page.getByRole('button', { name: 'Bars', exact: true }).click();
+		await expect(page.getByRole('toolbar', { name: 'Bar tools' })).toBeVisible();
+		const count = await probeCall<number>(page, 'measureCount');
+		const bars = () => probeCall<{ start: number; end: number } | null>(page, 'bars');
+		const measureCount = () => probeCall<number>(page, 'measureCount');
+
+		// A note in one bar and one in the next bar of the same part.
+		const notes = await probeCall<ProbeNote[]>(page, 'notes');
+		const single = (n: ProbeNote) => !n.isRest && !n.isGrace && !n.isChord && !!n.pitch;
+		const nextOf = (a: ProbeNote) =>
+			notes.find((b) => single(b) && b.partId === a.partId && b.measureIndex === a.measureIndex + 1);
+		const first = notes.find((a) => single(a) && nextOf(a))!;
+		expect(first, 'no two neighbouring bars with notes').toBeDefined();
+		const second = nextOf(first)!;
+		const tapBar = async (note: ProbeNote) => {
+			await scrollToNote(page, note.index);
+			await tapNote(page, note.index);
+		};
+		const bar = first.measureIndex;
+
+		// A tap on a note selects its bar, not the note, and bands it.
+		await tapBar(first);
+		expect(await bars()).toEqual({ start: bar, end: bar });
+		expect(await probeCall(page, 'selected')).toBeNull();
+		await expect(page.locator('.bar-band').first()).toBeVisible();
+		await expect(page.getByText(/^Bar \d+$/)).toBeVisible();
+
+		// Insert one bar after it: selected, one more bar, unsaved.
+		await page.getByRole('button', { name: 'Insert after', exact: true }).click();
+		expect(await measureCount()).toBe(count + 1);
+		expect(await bars()).toEqual({ start: bar + 1, end: bar + 1 });
+		await expect(page.getByText('Unsaved changes')).toBeVisible();
+		await page.getByRole('button', { name: /^Undo/ }).click();
+		expect(await measureCount()).toBe(count);
+		await expect(page.getByText('Unsaved changes')).toBeHidden();
+
+		// A second tap makes a range; Delete takes both bars out.
+		await waitSettled(page);
+		await page.keyboard.press('Escape');
+		expect(await bars()).toBeNull();
+		await tapBar(first);
+		await tapBar(second);
+		expect(await bars()).toEqual({ start: bar, end: bar + 1 });
+		await expect(page.getByText(/^Bars \d+ to \d+$/)).toBeVisible();
+		await page.getByRole('button', { name: 'Delete', exact: true }).click();
+		expect(await measureCount()).toBe(count - 2);
+		expect(await bars()).toEqual({ start: bar, end: bar });
+		await page.getByRole('button', { name: /^Undo/ }).click();
+		expect(await measureCount()).toBe(count);
+
+		// The keys: Right moves, Shift+Right stretches, Backspace deletes,
+		// Ctrl+Z puts it back.
+		await page.keyboard.press('ArrowRight');
+		expect(await bars()).toEqual({ start: bar + 1, end: bar + 1 });
+		await page.keyboard.press('Shift+ArrowRight');
+		expect(await bars()).toEqual({ start: bar + 1, end: bar + 2 });
+		await page.keyboard.press('Backspace');
+		expect(await measureCount()).toBe(count - 2);
+		await page.keyboard.press('ControlOrMeta+z');
+		expect(await measureCount()).toBe(count);
+		await expect(page.getByText('Unsaved changes')).toBeHidden();
+		if (SHOTS_DIR) {
+			await waitSettled(page);
+			await page.screenshot({ path: `${SHOTS_DIR}/review-bars-DL.png` });
+		}
+
+		// Back to Notes: the bar selection goes, a tap selects a note again.
+		await page.getByRole('button', { name: 'Notes', exact: true }).click();
+		expect(await bars()).toBeNull();
+		await waitSettled(page);
+		await scrollToNote(page, first.index);
+		expect((await tapNote(page, first.index))?.index).toBe(first.index);
+		// Nothing was saved.
+		expect(await pendingDraft(request, token, pieceId!)).toBe(draftBefore);
+	});
+
+	test('bars at phone width: the bar tools fit', async ({ page, request }) => {
+		const token = await authToken(page);
+		const pieceId = await findPiece(request, token);
+		test.skip(!pieceId, 'No piece with music + PDF and no pending draft for the test user.');
+
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto(`/piece/${pieceId}/review?e2e`);
+		await waitSettled(page);
+		await enterEditMode(page);
+		await page.getByRole('button', { name: 'Bars', exact: true }).click();
+		await scrollToFirstPitched(page);
+		const [target] = await visibleTargets(page);
+		expect(target).toBeDefined();
+		await tapNote(page, target);
+		await expect(page.getByRole('button', { name: 'Insert after', exact: true })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+		if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/review-bars-PL.png` });
 	});
 
 	test('phone width: the toolbar fits and a tap selects', async ({ page, request }) => {

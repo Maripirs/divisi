@@ -730,6 +730,231 @@ describe('EditableScore.deleteMeasure', () => {
 	});
 });
 
+// The review page's bar tools: what a delete must keep, ties across the
+// cut, a range delete, and a pickup's numbering.
+describe('EditableScore bar tools: deleteMeasures and the opening attributes', () => {
+	/** 1 part, 4 bars at divisions 2: bar 0 opens with everything, bar 2
+	 * changes key and time, bar 3 is bare. Bar 1 ties its last note into
+	 * bar 2's first. */
+	const FOUR_BARS = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Music</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <print new-page="yes"><page-layout><page-height>1000</page-height></page-layout></print>
+      <attributes>
+        <divisions>2</divisions>
+        <key><fifths>0</fifths></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef>
+      </attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><type>whole</type></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>8</duration><tie type="start"/><type>whole</type><notations><tied type="start"/></notations></note>
+    </measure>
+    <measure number="3">
+      <print new-page="yes"/>
+      <attributes>
+        <key><fifths>2</fifths></key>
+        <time><beats>3</beats><beat-type>4</beat-type></time>
+      </attributes>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>6</duration><tie type="stop"/><type>half</type><dot/><notations><tied type="stop"/></notations></note>
+    </measure>
+    <measure number="4">
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>6</duration><type>half</type><dot/></note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+	/** A 2-staff part, clefs numbered: deleting its first bar must keep both. */
+	const PIANO = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions><staves>2</staves>
+        <clef number="1"><sign>G</sign><line>2</line></clef>
+        <clef number="2"><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><staff>1</staff></note>
+      <backup><duration>4</duration></backup>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><staff>2</staff></note>
+    </measure>
+    <measure number="2">
+      <attributes><clef number="2"><sign>G</sign><line>2</line></clef></attributes>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><staff>1</staff></note>
+      <backup><duration>4</duration></backup>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><staff>2</staff></note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+	/** A pickup (implicit, number 0) then two full 2/4 bars. */
+	const PICKUP = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Music</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="0" implicit="yes">
+      <attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><type>eighth</type></note>
+    </measure>
+    <measure number="1">
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><type>half</type></note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+	const attrs = (bar: Element) => bar.querySelector(':scope > attributes');
+	const at = (bar: Element, selector: string) => attrs(bar)?.querySelector(selector)?.textContent ?? null;
+
+	it('deleting bar 1 moves its divisions, key, time and clef into the new first bar', () => {
+		const score = new EditableScore(FOUR_BARS);
+		expect(score.deleteMeasure(0)).toBe(true);
+		const first = measures(roundTrip(score))[0];
+		expect(at(first, 'divisions')).toBe('2');
+		expect(at(first, 'key > fifths')).toBe('0');
+		expect(at(first, 'time > beats')).toBe('4');
+		expect(at(first, 'clef > sign')).toBe('G');
+		expect(childTags(attrs(first)!)).toEqual(['divisions', 'key', 'time', 'clef']);
+		// The page layout came along too.
+		expect(first.querySelector(':scope > print > page-layout')).not.toBeNull();
+		// Durations still read at divisions 2: bar 1 (once bar 2) is a whole note.
+		expect(score.measureOnset(2)).toBe(1);
+	});
+
+	it('deleting a bar with a key and time change keeps the change for what follows', () => {
+		const score = new EditableScore(FOUR_BARS);
+		expect(score.deleteMeasure(2)).toBe(true);
+		const bars = measures(roundTrip(score));
+		expect(bars).toHaveLength(3);
+		expect(at(bars[2], 'key > fifths')).toBe('2');
+		expect(at(bars[2], 'time > beats')).toBe('3');
+		// Its page break moved onto the bar after it.
+		expect(bars[2].querySelector(':scope > print')?.getAttribute('new-page')).toBe('yes');
+	});
+
+	it('a range carries the last value its bars set', () => {
+		const score = new EditableScore(FOUR_BARS);
+		// Bars 1..2 carry key 0 then key 2; bar 3 (next) is bare, so it gets
+		// the last value set, key 2.
+		expect(score.deleteMeasures(1, 2)).toBe(true);
+		const bars = measures(roundTrip(score));
+		expect(at(bars[1], 'key > fifths')).toBe('2');
+		expect(attrs(bars[1])!.querySelectorAll('key')).toHaveLength(1);
+	});
+
+	it('keeps each staff its clef on a multi-staff part, numbered', () => {
+		const score = new EditableScore(PIANO);
+		expect(score.deleteMeasure(0)).toBe(true);
+		// Staff 2's own clef change in the (new) first bar wins; staff 1
+		// comes from the deleted bar.
+		expect(score.clefAtMeasure('P1', 1, 0)).toEqual({ sign: 'G', line: 2 });
+		expect(score.clefAtMeasure('P1', 2, 0)).toEqual({ sign: 'G', line: 2 });
+		const first = measures(roundTrip(score))[0];
+		expect(at(first, 'staves')).toBe('2');
+		expect(at(first, 'divisions')).toBe('1');
+		expect(Array.from(attrs(first)!.querySelectorAll('clef')).map((c) => c.getAttribute('number')).sort()).toEqual([
+			'1',
+			'2'
+		]);
+	});
+
+	it('strips a tie start left pointing at a deleted bar, and its orphaned stop', () => {
+		const score = new EditableScore(FOUR_BARS);
+		expect(score.deleteMeasure(1)).toBe(true); // the bar the tie starts in
+		let bars = measures(roundTrip(score));
+		expect(bars[1].querySelector('tie, tied')).toBeNull();
+		expect(bars[1].querySelector('notations')).toBeNull();
+
+		const other = new EditableScore(FOUR_BARS);
+		expect(other.deleteMeasure(2)).toBe(true); // the bar the tie stops in
+		bars = measures(roundTrip(other));
+		expect(bars[1].querySelector('tie, tied')).toBeNull();
+	});
+
+	it('keeps a tie that starts and stops inside one remaining bar', () => {
+		const score = new EditableScore(`<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><tie type="start"/></note>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><tie type="stop"/></note>
+    </measure>
+    <measure number="2"><note><rest/><duration>2</duration></note></measure>
+  </part>
+</score-partwise>`);
+		expect(score.deleteMeasure(1)).toBe(true);
+		expect(measures(roundTrip(score))[0].querySelectorAll('tie')).toHaveLength(2);
+	});
+
+	it('deleteMeasures takes either order, all or nothing, and never empties a part', () => {
+		const score = new EditableScore(FOUR_BARS);
+		expect(score.deleteMeasures(0, 3)).toBe(false); // every bar
+		expect(score.deleteMeasures(2, 4)).toBe(false); // past the end
+		expect(score.deleteMeasures(-1, 0)).toBe(false);
+		expect(measures(roundTrip(score))).toHaveLength(4);
+		expect(score.deleteMeasures(2, 1)).toBe(true);
+		const bars = measures(roundTrip(score));
+		expect(bars.map((b) => b.getAttribute('number'))).toEqual(['1', '2']);
+	});
+
+	it('inserting before bar 1 moves its opening attributes into the new first bar', () => {
+		const score = new EditableScore(FOUR_BARS);
+		expect(score.insertMeasures(-1, 2)).toBe(true);
+		const bars = measures(roundTrip(score));
+		expect(bars).toHaveLength(6);
+		expect(at(bars[0], 'divisions')).toBe('2');
+		expect(at(bars[0], 'clef > sign')).toBe('G');
+		expect(attrs(bars[0])?.parentElement?.firstElementChild?.tagName).toBe('print');
+		expect(attrs(bars[2])).toBeNull();
+		// The new bars' rests are a whole 4/4 bar at divisions 2.
+		expect(bars[0].querySelector('note > duration')?.textContent).toBe('8');
+		expect(bars[1].querySelector('note > duration')?.textContent).toBe('8');
+		// The old first bar starts two whole notes in.
+		expect(score.measureOnset(3)).toBe(2);
+		// Divisions comes before every note in document order.
+		const first = roundTrip(score).querySelector('part > measure > *:not(print)');
+		expect(first?.tagName).toBe('attributes');
+	});
+
+	it('renumbering keeps a pickup at 0', () => {
+		const score = new EditableScore(PICKUP);
+		expect(score.insertMeasures(1, 1)).toBe(true);
+		expect(measures(roundTrip(score)).map((b) => b.getAttribute('number'))).toEqual(['0', '1', '2', '3']);
+		expect(score.deleteMeasure(2)).toBe(true);
+		expect(measures(roundTrip(score)).map((b) => b.getAttribute('number'))).toEqual(['0', '1', '2']);
+		// The pickup itself gone: the first full bar is bar 1 again.
+		expect(score.deleteMeasure(0)).toBe(true);
+		expect(measures(roundTrip(score)).map((b) => b.getAttribute('number'))).toEqual(['1', '2']);
+	});
+
+	it('pageBreaks lists the bars that start a page, and follows a delete', () => {
+		const score = new EditableScore(FOUR_BARS);
+		expect(score.pageBreaks()).toEqual([2]); // bar 0's new-page is page 1 itself
+		expect(score.deleteMeasure(1)).toBe(true);
+		expect(score.pageBreaks()).toEqual([1]);
+		expect(score.deleteMeasure(1)).toBe(true); // the break bar: it moves on
+		expect(score.pageBreaks()).toEqual([1]);
+	});
+
+	it('undo restores a bar delete exactly', () => {
+		const score = new EditableScore(FOUR_BARS);
+		const history = new EditHistory();
+		const before = score.serialize();
+		history.record(before);
+		expect(score.deleteMeasures(0, 1)).toBe(true);
+		const restored = new EditableScore(history.undo(score.serialize())!);
+		expect(restored.serialize()).toBe(before);
+	});
+});
+
 describe('EditableScore.spliceMeasuresFromXml', () => {
 	const INCOMING_ONE_BAR = `<?xml version="1.0"?>
 <score-partwise version="4.0">

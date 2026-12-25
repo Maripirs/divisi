@@ -22,7 +22,15 @@
 	import { matchEditableNotes, stepEditableNote, type NoteMatch } from '$lib/components/score/editableNoteMatch';
 	import { printedMeasureNumber } from '$lib/components/score/engineAdapter';
 	import { BarRange } from '$lib/components/score/barRange.svelte';
-	import { measureIndexForNumber, measureNumberAt } from '$lib/components/score/barRange';
+	import {
+		barSpan,
+		measureIndexForNumber,
+		measureNumberAt,
+		nextBarSelection,
+		stepBarSelection,
+		type BarSelection
+	} from '$lib/components/score/barRange';
+	import { pdfPageForBar } from '$lib/components/score/pdfPageForBar';
 	import { capitalize } from '$lib/notation/voicePartAssignment';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -303,6 +311,7 @@
 		if (editing) {
 			editing = false;
 			selectedIndex = null;
+			barSelection = null;
 			clefRange.cancel();
 			notice = null;
 			return;
@@ -365,7 +374,8 @@
 	});
 
 	function handleNoteClick(_wholeNotes: number, _midiPitch: number | null, noteId: NoteId): void {
-		if (!editing) return;
+		// In Bars mode a tap on a note is a tap on its bar (`handleScoreMeasureClick`).
+		if (!editing || editMode === 'bars') return;
 		// Picking the clef tool's bars: the tap names a bar, the selected
 		// note (whose staff the clef is for) stays.
 		if (clefRange.picking) return;
@@ -379,10 +389,11 @@
 
 	// Outside edit mode a tap fills the AI-edit range. In edit mode it
 	// selects a note, unless the clef tool's "Pick on score" is armed: then
-	// it fills the clef range instead.
-	function handleScoreMeasureClick(measureNumber: number): void {
+	// it fills the clef range instead. In Bars mode it selects bars.
+	function handleScoreMeasureClick(measureNumber: number, measureIndex: number): void {
 		if (!editing) aiRange.tap(measureNumber);
 		else if (clefRange.picking) clefRange.tap(measureNumber);
+		else if (editMode === 'bars') tapBar(measureIndex);
 	}
 
 	let selected = $derived.by(() => {
@@ -467,6 +478,7 @@
 		if (snapshot === undefined) return;
 		editable = new EditableScore(snapshot);
 		if (selectedIndex !== null && !editable.get(selectedIndex)) selectedIndex = null;
+		if (barSelection) barSelection = clampBars(barSelection, editable.measureCount());
 		commit(editable.serialize());
 	}
 
@@ -638,6 +650,168 @@
 		edit((score, index) => score.setKey(index, fifths), m.review_editor_key_refused());
 	}
 
+	// --- Bars mode ---
+	//
+	// The edit bar's Notes | Bars switch: in Bars mode a tap on the score
+	// (on a note or not) selects its bar, a second tap or a Shift+tap
+	// stretches that to a range, and the toolbar inserts empty bars before
+	// or after it or deletes it, in every part. Bar edits go through the
+	// same history as note edits, so undo, Save draft and the unsaved-edits
+	// guard treat them alike. The selection holds the model's 0-based
+	// measure indices (`BarSelection`); only the label prints numbers.
+
+	type EditMode = 'notes' | 'bars';
+	// Most bars one insert adds: a typo of 100 would otherwise lay out a
+	// hundred empty bars per part before anyone could undo it.
+	const MAX_INSERT = 32;
+	let editMode = $state<EditMode>('notes');
+	let barSelection = $state<BarSelection | null>(null);
+	let insertCount = $state<number | string>(1);
+	// Shift held on the last tap on the score (the view reports the bar,
+	// not the event).
+	let tapShift = false;
+
+	let selectedBars = $derived(barSelection ? barSpan(barSelection) : null);
+	let barsLabel = $derived.by(() => {
+		const span = selectedBars;
+		if (!span) return '';
+		return span.start === span.end
+			? m.review_editor_bar_one({ bar: barNumber(span.start) })
+			: m.review_editor_bar_span({ start: barNumber(span.start), end: barNumber(span.end) });
+	});
+
+	function setEditMode(mode: EditMode): void {
+		if (mode === editMode) return;
+		editMode = mode;
+		selectedIndex = null;
+		barSelection = null;
+		clefRange.cancel();
+		notice = null;
+	}
+
+	function tapBar(measureIndex: number): void {
+		// A redraw is pending: the drawn bars are a step behind the model.
+		if (renderTimer !== undefined || !editable) return;
+		barSelection = nextBarSelection(barSelection, measureIndex, tapShift);
+		notice = null;
+	}
+
+	function selectBars(start: number, end: number): void {
+		const count = editable?.measureCount() ?? 0;
+		barSelection = clampBars({ anchor: start, end, extended: start !== end }, count);
+	}
+
+	function clampBars(selection: BarSelection, count: number): BarSelection | null {
+		if (count < 1) return null;
+		const clamp = (i: number) => Math.max(0, Math.min(count - 1, i));
+		const anchor = clamp(selection.anchor);
+		const end = clamp(selection.end);
+		return { anchor, end, extended: selection.extended && anchor !== end };
+	}
+
+	/** One bar edit, through the same history as `edit`. `select` gets the
+	 * bars to select afterwards; a refusal shows `refused` and keeps them. */
+	function editBars(
+		apply: (score: EditableScore) => boolean,
+		refused: string,
+		select: () => [number, number]
+	): void {
+		if (!editable) return;
+		const before = workingXml;
+		const result = apply(editable);
+		const after = editable.serialize();
+		if (!result || after === before) {
+			notice = refused;
+			return;
+		}
+		history.record(before);
+		commit(after);
+		selectBars(...select());
+	}
+
+	function insertBars(where: 'before' | 'after'): void {
+		const span = selectedBars;
+		if (!span) return;
+		const count = Math.max(1, Math.min(MAX_INSERT, Math.floor(Number(insertCount)) || 1));
+		insertCount = count;
+		const first = where === 'before' ? span.start : span.end + 1;
+		editBars(
+			(score) => score.insertMeasures(first - 1, count),
+			m.review_editor_insert_refused(),
+			() => [first, first + count - 1]
+		);
+	}
+
+	function deleteBars(): void {
+		const span = selectedBars;
+		if (!span) return;
+		editBars(
+			(score) => score.deleteMeasures(span.start, span.end),
+			m.review_editor_bars_refused(),
+			() => [span.start, span.start]
+		);
+	}
+
+	function stepBars(direction: 1 | -1, extend: boolean): void {
+		if (!barSelection || !editable) return;
+		barSelection = stepBarSelection(barSelection, direction, extend, editable.measureCount());
+		notice = null;
+	}
+
+	/** Bars mode's keys; `false` for one it leaves to the note editor. */
+	function handleBarsKey(event: KeyboardEvent): boolean {
+		switch (event.key) {
+			case 'ArrowLeft':
+				stepBars(-1, event.shiftKey);
+				return true;
+			case 'ArrowRight':
+				stepBars(1, event.shiftKey);
+				return true;
+			case 'Backspace':
+			case 'Delete':
+				deleteBars();
+				return true;
+			case 'Escape':
+				barSelection = null;
+				notice = null;
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	// --- The PDF follows the selection ---
+	//
+	// The scan beside the score turns to the page of the selected note's bar
+	// (Notes mode) or of the first selected bar (Bars mode), but only when
+	// that is a different page from the last one it turned to: taps within
+	// one page never fight the reader's own scrolling of the PDF.
+
+	let pdfView = $state<ReturnType<typeof PdfView> | undefined>();
+	let pdfPageCount = $state(0);
+	let lastPdfPage: number | null = null;
+
+	let followBar = $derived.by((): number | null => {
+		if (!editing) return null;
+		if (editMode === 'bars') return selectedBars?.start ?? null;
+		return selected?.note.measureIndex ?? null;
+	});
+
+	$effect(() => {
+		const bar = followBar;
+		const pages = pdfPageCount;
+		const view = pdfView;
+		if (bar === null || !view || pages < 1) return;
+		untrack(() => {
+			const score = editable;
+			if (!score) return;
+			const page = pdfPageForBar(bar, score.measureCount(), pages, score.pageBreaks());
+			if (page === null || page === lastPdfPage) return;
+			lastPdfPage = page;
+			view.scrollToPage(page);
+		});
+	});
+
 	/** Desktop shortcuts, only in edit mode and never while typing in a
 	 * field (the AI-edit form, the part pickers). */
 	function handleKeydown(event: KeyboardEvent): void {
@@ -656,7 +830,12 @@
 			redo();
 			return;
 		}
-		if (mod || event.altKey || selectedIndex === null) return;
+		if (mod || event.altKey) return;
+		if (editMode === 'bars') {
+			if (barSelection && handleBarsKey(event)) event.preventDefault();
+			return;
+		}
+		if (selectedIndex === null) return;
 		switch (event.key) {
 			case 'ArrowUp':
 				transpose(event.shiftKey ? 12 : 1);
@@ -760,6 +939,9 @@
 			clefs: (slot: { partId: string; staff: number }) =>
 				Array.from({ length: editable?.measureCount() ?? 0 }, (_, i) => editable?.clefAtMeasure(slot.partId, slot.staff, i) ?? null),
 			keyAt: (index: number) => editable?.keyAt(index) ?? null,
+			measureCount: () => editable?.measureCount() ?? 0,
+			// Bars mode's selection, 0-based and inclusive, or null.
+			bars: () => selectedBars,
 			settled: () => !scoreRendering && renderTimer === undefined && drawnXml === renderXml
 		};
 		(window as unknown as { __divisiReviewProbe?: typeof probe }).__divisiReviewProbe = probe;
@@ -866,7 +1048,7 @@
 		     of a broken half-empty layout. -->
 		{#if data.hasPdf}
 			<div class="pane">
-				<PdfView pdfUrl={data.pdfUrl} pieceId={data.pieceId} canMarkup={false} />
+				<PdfView bind:this={pdfView} bind:pageCount={pdfPageCount} pdfUrl={data.pdfUrl} pieceId={data.pieceId} canMarkup={false} />
 			</div>
 		{/if}
 		<!-- `pane-score`: unlike `PdfView` (which scrolls its own content
@@ -897,6 +1079,24 @@
 					{m.review_editor_toggle()}
 				</button>
 				{#if editing}
+					<div class="segmented" role="group" aria-label={m.review_editor_mode()}>
+						<button
+							type="button"
+							class="text"
+							class:active={editMode === 'notes'}
+							aria-pressed={editMode === 'notes'}
+							title={m.review_editor_mode_notes_title()}
+							onclick={() => setEditMode('notes')}>{m.review_editor_mode_notes()}</button
+						>
+						<button
+							type="button"
+							class="text"
+							class:active={editMode === 'bars'}
+							aria-pressed={editMode === 'bars'}
+							title={m.review_editor_mode_bars_title()}
+							onclick={() => setEditMode('bars')}>{m.review_editor_mode_bars()}</button
+						>
+					</div>
 					<button type="button" class="tool-btn" onclick={undo} disabled={!canUndo} aria-label={m.review_editor_undo()} title={m.review_editor_undo()}>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h11a5 5 0 0 1 0 10h-3" /></svg>
 					</button>
@@ -922,8 +1122,64 @@
 				<p class="edit-notice edit-notice--error" role="alert">{saveError}</p>
 			{/if}
 			{#if editing}
-				<div class="note-tools" role="toolbar" aria-label={m.review_editor_tools()}>
-					{#if selected}
+				<div
+					class="note-tools"
+					role="toolbar"
+					aria-label={editMode === 'bars' ? m.review_editor_bar_tools() : m.review_editor_tools()}
+				>
+					{#if editMode === 'bars'}
+						{#if selectedBars}
+							<div class="note-label">
+								<strong>{barsLabel}</strong>
+							</div>
+							<div class="bar-range phone-row-2">
+								<input
+									type="number"
+									min="1"
+									max={MAX_INSERT}
+									class="bar-input count-input"
+									bind:value={insertCount}
+									aria-label={m.review_editor_insert_count()}
+									title={m.review_editor_insert_count()}
+								/>
+								<button
+									type="button"
+									class="btn btn-compact"
+									onclick={() => insertBars('before')}
+									title={m.review_editor_insert_before_title()}
+								>
+									{m.review_editor_insert_before()}
+								</button>
+								<button
+									type="button"
+									class="btn btn-compact"
+									onclick={() => insertBars('after')}
+									title={m.review_editor_insert_after_title()}
+								>
+									{m.review_editor_insert_after()}
+								</button>
+							</div>
+							<button
+								type="button"
+								class="btn btn-compact delete-bars"
+								onclick={deleteBars}
+								title={m.review_editor_delete_bars_title()}
+							>
+								{m.review_editor_delete_bars()}
+							</button>
+							<button
+								type="button"
+								class="tool-btn"
+								onclick={() => (barSelection = null)}
+								aria-label={m.review_editor_clear_selection()}
+								title={m.review_editor_clear_selection()}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+							</button>
+						{:else}
+							<p class="hint">{m.review_editor_bars_hint()}</p>
+						{/if}
+					{:else if selected}
 						{@const note = selected.note}
 						{@const duration = selected.duration}
 						<div class="note-label" class:note-mode={!staffOpen} title={m.review_editor_selected({ part: selected.partName, bar: selected.bar })}>
@@ -1159,7 +1415,9 @@
 					<p class="edit-notice" role="status">{notice}</p>
 				{/if}
 			{/if}
-			<div class="pane-score-scroll" bind:this={scoreScroller}>
+			<!-- Capture: runs before the score view's own click listener, so
+			     a Bars mode tap knows whether Shift was held. -->
+			<div class="pane-score-scroll" bind:this={scoreScroller} onclickcapture={(e) => (tapShift = e.shiftKey)}>
 				<EngineScoreView
 					bind:this={scoreView}
 					xml={renderXml}
@@ -1171,6 +1429,7 @@
 					onScore={handleScore}
 					practiceNoteIds={editHighlight}
 					practiceMarker="ring"
+					barBand={editing && editMode === 'bars' ? selectedBars : null}
 					bind:rendering={scoreRendering}
 					bind:zoom={scoreZoom}
 				/>
@@ -1935,6 +2194,14 @@
 		padding: 0 0.4rem;
 	}
 
+	.count-input {
+		width: 3.25rem;
+	}
+
+	.delete-bars {
+		color: var(--danger);
+	}
+
 	.pick-btn svg {
 		width: 16px;
 		height: 16px;
@@ -1990,6 +2257,30 @@
 
 		.staff-hint:not(.picking) {
 			display: none;
+		}
+
+		/* The edit bar (toggle, Notes | Bars, undo, redo, Save draft) on one
+		   row, so the short score pane keeps its height. */
+		.edit-bar {
+			gap: 0.25rem;
+			padding: 0.5rem 0.4rem;
+		}
+
+		.edit-bar .tab {
+			padding: 0.3rem 0.5rem;
+			font-size: 0.75rem;
+		}
+
+		.edit-bar .segmented button.text {
+			padding: 0 0.3rem;
+		}
+
+		.edit-bar .tool-btn {
+			min-width: 1.9rem;
+		}
+
+		.save-form .btn-compact {
+			padding: 0 0.55rem;
 		}
 	}
 

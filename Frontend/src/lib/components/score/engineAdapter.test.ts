@@ -12,7 +12,8 @@ import {
 	staffInkMap,
 	stepAcrossStaves,
 	stepInVoice,
-	systemStaffExtent
+	systemStaffExtent,
+	barBandRects
 } from './engineAdapter';
 
 /** A two-part score: a one-eighth pickup (numbered 0, a measure rest in
@@ -184,6 +185,35 @@ describe('systemStaffExtent', () => {
 
 	it('is null for a measure in no system', () => {
 		expect(systemStaffExtent(layout, 7)).toBeNull();
+	});
+});
+
+describe('barBandRects', () => {
+	const region = (x: number) => ({ x, y: 0, width: 50, height: 40 });
+	// Two staves; measures 0-1 on the first line, 2-3 on the second.
+	const layout = {
+		staffSpacePx: 10,
+		systems: [
+			{ measureIndices: [0, 1], topY: 100, staffIndex: 0, spacingScale: 1 },
+			{ measureIndices: [0, 1], topY: 200, staffIndex: 1, spacingScale: 1 },
+			{ measureIndices: [2, 3], topY: 400, staffIndex: 0, spacingScale: 1 },
+			{ measureIndices: [2, 3], topY: 500, staffIndex: 1, spacingScale: 1 }
+		],
+		measures: [0, 1, 2, 3].flatMap((index) =>
+			[0, 1].map((staffIndex) => ({ index, staffIndex, region: region((index % 2) * 50 + 20) }))
+		)
+	} as unknown as Parameters<typeof barBandRects>[0];
+
+	it('one band per line, across every staff, either order', () => {
+		expect(barBandRects(layout, 0, 0)).toEqual([{ x: 20, y: 90, width: 50, height: 160 }]);
+		expect(barBandRects(layout, 3, 1)).toEqual([
+			{ x: 70, y: 90, width: 50, height: 160 },
+			{ x: 20, y: 390, width: 100, height: 160 }
+		]);
+	});
+
+	it('is empty for a range with nothing laid out', () => {
+		expect(barBandRects(layout, 7, 9)).toEqual([]);
 	});
 });
 

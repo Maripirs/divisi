@@ -154,8 +154,38 @@ instead of OSMD. Correction only; OMR (scan to score) and the old
       on a treble staff); since engine 47fefdc a pitch is sounding pitch
       on every clef and treble 8vb's lines are E3 to F4, so the Lacrymosa
       tenor's opening D4 sits on the fourth line.
-- [ ] 4. Bar tools: insert/delete bars (`insertMeasures`, `deleteMeasure`),
-      a measures mode for range selection, side-by-side polish with the PDF.
+- [x] 4. Bar tools: a Notes | Bars switch in the edit bar. In Bars mode a
+      tap (on a note or not) selects its bar, a second tap or Shift+tap
+      makes a range (`nextBarSelection` in `components/score/barRange.ts`,
+      0-based model indices; only the label prints numbers), drawn as a
+      faint accent band over every staff (`barBand` prop on
+      `EngineScoreView`, built by `barBandRects` in `engineAdapter.ts`,
+      scrolled into view when off screen). Toolbar: Insert before / after
+      (how many, default 1, at most 32), Delete, deselect; keys Left/Right,
+      Shift+Left/Right, Backspace/Delete, Esc. Same history as note edits,
+      so undo, Save draft and the leave guard work unchanged. The PDF pane
+      turns to the selected bar's page (note or first bar), only when that
+      page differs from the last one it turned to
+      (`components/score/pdfPageForBar.ts`: `<print new-page>` breaks when
+      they make as many pages as the PDF, else the bar's share of the
+      piece; `PdfView` gained a bindable `pageCount` and `scrollToPage`
+      moves only its own scroller). Fixed in the model:
+      `deleteMeasures(start, end)` (all or nothing, never empties a part;
+      `deleteMeasure` delegates) carries what the removed bars set
+      (divisions, key, time, clefs per staff, ...) into the next bar unless
+      it opens with its own, moves page/system breaks along, and strips tie
+      halves left dangling; `insertMeasures(-1, n)` moves the old first
+      bar's opening `<attributes>` and `<print>` into the new first bar;
+      renumbering keeps a pickup (`implicit="yes"` first bar) at 0. The edit
+      bar is compacted at phone width so the switch fits on one row. e2e:
+      Bars round trip and a phone check in `e2e/review-editor.spec.ts`,
+      run locally (6/6 on a warm dev server; the first run after starting
+      the dev server can fail a save test while Vite reloads for new deps,
+      which also leaves a local draft behind).
+      Open: renumbering still starts at 1 for a score whose first bar is
+      not 1 (an excerpt from bar 37); mid-piece `implicit` bars count as
+      bars; slurs and other spanners across a deleted bar are not cleaned
+      up.
 
 ### Practice modes [ ]
 

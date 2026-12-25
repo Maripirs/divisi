@@ -17,7 +17,7 @@
  * `<note><accidental>`), key/clef changes (rewrite
  * `<attributes><key>`/`<clef>`, one measure or a whole bar range via
  * `setClefRange`), and measure-level edits
- * (`insertMeasures`/`deleteMeasure`/`spliceMeasuresFromXml`, the structural
+ * (`insertMeasures`/`deleteMeasures`/`spliceMeasuresFromXml`, the structural
  * add/remove of `<measure>`s). All are in-place DOM mutations on the same
  * `doc` with a `reindex()` afterward, no second model.
  *
@@ -463,10 +463,15 @@ export class EditableScore {
 	 * every part immediately after the 0-based `afterMeasureIndex`: pass
 	 * `-1` to insert before the first measure. Each new bar's rest length is
 	 * the prevailing `<divisions>` × `<time>` at that point in the part;
-	 * `<measure number>` is re-sequenced 1..N across every part afterward.
-	 * These are real `<measure>`s the user then overwrites (F16 uses them to
-	 * open room at a failed-OMR-page seam): nothing marker-ish in the saved
-	 * MusicXML.
+	 * `<measure number>` is re-sequenced across every part afterward (see
+	 * `renumberMeasures`). These are real `<measure>`s the user then
+	 * overwrites (F16 uses them to open room at a failed-OMR-page seam):
+	 * nothing marker-ish in the saved MusicXML.
+	 *
+	 * Inserting before the first bar moves that bar's opening `<attributes>`
+	 * (divisions, key, time, clefs) and its `<print>` into the new first bar,
+	 * so the score still opens with them: left behind, the new bars would
+	 * come before `<divisions>` is ever declared.
 	 *
 	 * Returns `false` without mutating on `count < 1` or an
 	 * `afterMeasureIndex` outside `[-1, maxMeasures - 1]`. */
@@ -486,32 +491,62 @@ export class EditableScore {
 			const meter = this.prevailingMeterAt(part, refIndex);
 			const staffCount = this.stavesCount(part);
 			let anchor: Element | null = refIndex >= 0 ? measures[refIndex] : null;
+			let first: Element | null = null;
 			for (let i = 0; i < count; i++) {
 				const measure = this.buildEmptyMeasure(meter, staffCount);
 				if (anchor) anchor.after(measure);
 				else part.insertBefore(measure, measures[0] ?? null);
 				anchor = measure;
+				first ??= measure;
 			}
+			if (refIndex < 0 && first && measures[0]) this.moveOpening(measures[0], first);
 		}
 		this.renumberMeasures();
 		this.reindex();
 		return true;
 	}
 
-	/** Remove the 0-based `measureIndex` measure from every part, then
-	 * re-sequence `<measure number>`. Returns `false` without mutating when
-	 * `measureIndex` is out of range for any part, or the delete would
-	 * leave a part with no measures at all. */
+	/** Remove the 0-based `measureIndex` measure from every part: one bar of
+	 * `deleteMeasures`, which says what is kept. */
 	deleteMeasure(measureIndex: number): boolean {
-		if (!Number.isInteger(measureIndex) || measureIndex < 0) return false;
+		return this.deleteMeasures(measureIndex, measureIndex);
+	}
+
+	/** Remove the 0-based measures `startMeasureIndex..endMeasureIndex`
+	 * (inclusive, either order) from every part, then re-sequence `<measure
+	 * number>`. All or nothing: returns `false` without mutating when the
+	 * range is out of range for any part, or would leave a part with no
+	 * measures at all.
+	 *
+	 * What the removed bars set still holds after them: every `<attributes>`
+	 * child they declared (divisions, key, time, clefs per staff, ...) that
+	 * the bar after the range does not open with itself is merged into that
+	 * bar's opening `<attributes>`, so deleting bar 1 keeps the part's
+	 * divisions and clefs, and deleting a bar with a key change keeps the
+	 * new key for the rest of the piece. Page and system breaks
+	 * (`<print new-page|new-system>`) move along the same way. Ties that ran
+	 * into or out of the removed bars lose their dangling half (the `start`
+	 * in the bar before, the `stop` in the bar after). */
+	deleteMeasures(startMeasureIndex: number, endMeasureIndex: number): boolean {
+		if (!Number.isInteger(startMeasureIndex) || !Number.isInteger(endMeasureIndex)) return false;
+		const start = Math.min(startMeasureIndex, endMeasureIndex);
+		const end = Math.max(startMeasureIndex, endMeasureIndex);
+		if (start < 0) return false;
 		const parts = Array.from(this.doc.querySelectorAll('score-partwise > part'));
 		if (parts.length === 0) return false;
 		for (const part of parts) {
 			const count = part.querySelectorAll(':scope > measure').length;
-			if (measureIndex >= count || count <= 1) return false;
+			if (end >= count || count - (end - start + 1) < 1) return false;
 		}
 		for (const part of parts) {
-			Array.from(part.querySelectorAll(':scope > measure'))[measureIndex]?.remove();
+			const measures = Array.from(part.querySelectorAll(':scope > measure'));
+			const removed = measures.slice(start, end + 1);
+			const before = measures[start - 1] ?? null;
+			const after = measures[end + 1] ?? null;
+			if (after) this.carryForward(part, removed, after);
+			for (const measure of removed) measure.remove();
+			if (before) this.dropDanglingTies(before, 'start');
+			if (after) this.dropDanglingTies(after, 'stop');
 		}
 		this.renumberMeasures();
 		this.reindex();
@@ -1085,6 +1120,20 @@ export class EditableScore {
 		return Math.max(...parts.map((p) => p.querySelectorAll(':scope > measure').length));
 	}
 
+	/** The 0-based measure indices whose `<print new-page="yes">` starts a
+	 * new page, read from the first part (where layout software writes
+	 * them). What the review page's PDF pane follows the selection by, when
+	 * they agree with the PDF's page count (`pdfPageForBar`). */
+	pageBreaks(): number[] {
+		const part = this.doc.querySelector('score-partwise > part');
+		if (!part) return [];
+		const breaks: number[] = [];
+		Array.from(part.querySelectorAll(':scope > measure')).forEach((measure, index) => {
+			if (index > 0 && measure.querySelector(':scope > print[new-page="yes"]')) breaks.push(index);
+		});
+		return breaks;
+	}
+
 	/** The display name of a part (`<score-part><part-name>`), or `''` if none : 
 	 * for the editor's labels, since a clef edit is per part + staff. */
 	partName(partId: string): string {
@@ -1312,8 +1361,12 @@ export class EditableScore {
 	 * usual case for measure 0, with its divisions/key/time/clef) is mutated in
 	 * place: no second `<attributes>` is ever added. */
 	private findOrCreateAttributes(measure: Element): Element {
-		const existing = measure.querySelector(':scope > attributes');
-		if (existing) return existing;
+		return measure.querySelector(':scope > attributes') ?? this.createOpeningAttributes(measure);
+	}
+
+	/** A new, empty `<attributes>` at the start of `measure`, placed as
+	 * `findOrCreateAttributes` places one. */
+	private createOpeningAttributes(measure: Element): Element {
 		const attributes = this.doc.createElement('attributes');
 		let anchor: Element | null = null;
 		for (const child of Array.from(measure.children)) {
@@ -1441,13 +1494,186 @@ export class EditableScore {
 		return measure;
 	}
 
-	/** Re-sequence `<measure number>` to 1..N in each part after a
-	 * structural edit. Numbers are per-part, but a B16-merged score shares
-	 * the count across parts so they line up. */
+	/** The `<attributes>` children a bar's deletion carries forward, in DTD
+	 * order (`divisions?, key*, time*, staves?, part-symbol?, instruments?,
+	 * clef*, staff-details*, transpose*`). Display-only children
+	 * (`measure-style`, `directive`, ...) are left to go with their bar. */
+	private static readonly CARRIED_ATTRIBUTES = [
+		'divisions',
+		'key',
+		'time',
+		'staves',
+		'part-symbol',
+		'instruments',
+		'clef',
+		'staff-details',
+		'transpose'
+	];
+
+	/** What an `<attributes>` child sets, as a key two children share only
+	 * when the later one overrides the earlier: the tag plus its `number`
+	 * (the staff, for a clef: numbered, or by position among the unnumbered
+	 * clefs of its `<attributes>`, the `clefForStaffIn` rule). */
+	private attributeSlot(child: Element): string {
+		const tag = child.tagName;
+		if (tag === 'clef') {
+			const n = child.getAttribute('number');
+			if (n != null && n !== '') return `clef|${Number(n)}`;
+			const parent = child.parentElement;
+			const unnumbered = parent
+				? Array.from(parent.querySelectorAll(':scope > clef')).filter((c) => {
+						const cn = c.getAttribute('number');
+						return cn == null || cn === '';
+					})
+				: [child];
+			return `clef|${unnumbered.indexOf(child) + 1}`;
+		}
+		return `${tag}|${child.getAttribute('number') ?? ''}`;
+	}
+
+	/** The `<attributes>` elements a measure opens with: those before its
+	 * first `<note>`/`<backup>`/`<forward>`. A later one is a mid-bar change. */
+	private openingAttributes(measure: Element): Element[] {
+		const found: Element[] = [];
+		for (const child of Array.from(measure.children)) {
+			const tag = child.tagName;
+			if (tag === 'note' || tag === 'backup' || tag === 'forward') break;
+			if (tag === 'attributes') found.push(child);
+		}
+		return found;
+	}
+
+	/** `insertMeasures(-1, ...)`: move the old first bar's opening `<print>`
+	 * and `<attributes>` to the front of the new first bar, in their order. */
+	private moveOpening(from: Element, to: Element): void {
+		const moving: Element[] = [];
+		for (const child of Array.from(from.children)) {
+			const tag = child.tagName;
+			if (tag === 'note' || tag === 'backup' || tag === 'forward') break;
+			if (tag === 'attributes' || tag === 'print') moving.push(child);
+		}
+		let anchor: Element | null = null;
+		for (const el of moving) {
+			if (anchor) anchor.after(el);
+			else to.insertBefore(el, to.firstChild);
+			anchor = el;
+		}
+	}
+
+	/** Before `removed` (consecutive bars of `part`) go: put whatever they
+	 * set into `next`, the bar after them, unless `next` opens with its own
+	 * value for it. Clefs keep their staff (numbered on a multi-staff part).
+	 * Also moves a page or system break: `next` gets the removed bars'
+	 * `new-page`/`new-system`, and their first `<print>` (page layout and
+	 * all) when it has none of its own. */
+	private carryForward(part: Element, removed: Element[], next: Element): void {
+		const carried = new Map<string, Element>();
+		for (const measure of removed) {
+			for (const attr of Array.from(measure.querySelectorAll(':scope > attributes'))) {
+				for (const child of Array.from(attr.children)) {
+					if (!EditableScore.CARRIED_ATTRIBUTES.includes(child.tagName)) continue;
+					const slot = this.attributeSlot(child);
+					// Re-inserting keeps the map in the order slots were last set.
+					carried.delete(slot);
+					carried.set(slot, child);
+				}
+			}
+		}
+		if (carried.size > 0) {
+			const opening = this.openingAttributes(next);
+			const present = new Set<string>();
+			for (const attr of opening) {
+				for (const child of Array.from(attr.children)) present.add(this.attributeSlot(child));
+			}
+			const missing = [...carried].filter(([slot]) => !present.has(slot));
+			if (missing.length > 0) {
+				const target = opening[0] ?? this.createOpeningAttributes(next);
+				const multiStaff = this.stavesCount(part) > 1;
+				const order = EditableScore.CARRIED_ATTRIBUTES;
+				// DTD order first, then the order they were set in.
+				missing.sort(([, a], [, b]) => order.indexOf(a.tagName) - order.indexOf(b.tagName));
+				for (const [slot, source] of missing) {
+					const copy = source.cloneNode(true) as Element;
+					if (copy.tagName === 'clef' && multiStaff) copy.setAttribute('number', slot.split('|')[1]);
+					this.insertInAttributes(target, copy, order.slice(order.indexOf(copy.tagName) + 1));
+				}
+			}
+		}
+
+		const prints = removed
+			.map((m) => m.querySelector(':scope > print'))
+			.filter((p): p is Element => p !== null);
+		if (prints.length === 0) return;
+		let print = next.querySelector(':scope > print');
+		if (!print) {
+			print = prints[0].cloneNode(true) as Element;
+			next.insertBefore(print, next.firstChild);
+		}
+		for (const flag of ['new-page', 'new-system']) {
+			if (prints.some((p) => p.getAttribute(flag) === 'yes')) print.setAttribute(flag, 'yes');
+		}
+	}
+
+	/** Strips the half of every tie that crossed into deleted bars: in the
+	 * bar before them (`'start'`), a tie start this bar never stops; in the
+	 * bar after (`'stop'`), a tie stop this bar never started. Both the
+	 * `<tie>` (sound) and the `<notations><tied>` (drawing) go. Notes are
+	 * matched by staff and pitch, walked in document order. */
+	private dropDanglingTies(measure: Element, dangling: 'start' | 'stop'): void {
+		const tieTypes = (note: Element): Set<string> => {
+			const types = new Set<string>();
+			for (const el of Array.from(note.querySelectorAll(':scope > tie, :scope > notations > tied'))) {
+				const type = el.getAttribute('type');
+				if (type) types.add(type);
+			}
+			return types;
+		};
+		const keyOf = (note: Element): string | null => {
+			const pitch = pitchOf(note);
+			if (!pitch) return null;
+			return `${text(note.querySelector(':scope > staff')) || '1'}|${toMidi(pitch)}`;
+		};
+		const strip = (note: Element, type: string): void => {
+			for (const el of Array.from(note.querySelectorAll(':scope > tie, :scope > notations > tied'))) {
+				if (el.getAttribute('type') !== type) continue;
+				const parent = el.parentElement;
+				el.remove();
+				if (parent?.tagName === 'notations' && parent.children.length === 0) parent.remove();
+			}
+		};
+
+		const open = new Map<string, Element[]>();
+		for (const note of Array.from(measure.querySelectorAll(':scope > note'))) {
+			const key = keyOf(note);
+			if (!key) continue;
+			const types = tieTypes(note);
+			if (types.has('stop')) {
+				const starts = open.get(key);
+				if (starts?.length) starts.pop();
+				else if (dangling === 'stop') strip(note, 'stop');
+			}
+			if (types.has('start')) {
+				const starts = open.get(key) ?? [];
+				starts.push(note);
+				open.set(key, starts);
+			}
+		}
+		if (dangling === 'start') {
+			for (const starts of open.values()) for (const note of starts) strip(note, 'start');
+		}
+	}
+
+	/** Re-sequence `<measure number>` in each part after a structural edit:
+	 * 1..N, or 0..N-1 when the part opens with a pickup (a first bar marked
+	 * `implicit="yes"`), so the printed numbers the page shows and the user
+	 * types (`printedMeasureNumber`) keep counting from the first full bar.
+	 * Numbers are per-part, but a B16-merged score shares the count across
+	 * parts so they line up. */
 	private renumberMeasures(): void {
 		for (const part of Array.from(this.doc.querySelectorAll('score-partwise > part'))) {
-			let n = 1;
-			for (const measure of Array.from(part.querySelectorAll(':scope > measure'))) {
+			const measures = Array.from(part.querySelectorAll(':scope > measure'));
+			let n = measures[0]?.getAttribute('implicit') === 'yes' ? 0 : 1;
+			for (const measure of measures) {
 				measure.setAttribute('number', String(n));
 				n++;
 			}

@@ -146,6 +146,40 @@ export function systemStaffExtent(
 	};
 }
 
+/** The bands that mark the measures `start..end` (0-based, inclusive,
+ * either order) as selected, in layout coordinates: one per line of music
+ * the range touches, from the left of its first measure there to the right
+ * of its last, over every staff of that line (`systemStaffExtent`). Top to
+ * bottom. Empty when no measure of the range is laid out. */
+export function barBandRects(
+	layout: Pick<LaidOutScore, 'measures' | 'systems' | 'staffSpacePx'>,
+	start: number,
+	end: number
+): Rect[] {
+	const lo = Math.min(start, end);
+	const hi = Math.max(start, end);
+	// Keyed by the first measure of the line, which every staff of it shares.
+	const bands = new Map<number, { left: number; right: number; top: number; bottom: number }>();
+	for (const measure of layout.measures) {
+		if (measure.index < lo || measure.index > hi) continue;
+		const row = layout.systems.find(
+			(r) => r.staffIndex === measure.staffIndex && r.measureIndices.includes(measure.index)
+		);
+		const extent = row ? systemStaffExtent(layout, measure.index) : null;
+		if (!row || !extent) continue;
+		const { x, width } = measure.region;
+		const band = bands.get(row.measureIndices[0]);
+		if (!band) bands.set(row.measureIndices[0], { left: x, right: x + width, ...extent });
+		else {
+			band.left = Math.min(band.left, x);
+			band.right = Math.max(band.right, x + width);
+		}
+	}
+	return [...bands.values()]
+		.sort((a, b) => a.top - b.top)
+		.map((b) => ({ x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top }));
+}
+
 /** The entry whose box centre is nearest `x` horizontally: given the notes
  * of the clicked measure, the one a click in empty staff space meant (the
  * engine's `hitTest` has no tolerance for a near miss). `null` when `boxes` is empty. */

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { measureIndexForNumber, measureNumberAt, nextBarRange } from './barRange';
+import {
+	barSpan,
+	measureIndexForNumber,
+	measureNumberAt,
+	nextBarRange,
+	nextBarSelection,
+	stepBarSelection
+} from './barRange';
 
 describe('nextBarRange', () => {
 	it('starts a range on the first tap and ends it on the second', () => {
@@ -43,5 +50,46 @@ describe('measure numbers and indices', () => {
 		expect(measureIndexForNumber(measures, 4)).toBe(3);
 		expect(measureIndexForNumber(measures, 99)).toBe(3);
 		expect(measureIndexForNumber([], 3)).toBe(0);
+	});
+});
+
+describe('nextBarSelection (Bars mode)', () => {
+	it('selects one bar, extends on a second tap, starts over on the third', () => {
+		const one = nextBarSelection(null, 4);
+		expect(one).toEqual({ anchor: 4, end: 4, extended: false });
+		const range = nextBarSelection(one, 1);
+		expect(range).toEqual({ anchor: 4, end: 1, extended: true });
+		expect(barSpan(range)).toEqual({ start: 1, end: 4 });
+		expect(nextBarSelection(range, 7)).toEqual({ anchor: 7, end: 7, extended: false });
+	});
+
+	it('a second tap on the same bar keeps it', () => {
+		const one = nextBarSelection(null, 4);
+		expect(nextBarSelection(one, 4)).toBe(one);
+	});
+
+	it('Shift+tap always stretches from the anchor', () => {
+		const range = nextBarSelection(nextBarSelection(null, 4), 6);
+		expect(nextBarSelection(range, 9, true)).toEqual({ anchor: 4, end: 9, extended: true });
+		expect(nextBarSelection(null, 3, true)).toEqual({ anchor: 3, end: 3, extended: false });
+	});
+});
+
+describe('stepBarSelection', () => {
+	it('moves one bar, collapsing a range past its edge, clamped', () => {
+		const one = { anchor: 3, end: 3, extended: false };
+		expect(stepBarSelection(one, 1, false, 10)).toEqual({ anchor: 4, end: 4, extended: false });
+		expect(stepBarSelection({ anchor: 0, end: 0, extended: false }, -1, false, 10).anchor).toBe(0);
+		const range = { anchor: 5, end: 2, extended: true };
+		expect(stepBarSelection(range, -1, false, 10)).toEqual({ anchor: 1, end: 1, extended: false });
+		expect(stepBarSelection(range, 1, false, 10)).toEqual({ anchor: 6, end: 6, extended: false });
+	});
+
+	it('Shift moves the far end from the anchor', () => {
+		const one = { anchor: 3, end: 3, extended: false };
+		const grown = stepBarSelection(one, 1, true, 10);
+		expect(grown).toEqual({ anchor: 3, end: 4, extended: true });
+		expect(stepBarSelection(grown, -1, true, 10)).toEqual({ anchor: 3, end: 3, extended: false });
+		expect(stepBarSelection({ anchor: 9, end: 9, extended: false }, 1, true, 10).end).toBe(9);
 	});
 });

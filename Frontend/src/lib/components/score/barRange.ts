@@ -2,7 +2,9 @@
 // form's "from bar / to bar" and the clef tool's range. Bars here are the
 // numbers printed on the score (what the reader sees, and what the AI edit
 // request sends); `measureIndexForNumber` turns one into the 0-based measure
-// index the editing model counts in.
+// index the editing model counts in. Bars mode's selection (`BarSelection`,
+// further down) is the other way round: it holds 0-based indices, since
+// every bar tool acts on the model, and the page prints numbers for it.
 
 import { printedMeasureNumber } from './engineAdapter';
 
@@ -42,4 +44,54 @@ export function measureIndexForNumber(measures: readonly NumberedMeasure[], n: n
 	const found = measures.findIndex((m) => printedMeasureNumber(m) === n);
 	if (found >= 0) return found;
 	return Math.max(0, Math.min(n - 1, measures.length - 1));
+}
+
+/** The review editor's Bars mode selection, in the model's 0-based measure
+ * indices (not printed numbers): the bar tapped first, the far end (equal
+ * to `anchor` for a single bar), and whether the range was extended (a
+ * finished range: the next plain tap starts over). */
+export interface BarSelection {
+	anchor: number;
+	end: number;
+	extended: boolean;
+}
+
+/** The selection after a tap on bar `tapped` (0-based). The first tap
+ * selects one bar; a second tap on another bar extends to it, either
+ * direction; the tap after that starts over. `extend` (Shift+tap) always
+ * stretches from the anchor. */
+export function nextBarSelection(
+	current: BarSelection | null,
+	tapped: number,
+	extend = false
+): BarSelection {
+	if (current && (extend || (!current.extended && tapped !== current.anchor))) {
+		return { anchor: current.anchor, end: tapped, extended: tapped !== current.anchor };
+	}
+	if (current && !current.extended && tapped === current.anchor) return current;
+	return { anchor: tapped, end: tapped, extended: false };
+}
+
+/** `selection` as an ordered `start..end`, inclusive. */
+export function barSpan(selection: BarSelection): { start: number; end: number } {
+	return { start: Math.min(selection.anchor, selection.end), end: Math.max(selection.anchor, selection.end) };
+}
+
+/** Left/Right in Bars mode: `extend` (Shift) moves the far end, otherwise
+ * the selection collapses to the one bar past its edge in `direction`.
+ * Clamped to `barCount` bars. */
+export function stepBarSelection(
+	selection: BarSelection,
+	direction: 1 | -1,
+	extend: boolean,
+	barCount: number
+): BarSelection {
+	const clamp = (i: number) => Math.max(0, Math.min(barCount - 1, i));
+	if (extend) {
+		const end = clamp(selection.end + direction);
+		return { anchor: selection.anchor, end, extended: end !== selection.anchor };
+	}
+	const { start, end } = barSpan(selection);
+	const bar = clamp((direction < 0 ? start : end) + direction);
+	return { anchor: bar, end: bar, extended: false };
 }
