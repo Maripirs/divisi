@@ -154,7 +154,8 @@ function pitchOf(noteEl: Element): NotePitch | null {
 	return { step, alter: alterText ? Number(alterText) : 0, octave };
 }
 
-function toMidi(pitch: NotePitch): number {
+/** A pitch's MIDI key (C4 = 60). */
+export function toMidi(pitch: NotePitch): number {
 	return (pitch.octave + 1) * 12 + STEP_SEMITONE[pitch.step] + pitch.alter;
 }
 
@@ -471,7 +472,12 @@ export class EditableScore {
 	 * Inserting before the first bar moves that bar's opening `<attributes>`
 	 * (divisions, key, time, clefs) and its `<print>` into the new first bar,
 	 * so the score still opens with them: left behind, the new bars would
-	 * come before `<divisions>` is ever declared.
+	 * come before `<divisions>` is ever declared. A pickup there
+	 * (`implicit="yes"`) stops being one: the bars go where they were asked
+	 * for, the old pickup becomes an ordinary (short) bar, and numbering
+	 * starts at 1 with the first new bar. Left marked, it would be an
+	 * uncounted bar in second place, and keeping it first instead would put
+	 * the new bars somewhere other than where the user asked.
 	 *
 	 * Returns `false` without mutating on `count < 1` or an
 	 * `afterMeasureIndex` outside `[-1, maxMeasures - 1]`. */
@@ -499,7 +505,10 @@ export class EditableScore {
 				anchor = measure;
 				first ??= measure;
 			}
-			if (refIndex < 0 && first && measures[0]) this.moveOpening(measures[0], first);
+			if (refIndex < 0 && first && measures[0]) {
+				this.moveOpening(measures[0], first);
+				measures[0].removeAttribute('implicit');
+			}
 		}
 		this.renumberMeasures();
 		this.reindex();
@@ -524,7 +533,10 @@ export class EditableScore {
 	 * bar's opening `<attributes>`, so deleting bar 1 keeps the part's
 	 * divisions and clefs, and deleting a bar with a key change keeps the
 	 * new key for the rest of the piece. Page and system breaks
-	 * (`<print new-page|new-system>`) move along the same way. Ties that ran
+	 * (`<print new-page|new-system>`) and the last tempo the bars set move
+	 * along the same way. Deleting the final bars moves the score's closing
+	 * barline (a final double bar, a backward repeat) onto the new last bar
+	 * when that has no right barline of its own. Ties that ran
 	 * into or out of the removed bars lose their dangling half (the `start`
 	 * in the bar before, the `stop` in the bar after). */
 	deleteMeasures(startMeasureIndex: number, endMeasureIndex: number): boolean {
@@ -544,6 +556,7 @@ export class EditableScore {
 			const before = measures[start - 1] ?? null;
 			const after = measures[end + 1] ?? null;
 			if (after) this.carryForward(part, removed, after);
+			else if (before) this.moveClosingBarline(removed[removed.length - 1], before);
 			for (const measure of removed) measure.remove();
 			if (before) this.dropDanglingTies(before, 'start');
 			if (after) this.dropDanglingTies(after, 'stop');
@@ -1565,8 +1578,12 @@ export class EditableScore {
 	 * value for it. Clefs keep their staff (numbered on a multi-staff part).
 	 * Also moves a page or system break: `next` gets the removed bars'
 	 * `new-page`/`new-system`, and their first `<print>` (page layout and
-	 * all) when it has none of its own. */
+	 * all) when it has none of its own. And the tempo: the last `<sound
+	 * tempo>` the removed bars set (in a `<direction>` or bare) goes to the
+	 * start of `next` unless `next` sets its own there. Only the tempo
+	 * moves: dynamics, words and every other direction stay with their bar. */
 	private carryForward(part: Element, removed: Element[], next: Element): void {
+		this.carryTempo(removed, next);
 		const carried = new Map<string, Element>();
 		for (const measure of removed) {
 			for (const attr of Array.from(measure.querySelectorAll(':scope > attributes'))) {
@@ -1614,11 +1631,60 @@ export class EditableScore {
 		}
 	}
 
+	/** `carryForward`'s tempo half. The carried tempo is written as a
+	 * `<direction>` (what the app's parser and most readers look for) after
+	 * `next`'s opening `<print>`/`<attributes>`, keeping a `<metronome>` mark
+	 * that came with it and otherwise an empty `<words/>`, since a direction
+	 * needs a direction-type. */
+	private carryTempo(removed: Element[], next: Element): void {
+		let tempo: string | null = null;
+		let metronome: Element | null = null;
+		for (const measure of removed) {
+			for (const sound of Array.from(
+				measure.querySelectorAll(':scope > sound[tempo], :scope > direction > sound[tempo]')
+			)) {
+				tempo = sound.getAttribute('tempo');
+				const direction = sound.parentElement?.tagName === 'direction' ? sound.parentElement : null;
+				metronome = direction?.querySelector(':scope > direction-type > metronome') ?? null;
+			}
+		}
+		if (!tempo) return;
+		let anchor: Element | null = null;
+		for (const child of Array.from(next.children)) {
+			const tag = child.tagName;
+			if (tag === 'note' || tag === 'backup' || tag === 'forward') break;
+			if (tag === 'sound' ? child.hasAttribute('tempo') : child.querySelector(':scope > sound[tempo]')) return;
+			if (tag === 'print' || tag === 'attributes') anchor = child;
+		}
+		const direction = this.doc.createElement('direction');
+		direction.setAttribute('placement', 'above');
+		const type = this.doc.createElement('direction-type');
+		type.appendChild(metronome ? (metronome.cloneNode(true) as Element) : this.doc.createElement('words'));
+		direction.appendChild(type);
+		const sound = this.doc.createElement('sound');
+		sound.setAttribute('tempo', tempo);
+		direction.appendChild(sound);
+		if (anchor) anchor.after(direction);
+		else next.insertBefore(direction, next.firstChild);
+	}
+
+	/** Deleting the final bars: the last removed bar's right barline (a final
+	 * double bar, a backward repeat) moves onto `last`, the new final bar,
+	 * unless `last` has a right barline of its own. */
+	private moveClosingBarline(removedLast: Element, last: Element): void {
+		// A barline with no `location` is a right one (the MusicXML default).
+		const right = ':scope > barline[location="right"], :scope > barline:not([location])';
+		const closing = removedLast.querySelector(right);
+		if (!closing || last.querySelector(right)) return;
+		last.appendChild(closing);
+	}
+
 	/** Strips the half of every tie that crossed into deleted bars: in the
 	 * bar before them (`'start'`), a tie start this bar never stops; in the
 	 * bar after (`'stop'`), a tie stop this bar never started. Both the
 	 * `<tie>` (sound) and the `<notations><tied>` (drawing) go. Notes are
-	 * matched by staff and pitch, walked in document order. */
+	 * matched by staff, voice and pitch, walked in document order, so two
+	 * voices holding the same pitch on one staff keep their own ties. */
 	private dropDanglingTies(measure: Element, dangling: 'start' | 'stop'): void {
 		const tieTypes = (note: Element): Set<string> => {
 			const types = new Set<string>();
@@ -1631,7 +1697,9 @@ export class EditableScore {
 		const keyOf = (note: Element): string | null => {
 			const pitch = pitchOf(note);
 			if (!pitch) return null;
-			return `${text(note.querySelector(':scope > staff')) || '1'}|${toMidi(pitch)}`;
+			const staff = text(note.querySelector(':scope > staff')) || '1';
+			const voice = text(note.querySelector(':scope > voice')) || '1';
+			return `${staff}|${voice}|${toMidi(pitch)}`;
 		};
 		const strip = (note: Element, type: string): void => {
 			for (const el of Array.from(note.querySelectorAll(':scope > tie, :scope > notations > tied'))) {

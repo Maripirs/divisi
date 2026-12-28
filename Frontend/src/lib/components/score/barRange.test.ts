@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+	barSelectionFor,
 	barSpan,
+	clampBarSelection,
 	measureIndexForNumber,
 	measureNumberAt,
 	nextBarRange,
@@ -91,5 +93,26 @@ describe('stepBarSelection', () => {
 		expect(grown).toEqual({ anchor: 3, end: 4, extended: true });
 		expect(stepBarSelection(grown, -1, true, 10)).toEqual({ anchor: 3, end: 3, extended: false });
 		expect(stepBarSelection({ anchor: 9, end: 9, extended: false }, 1, true, 10).end).toBe(9);
+	});
+});
+
+describe('clampBarSelection', () => {
+	it('keeps both ends inside the score and drops a range that collapsed', () => {
+		expect(clampBarSelection({ anchor: 2, end: 8, extended: true }, 5)).toEqual({ anchor: 2, end: 4, extended: true });
+		expect(clampBarSelection({ anchor: 6, end: 9, extended: true }, 5)).toEqual({ anchor: 4, end: 4, extended: false });
+		expect(clampBarSelection({ anchor: 1, end: 1, extended: false }, 5)).toEqual({ anchor: 1, end: 1, extended: false });
+		expect(clampBarSelection({ anchor: 0, end: 0, extended: false }, 0)).toBeNull();
+	});
+});
+
+describe('barSelectionFor', () => {
+	it('selects what a bar tool left: one bar, or a finished range', () => {
+		expect(barSelectionFor(3, 3, 10)).toEqual({ anchor: 3, end: 3, extended: false });
+		// Inserted bars: a range, so the next plain tap starts over.
+		const inserted = barSelectionFor(3, 5, 10);
+		expect(inserted).toEqual({ anchor: 3, end: 5, extended: true });
+		expect(nextBarSelection(inserted, 7)).toEqual({ anchor: 7, end: 7, extended: false });
+		// The bar after a delete of the last bars is past the end: clamped.
+		expect(barSelectionFor(9, 9, 9)).toEqual({ anchor: 8, end: 8, extended: false });
 	});
 });

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createOnsetIndex, importMusicXml, type Note, type Score } from 'notation-engine';
 import { groupIndexAt, midiPitchForEngineNote } from '$lib/components/score/engineAdapter';
 import type { PitchStep } from './pitchSession';
-import { buildStepSequence, otherStavesSounding, practiceParts, type PracticeStep } from './stepSequence';
+import { buildStepSequence, otherStavesSounding, pitchesSoundingAt, practiceParts, type PracticeStep } from './stepSequence';
 
 function fixture(relative: string): Score {
 	return importMusicXml(readFileSync(new URL(relative, import.meta.url), 'utf8'));
@@ -337,5 +337,55 @@ describe('otherStavesSounding', () => {
 
 	it('is empty when every staff is already the step', () => {
 		expect(otherStavesSounding(LACRYMOSA, index, soprano[0].wholes, null)).toEqual([]);
+	});
+});
+
+describe('pitchesSoundingAt', () => {
+	// Two parts in 2/4 at divisions 2: the upper holds a C5 half note, then
+	// rests; the lower moves E4 quarter, G4 eighth, eighth rest, then a B3
+	// half note.
+	const TWO_PARTS = importMusicXml(`<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+	<part-list>
+		<score-part id="P1"><part-name>S</part-name></score-part>
+		<score-part id="P2"><part-name>A</part-name></score-part>
+	</part-list>
+	<part id="P1">
+		<measure number="1">
+			<attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+			<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>half</type></note>
+		</measure>
+		<measure number="2"><note><rest measure="yes"/><duration>4</duration></note></measure>
+	</part>
+	<part id="P2">
+		<measure number="1">
+			<attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+			<note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><type>quarter</type></note>
+			<note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><type>eighth</type></note>
+			<note><rest/><duration>1</duration><type>eighth</type></note>
+		</measure>
+		<measure number="2">
+			<note><pitch><step>B</step><octave>3</octave></pitch><duration>4</duration><type>half</type></note>
+		</measure>
+	</part>
+</score-partwise>`);
+	const index = createOnsetIndex(TWO_PARTS);
+
+	it('sounds every note whose span covers the moment, held ones included', () => {
+		expect(pitchesSoundingAt(TWO_PARTS, index, 0)).toEqual([64, 72]);
+		// The C5 struck on beat 1 is still held under the G4.
+		expect(pitchesSoundingAt(TWO_PARTS, index, 0.25)).toEqual([67, 72]);
+		// Between onsets: what the last onset struck still sounds.
+		expect(pitchesSoundingAt(TWO_PARTS, index, 0.3)).toEqual([67, 72]);
+	});
+
+	it('rests sound nothing', () => {
+		expect(pitchesSoundingAt(TWO_PARTS, index, 0.375)).toEqual([72]);
+		expect(pitchesSoundingAt(TWO_PARTS, index, 0.5)).toEqual([59]);
+	});
+
+	it('leaves out the skipped staves', () => {
+		expect(pitchesSoundingAt(TWO_PARTS, index, 0, [0])).toEqual([64]);
+		expect(otherStavesSounding(TWO_PARTS, index, 0, [1])).toEqual([72]);
 	});
 });

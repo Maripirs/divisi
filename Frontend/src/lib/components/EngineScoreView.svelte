@@ -12,6 +12,7 @@
 		layoutToContainer,
 		midiPitchForEngineNote,
 		nearestByX,
+		onsetAtPoint,
 		printedMeasureNumber,
 		staffInkMap,
 		stepAcrossStaves,
@@ -54,7 +55,9 @@
 	 *   nearest note in the tapped measure, reported as a whole-note
 	 *   timestamp, MIDI pitch and printed measure number (`Measure.number`).
 	 *   The tapped note itself takes the engine's selection colour
-	 *   (`renderer.setSelection`) until the cursor plays past it.
+	 *   (`renderer.setSelection`) until the cursor plays past it. A host
+	 *   with `onTimeClick` gets a tap that missed the notes as the written
+	 *   time under it instead.
 	 * - Muted staves: `renderer.setStaffColors`, in `highlightedMutedInk`.
 	 * - Annotation markers: DOM buttons over the score, moved on every
 	 *   `layout` event.
@@ -87,7 +90,8 @@
 		onScore,
 		markup,
 		onLayout,
-		barBand = null
+		barBand = null,
+		onTimeClick
 	}: {
 		xml: string;
 		positionWholeNotes: number;
@@ -130,6 +134,13 @@
 		 * band over every staff of them (the review editor's Bars mode).
 		 * `null` for none. */
 		barBand?: { start: number; end: number } | null;
+		/** A tap on no note: the written time under it (`onsetAtPoint`), for
+		 * a host that sounds what plays there (the review editor's chord).
+		 * Given, it changes what a near miss means: only a tap within half
+		 * a staff space of a note still lands on it, instead of on the
+		 * nearest note of the bar. The bar is still reported to
+		 * `onMeasureClick`. Not called in `annotateMode`. */
+		onTimeClick?: (wholeNotes: number) => void;
 	} = $props();
 
 	// Staff space at zoom 1: 10 px, the scale persisted zoom levels were
@@ -153,6 +164,8 @@
 	// Bumped on every engine `layout` event (load, zoom, resize), so the
 	// overlay positions re-derive.
 	let layoutVersion = $state(0);
+	// Bumped per score shown (a load or a theme remount), not per relayout.
+	let scoreVersion = $state(0);
 	// Theme the current view was mounted with: the renderer has no colour
 	// setter, so a theme change remounts (fast: no re-import).
 	let mountedTheme: ResolvedTheme | undefined;
@@ -325,6 +338,7 @@
 		}
 		indexScore(module, view.score);
 		lastCursorSystemTop = undefined;
+		scoreVersion++;
 		layoutVersion++;
 	}
 
@@ -472,33 +486,56 @@
 		}));
 	});
 
-	// The band last brought into view: a new selection scrolls (only when
-	// it is off screen), a relayout of the same one never does.
+	// The band last brought into view, with the score it was laid out on: a
+	// new selection scrolls (only when it is off screen), and so does the
+	// same selection on a newly loaded score (an insert or delete selects
+	// the new bars a redraw before they exist, so the first boxes are the
+	// old layout's), but a relayout of the same score (zoom, resize) never
+	// does.
 	let bandShown: string | null = null;
 
 	$effect(() => {
 		const boxes = bandBoxes;
 		const band = barBand;
-		const key = band ? `${band.start}|${band.end}` : null;
+		const key = band ? `${scoreVersion}|${band.start}|${band.end}` : null;
 		if (key === bandShown || (key && boxes.length === 0)) return;
 		bandShown = key;
-		if (key) untrack(() => revealBand(boxes));
+		// A frame later: a host that restores its scroll position after a
+		// redraw (the review page) does so in a frame of its own, first.
+		if (key) requestAnimationFrame(() => revealBand(boxes));
 	});
 
-	/** Scrolls whatever scrolls the score just enough to show the band's
-	 * first line when it is above the view, else its last when below. */
-	function revealBand(boxes: readonly { y: number; height: number }[]): void {
-		const scroller = outerScroller ?? container;
-		if (!scroller || !container) return;
-		const view = scroller.getBoundingClientRect();
-		const origin = container.getBoundingClientRect().top + container.clientTop - container.scrollTop;
+	/** Scrolls whatever scrolls the score, on each axis (`nearestScrollable`,
+	 * as `jumpToCursor`), just enough to show the band: its first line when
+	 * that is above or left of the view, else its last line's bottom when
+	 * below. */
+	function revealBand(boxes: readonly { x: number; y: number; width: number; height: number }[]): void {
+		if (!container || boxes.length === 0) return;
+		const rect = container.getBoundingClientRect();
+		const originX = rect.left + container.clientLeft - container.scrollLeft;
+		const originY = rect.top + container.clientTop - container.scrollTop;
 		const first = boxes[0];
 		const last = boxes[boxes.length - 1];
-		const firstTop = origin + first.y - view.top;
-		const lastBottom = origin + last.y + last.height - view.top;
-		if (firstTop < 0) scroller.scrollTop += firstTop - 8;
-		else if (lastBottom > scroller.clientHeight) {
-			scroller.scrollTop += Math.min(firstTop, lastBottom - scroller.clientHeight + 8);
+		const MARGIN = 8;
+		const vertical = nearestScrollable(container, 'y');
+		if (vertical) {
+			const view = vertical.getBoundingClientRect();
+			const top = originY + first.y - view.top;
+			const bottom = originY + last.y + last.height - view.top;
+			if (top < 0) vertical.scrollTop += top - MARGIN;
+			else if (bottom > vertical.clientHeight) {
+				vertical.scrollTop += Math.min(top - MARGIN, bottom - vertical.clientHeight + MARGIN);
+			}
+		}
+		const horizontal = nearestScrollable(container, 'x');
+		if (horizontal) {
+			const view = horizontal.getBoundingClientRect();
+			const left = originX + first.x - view.left;
+			const right = originX + first.x + first.width - view.left;
+			if (left < 0) horizontal.scrollLeft += left - MARGIN;
+			else if (right > horizontal.clientWidth) {
+				horizontal.scrollLeft += Math.min(left - MARGIN, right - horizontal.clientWidth + MARGIN);
+			}
 		}
 	}
 
@@ -713,16 +750,23 @@
 		const layoutX = (x - transform.originX) / transform.scale;
 		const layoutY = (y - transform.originY) / transform.scale;
 		let noteId: NoteId | null = module.hitTest(current.layout, layoutX, layoutY)?.noteId ?? null;
+		const timeTaps = !!onTimeClick && !annotateMode;
 		if (!noteId) {
 			const hit = module.hitTestMeasure(current.layout, layoutX, layoutY);
 			const measure =
 				hit &&
 				current.layout.measures.find((lm) => lm.index === hit.measureIndex && lm.staffIndex === hit.staffIndex);
 			const near = measure ? nearestByX(measure.notes.map((n) => ({ id: n.id, box: n.bounds })), layoutX) : null;
-			noteId = near?.id ?? null;
+			const reach = current.layout.staffSpacePx / 2;
+			noteId = near && (!timeTaps || withinReach(near.box, layoutX, layoutY, reach)) ? near.id : null;
 			// A measure with no note to land on still names its bar.
 			const tapped = hit && !noteId ? current.score.staves[hit.staffIndex]?.measures[hit.measureIndex] : undefined;
 			if (tapped && !annotateMode) onMeasureClick?.(printedMeasureNumber(tapped), tapped.index);
+			if (!noteId && timeTaps) {
+				const wholes = onsetAtPoint(current.layout, (id) => noteInfo.get(id)?.onset, layoutX, layoutY);
+				if (wholes !== null) onTimeClick?.(wholes);
+				return;
+			}
 		}
 		if (!noteId) return;
 		const info = noteInfo.get(noteId);
@@ -733,6 +777,10 @@
 		else if (practiceNoteIds) onNoteClick?.(timestamp, midiPitchForEngineNote(info.note), noteId);
 		else selectNote(current, noteId);
 		onMeasureClick?.(printedMeasureNumber(info.measure), info.measure.index);
+	}
+
+	function withinReach(box: { x: number; y: number; width: number; height: number }, x: number, y: number, reach: number): boolean {
+		return x >= box.x - reach && x <= box.x + box.width + reach && y >= box.y - reach && y <= box.y + box.height + reach;
 	}
 
 	/** Selects `noteId` and reports it like a tap (the host seeks there and,

@@ -207,11 +207,27 @@ export function otherStavesSounding(
 	staves: readonly number[] | null
 ): number[] {
 	if (!staves) return [];
-	const wanted = new Set(staves);
+	return pitchesSoundingAt(score, index, wholes, staves);
+}
+
+/**
+ * MIDI pitches sounding at `wholes` on every staff but `skip`: the notes
+ * whose written span covers that moment (struck there or held over from
+ * earlier, `OnsetIndex.notesSoundingAt`), low to high without duplicates.
+ * Rests sound nothing. The review editor sounds this chord for a tap
+ * between notes.
+ */
+export function pitchesSoundingAt(
+	score: StepSequenceSource,
+	index: Pick<OnsetIndex, 'notesSoundingAt'>,
+	wholes: number,
+	skip: readonly number[] = []
+): number[] {
+	const skipped = new Set(skip);
 	const sounding = new Set(index.notesSoundingAt(wholes));
 	const pitches = new Set<number>();
 	for (const [staffIndex, staff] of score.staves.entries()) {
-		if (wanted.has(staffIndex)) continue;
+		if (skipped.has(staffIndex)) continue;
 		for (const measure of staff.measures) {
 			for (const note of measure.notes) {
 				if (!sounding.has(note.id)) continue;

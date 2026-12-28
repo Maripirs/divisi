@@ -158,18 +158,34 @@ export function barBandRects(
 ): Rect[] {
 	const lo = Math.min(start, end);
 	const hi = Math.max(start, end);
-	// Keyed by the first measure of the line, which every staff of it shares.
+	// One pass over the systems: each line of music (keyed by its first
+	// measure, which every staff of it shares) gets its vertical extent once,
+	// and each staff row of it says which of the range's measures it holds.
+	const lines = new Map<number, { top: number; bottom: number }>();
+	const lineOf = new Map<string, number>();
+	const space = layout.staffSpacePx;
+	for (const row of layout.systems) {
+		const key = row.measureIndices[0];
+		if (key === undefined) continue;
+		const line = lines.get(key);
+		if (!line) lines.set(key, { top: row.topY - space, bottom: row.topY + 5 * space });
+		else {
+			line.top = Math.min(line.top, row.topY - space);
+			line.bottom = Math.max(line.bottom, row.topY + 5 * space);
+		}
+		for (const index of row.measureIndices) {
+			if (index >= lo && index <= hi) lineOf.set(`${row.staffIndex}|${index}`, key);
+		}
+	}
 	const bands = new Map<number, { left: number; right: number; top: number; bottom: number }>();
 	for (const measure of layout.measures) {
 		if (measure.index < lo || measure.index > hi) continue;
-		const row = layout.systems.find(
-			(r) => r.staffIndex === measure.staffIndex && r.measureIndices.includes(measure.index)
-		);
-		const extent = row ? systemStaffExtent(layout, measure.index) : null;
-		if (!row || !extent) continue;
+		const key = lineOf.get(`${measure.staffIndex}|${measure.index}`);
+		const line = key === undefined ? undefined : lines.get(key);
+		if (key === undefined || !line) continue;
 		const { x, width } = measure.region;
-		const band = bands.get(row.measureIndices[0]);
-		if (!band) bands.set(row.measureIndices[0], { left: x, right: x + width, ...extent });
+		const band = bands.get(key);
+		if (!band) bands.set(key, { left: x, right: x + width, ...line });
 		else {
 			band.left = Math.min(band.left, x);
 			band.right = Math.max(band.right, x + width);
@@ -178,6 +194,73 @@ export function barBandRects(
 	return [...bands.values()]
 		.sort((a, b) => a.top - b.top)
 		.map((b) => ({ x: b.left, y: b.top, width: b.right - b.left, height: b.bottom - b.top }));
+}
+
+/** How far (in staff spaces) above or below a line of music a tap still
+ * counts as in its column: lyrics and the gap to the next line. */
+const COLUMN_REACH_SPACES = 6;
+
+/** The written time (whole notes) under a tap at layout `x, y` that landed
+ * on no note: the line of music the tap is in (or nearest, within
+ * `COLUMN_REACH_SPACES`), the bar under `x` there (or the nearest one), and
+ * in it the latest onset, on any staff, whose note starts at or just left
+ * of `x`; before every note of the bar, its first onset. So a tap anywhere
+ * in a column of the system, staves, gaps and lyrics alike, names the moment
+ * the review editor sounds as a chord. `onsetOf` gives a note's onset
+ * (`undefined` for one without, a grace note). `null` when the tap is
+ * nowhere near the music or the bar has no onset. */
+export function onsetAtPoint(
+	layout: Pick<LaidOutScore, 'measures' | 'systems' | 'staffSpacePx'>,
+	onsetOf: (noteId: NoteId) => number | undefined,
+	x: number,
+	y: number
+): number | null {
+	const space = layout.staffSpacePx;
+	const lines = new Map<number, { top: number; bottom: number; measures: readonly number[] }>();
+	for (const row of layout.systems) {
+		const key = row.measureIndices[0];
+		if (key === undefined) continue;
+		const line = lines.get(key);
+		if (!line) lines.set(key, { top: row.topY - space, bottom: row.topY + 5 * space, measures: row.measureIndices });
+		else {
+			line.top = Math.min(line.top, row.topY - space);
+			line.bottom = Math.max(line.bottom, row.topY + 5 * space);
+		}
+	}
+	let best: { measures: readonly number[] } | null = null;
+	let bestDistance = COLUMN_REACH_SPACES * space;
+	for (const line of lines.values()) {
+		const distance = y < line.top ? line.top - y : y > line.bottom ? y - line.bottom : 0;
+		if (distance <= bestDistance) {
+			best = line;
+			bestDistance = distance;
+		}
+	}
+	if (!best) return null;
+	const inLine = new Set(best.measures);
+	const candidates = layout.measures.filter((m) => inLine.has(m.index));
+	let barIndex: number | null = null;
+	let barDistance = Infinity;
+	for (const { index, region } of candidates) {
+		const distance = x < region.x ? region.x - x : x > region.x + region.width ? x - region.x - region.width : 0;
+		if (distance < barDistance) {
+			barIndex = index;
+			barDistance = distance;
+		}
+	}
+	let latest = -Infinity;
+	let earliest = Infinity;
+	for (const measure of candidates) {
+		if (measure.index !== barIndex) continue;
+		for (const note of measure.notes) {
+			const wholes = onsetOf(note.id);
+			if (wholes === undefined) continue;
+			earliest = Math.min(earliest, wholes);
+			if (note.bounds.x <= x + space / 2) latest = Math.max(latest, wholes);
+		}
+	}
+	if (Number.isFinite(latest)) return latest;
+	return Number.isFinite(earliest) ? earliest : null;
 }
 
 /** The entry whose box centre is nearest `x` horizontally: given the notes

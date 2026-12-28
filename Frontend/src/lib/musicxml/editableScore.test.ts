@@ -935,6 +935,168 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 		expect(measures(roundTrip(score)).map((b) => b.getAttribute('number'))).toEqual(['1', '2']);
 	});
 
+	it('inserting before a pickup makes it an ordinary bar, numbered from 1', () => {
+		const score = new EditableScore(PICKUP);
+		expect(score.insertMeasures(-1, 2)).toBe(true);
+		const bars = measures(roundTrip(score));
+		expect(bars.map((b) => b.getAttribute('number'))).toEqual(['1', '2', '3', '4', '5']);
+		expect(bars.filter((b) => b.hasAttribute('implicit'))).toHaveLength(0);
+		// The old pickup keeps its notes (still a short bar), now third.
+		expect(bars[2].querySelector('note > pitch > step')?.textContent).toBe('G');
+	});
+
+	it('keeps a tie per voice when two voices hold the same pitch on one staff', () => {
+		const score = new EditableScore(`<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><rest/><duration>2</duration><voice>1</voice></note>
+    </measure>
+    <measure number="2">
+      <note><rest/><duration>2</duration><voice>1</voice></note>
+      <backup><duration>2</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice><tie type="start"/></note>
+    </measure>
+    <measure number="3">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><tie type="start"/></note>
+      <backup><duration>2</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice><tie type="stop"/></note>
+    </measure>
+    <measure number="4">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><tie type="stop"/></note>
+    </measure>
+  </part>
+</score-partwise>`);
+		// Bar 2 goes: voice 2's tie stop in bar 3 is left dangling. Matched by
+		// pitch alone, it would close voice 1's tie start just before it and
+		// survive.
+		expect(score.deleteMeasure(1)).toBe(true);
+		const bars = measures(roundTrip(score));
+		const ties = (n: Element) => Array.from(n.querySelectorAll('tie')).map((t) => t.getAttribute('type'));
+		expect(Array.from(bars[1].querySelectorAll('note')).map(ties)).toEqual([['start'], []]);
+		expect(Array.from(bars[2].querySelectorAll('note')).map(ties)).toEqual([['stop']]);
+	});
+
+	it('deleting the final bars moves the closing barline onto the new last bar', () => {
+		const score = new EditableScore(`<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><rest/><duration>2</duration></note>
+    </measure>
+    <measure number="2"><note><rest/><duration>2</duration></note></measure>
+    <measure number="3">
+      <note><rest/><duration>2</duration></note>
+      <barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline>
+    </measure>
+  </part>
+</score-partwise>`);
+		expect(score.deleteMeasures(1, 2)).toBe(true);
+		const bars = measures(roundTrip(score));
+		expect(bars).toHaveLength(1);
+		const barline = bars[0].querySelector(':scope > barline');
+		expect(barline?.getAttribute('location')).toBe('right');
+		expect(barline?.querySelector('bar-style')?.textContent).toBe('light-heavy');
+		expect(barline?.querySelector('repeat')?.getAttribute('direction')).toBe('backward');
+		expect(childTags(bars[0]).at(-1)).toBe('barline');
+	});
+
+	it('the new last bar keeps its own right barline over the deleted one', () => {
+		const score = new EditableScore(`<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions></attributes>
+      <note><rest/><duration>2</duration></note>
+      <barline><bar-style>light-light</bar-style></barline>
+    </measure>
+    <measure number="2">
+      <note><rest/><duration>2</duration></note>
+      <barline location="right"><bar-style>light-heavy</bar-style></barline>
+    </measure>
+  </part>
+</score-partwise>`);
+		expect(score.deleteMeasure(1)).toBe(true);
+		const barlines = measures(roundTrip(score))[0].querySelectorAll('barline');
+		expect(barlines).toHaveLength(1);
+		expect(barlines[0].querySelector('bar-style')?.textContent).toBe('light-light');
+	});
+
+	describe('tempo across a delete', () => {
+		/** Bar 2 sets a tempo (with a dynamic in its own direction), bar 3 a
+		 * bare-sound tempo, bar 4 nothing, bar 5 its own tempo at its start. */
+		const TEMPI = `<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <direction><direction-type><words>Andante</words></direction-type><sound tempo="80"/></direction>
+      <note><rest/><duration>2</duration></note>
+    </measure>
+    <measure number="2">
+      <direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>100</per-minute></metronome></direction-type><sound tempo="100"/></direction>
+      <direction><direction-type><dynamics><f/></dynamics></direction-type></direction>
+      <note><rest/><duration>2</duration></note>
+    </measure>
+    <measure number="3">
+      <note><rest/><duration>1</duration></note>
+      <sound tempo="112"/>
+      <note><rest/><duration>1</duration></note>
+    </measure>
+    <measure number="4"><note><rest/><duration>2</duration></note></measure>
+    <measure number="5">
+      <direction><direction-type><words>Lento</words></direction-type><sound tempo="60"/></direction>
+      <note><rest/><duration>2</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+		const tempi = (bar: Element) =>
+			Array.from(bar.querySelectorAll(':scope > direction > sound[tempo], :scope > sound[tempo]')).map((t) =>
+				t.getAttribute('tempo')
+			);
+
+		it('carries the last tempo of the deleted bars into the next bar, without the dynamics', () => {
+			const score = new EditableScore(TEMPI);
+			expect(score.deleteMeasures(1, 2)).toBe(true);
+			const bars = measures(roundTrip(score));
+			expect(tempi(bars[1])).toEqual(['112']);
+			// Written as a direction, before the bar's first note.
+			expect(childTags(bars[1])).toEqual(['direction', 'note']);
+			expect(bars[1].querySelector('dynamics')).toBeNull();
+		});
+
+		it('keeps a metronome mark that came with the tempo', () => {
+			const score = new EditableScore(TEMPI);
+			expect(score.deleteMeasure(1)).toBe(true);
+			const bar = measures(roundTrip(score))[1];
+			expect(tempi(bar)).toEqual(['100', '112']);
+			expect(bar.querySelector(':scope > direction > direction-type > metronome > per-minute')?.textContent).toBe('100');
+			// The dynamic stayed with its (deleted) bar.
+			expect(roundTrip(score).querySelector('dynamics')).toBeNull();
+		});
+
+		it('leaves a bar that sets its own tempo at its start alone', () => {
+			const score = new EditableScore(TEMPI);
+			expect(score.deleteMeasures(1, 3)).toBe(true);
+			expect(tempi(measures(roundTrip(score))[1])).toEqual(['60']);
+		});
+
+		it('goes after the next bar\'s opening attributes', () => {
+			// Without bar 2's own tempo, deleting bar 1 carries 80 into it.
+			const score = new EditableScore(TEMPI.replace('<sound tempo="100"/>', ''));
+			expect(score.deleteMeasure(0)).toBe(true);
+			const first = measures(roundTrip(score))[0];
+			expect(childTags(first).slice(0, 2)).toEqual(['attributes', 'direction']);
+			expect(tempi(first)).toEqual(['80']);
+		});
+	});
+
 	it('pageBreaks lists the bars that start a page, and follows a delete', () => {
 		const score = new EditableScore(FOUR_BARS);
 		expect(score.pageBreaks()).toEqual([2]); // bar 0's new-page is page 1 itself

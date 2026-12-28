@@ -186,6 +186,34 @@ instead of OSMD. Correction only; OMR (scan to score) and the old
       not 1 (an excerpt from bar 37); mid-piece `implicit` bars count as
       bars; slurs and other spanners across a deleted bar are not cleaned
       up.
+      Review findings on c671cf1 fixed (2026-12-28): a reload clears the
+      bar selection (a save keeps it, clamped); the PDF's last page is only
+      remembered once `PdfView.scrollToPage` really scrolled (it now returns
+      that, and waits for a bindable `ready`), and is forgotten on leaving
+      edit mode, Notes | Bars, a PDF (re)load and a hand scroll
+      (`onManualScroll`); `dropDanglingTies` matches by staff, voice and
+      pitch; the band reveal is keyed on the loaded score too (an insert or
+      delete reveals against the new layout) and scrolls both axes via
+      `nearestScrollable`; inserting before a pickup drops its `implicit`
+      (the bars go where asked, numbering from 1); deleting the final bars
+      moves the closing right barline onto the new last bar; a delete
+      carries the last `<sound tempo>` into the next bar (as a direction,
+      unless that bar sets its own at its start); `barBandRects` groups by
+      line in one pass; `clampBarSelection` / `barSelectionFor` moved into
+      `barRange.ts`, tested.
+- [x] 5. Audition (2026-12-28): in Notes mode the selected note sounds when
+      a tap or Left/Right selects it and when its pitch changes (up/down,
+      accidental); duration, note-to-rest and undo stay silent. A tap on no
+      note (only one within half a staff space of a head still selects it)
+      sounds every note sounding at that moment in every part, held notes
+      included: `EngineScoreView`'s new `onTimeClick` reports the written
+      time under the tap (`onsetAtPoint` in `engineAdapter.ts`: the line,
+      the bar under x, the latest onset at or left of it), and
+      `pitchesSoundingAt` (`practice/stepSequence.ts`, which
+      `otherStavesSounding` now uses) picks the pitches. Sounded with
+      `MidiPlayer.previewChord`, never moving playback; silent while
+      playing, in Bars mode, and while picking the clef's bars. e2e checks
+      the probe's `auditions` list (headless plays nothing).
 
 ### Practice modes [ ]
 

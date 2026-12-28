@@ -56,7 +56,9 @@
 		canPlaceCue = () => false,
 		onCueTap = () => {},
 		cueLoader = () => null,
-		pageCount = $bindable(0)
+		pageCount = $bindable(0),
+		ready = $bindable(false),
+		onManualScroll
 	}: {
 		pdfUrl: string;
 		zoom?: number;
@@ -113,6 +115,12 @@
 		 * a host can pair it with `scrollToPage`: the review page follows the
 		 * editor's selection with them. Read only, from outside. */
 		pageCount?: number;
+		/** True once the loaded PDF's pages are laid out, so `scrollToPage`
+		 * can move to one; false again while a new PDF loads. Read only. */
+		ready?: boolean;
+		/** The reader scrolled the pages themselves (wheel, touch, a mouse
+		 * drag), as opposed to a `scrollToPage`. */
+		onManualScroll?: () => void;
 	} = $props();
 
 	let container: HTMLDivElement;
@@ -294,16 +302,22 @@
 		pageSizes = sizes;
 	}
 
+	$effect(() => {
+		ready = !loading && !loadError && fitted && pageCount > 0;
+	});
+
 	/** Scroll a 1-based page to the top of the pane: the review page's
 	 * editor calls this so the scan beside the score shows the page of the
 	 * selected bar. Only this view's own scroller moves (`scrollIntoView`
-	 * would also scroll whatever holds it). No-op until that page's canvas
-	 * has mounted. */
-	export function scrollToPage(pageNumber: number): void {
+	 * would also scroll whatever holds it). Returns whether it scrolled:
+	 * `false` (and a no-op) until the pages are laid out (`ready`) and that
+	 * page's canvas has mounted. */
+	export function scrollToPage(pageNumber: number): boolean {
 		const canvas = canvasRefs[pageNumber - 1];
-		if (!canvas || !container) return;
+		if (!canvas || !container || !ready) return false;
 		const top = canvas.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
 		container.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
+		return true;
 	}
 
 	/** For Now Playing lock-screen artwork: a cropped segment of page 1,
@@ -421,6 +435,7 @@
 
 	function handlePanPointerMove(event: PointerEvent): void {
 		if (!panning) return;
+		onManualScroll?.();
 		container.scrollLeft = panOrigin.left - (event.clientX - panOrigin.x);
 		container.scrollTop = panOrigin.top - (event.clientY - panOrigin.y);
 	}
@@ -443,6 +458,8 @@
 		class:panning
 		bind:this={container}
 		onscroll={() => void drawer.draw()}
+		onwheel={() => onManualScroll?.()}
+		ontouchmove={() => onManualScroll?.()}
 		onpointerdown={handlePanPointerDown}
 		onpointermove={handlePanPointerMove}
 		onpointerup={endPan}

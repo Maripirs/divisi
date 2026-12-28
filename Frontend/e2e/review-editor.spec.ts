@@ -6,7 +6,9 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 // working draft, reload and find the edit in the draft, then Discard it.
 // The same round trip for the clef tool (over bars picked on the score, then
 // the whole part) and the key tool. Bars mode: select bars on the score,
-// insert and delete, undo, and leave with nothing saved.
+// insert and delete, undo, and leave with nothing saved. Audition: what the
+// editor asks to sound for a tap, a step and a pitch change (the probe's
+// list, since a headless browser plays nothing).
 //
 // Needs a piece the test user administers, with a music file and a PDF and
 // no pending draft (so Discard can only ever drop the draft this test made).
@@ -458,6 +460,73 @@ test.describe('review page note editor', () => {
 		await scrollToNote(page, first.index);
 		expect((await tapNote(page, first.index))?.index).toBe(first.index);
 		// Nothing was saved.
+		expect(await pendingDraft(request, token, pieceId!)).toBe(draftBefore);
+	});
+
+	test('audition: a selected or changed note sounds, a tap between notes sounds the chord', async ({
+		page,
+		request
+	}) => {
+		const token = await authToken(page);
+		const pieceId = await findPiece(request, token);
+		test.skip(!pieceId, 'No piece with music + PDF and no pending draft for the test user.');
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`/piece/${pieceId}/review?e2e`);
+		await waitSettled(page);
+		await enterEditMode(page);
+		const draftBefore = await pendingDraft(request, token, pieceId!);
+		// Headless Chromium plays nothing: the probe lists what was asked for.
+		const auditions = () => probeCall<number[][]>(page, 'auditions');
+		const last = async () => (await auditions()).at(-1) ?? null;
+
+		// A note in a bar where another part has a note too, so a tap in the
+		// gap between their staves is in the same column.
+		const notes = await probeCall<ProbeNote[]>(page, 'notes');
+		const single = (n: ProbeNote) => !n.isRest && !n.isGrace && !n.isChord && !!n.pitch;
+		const partner = (a: ProbeNote) =>
+			notes.find((b) => single(b) && b.partId !== a.partId && b.measureIndex === a.measureIndex);
+		const target = notes.find((a) => single(a) && partner(a))!;
+		expect(target, 'no bar with notes in two parts').toBeDefined();
+		const pitch = midi(target.pitch)!;
+
+		// A tap selects and sounds the note.
+		await scrollToNote(page, target.index);
+		expect((await tapNote(page, target.index))?.index).toBe(target.index);
+		expect(await last()).toEqual([pitch]);
+
+		// A pitch change sounds the new pitch; undo stays silent.
+		await page.keyboard.press('ArrowUp');
+		expect(await last()).toEqual([pitch + 1]);
+		const heard = (await auditions()).length;
+		await page.keyboard.press('ControlOrMeta+z');
+		expect((await auditions()).length).toBe(heard);
+		await expect(page.getByText('Unsaved changes')).toBeHidden();
+		await waitSettled(page);
+
+		// Stepping to the next note sounds it (unless it is a rest).
+		await page.keyboard.press('ArrowRight');
+		const stepped = await probeCall<ProbeNote | null>(page, 'selected');
+		if (stepped?.pitch && !stepped.isRest) expect(await last()).toEqual([midi(stepped.pitch)]);
+		await page.keyboard.press('ArrowLeft');
+		expect(await last()).toEqual([pitch]);
+
+		// A tap between the two parts' staves, in the target's column: the
+		// chord sounding there, the target's pitch in it; the selection stays.
+		const a = (await probeCall<{ x: number; y: number; width: number; height: number }>(page, 'noteRect', target.index))!;
+		const b = (await probeCall<{ y: number; height: number }>(page, 'noteRect', partner(target)!.index))!;
+		const count = (await auditions()).length;
+		await page.mouse.click(a.x + a.width / 2, (a.y + a.height / 2 + b.y + b.height / 2) / 2);
+		expect((await auditions()).length).toBe(count + 1);
+		expect(await last()).toContain(pitch);
+		expect((await probeCall<ProbeNote | null>(page, 'selected'))?.index).toBe(target.index);
+
+		// Bars mode taps select bars and sound nothing.
+		await page.getByRole('button', { name: 'Bars', exact: true }).click();
+		await tapNote(page, target.index);
+		expect(await probeCall(page, 'bars')).toEqual({ start: target.measureIndex, end: target.measureIndex });
+		expect((await auditions()).length).toBe(count + 1);
+
 		expect(await pendingDraft(request, token, pieceId!)).toBe(draftBefore);
 	});
 

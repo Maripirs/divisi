@@ -17,13 +17,22 @@
 	import { clampZoom, MIN_ZOOM, MAX_ZOOM, ZOOM_STEP } from '$lib/actions/pinchZoom';
 	import { parseMusicXmlFile } from '$lib/musicxml/parser';
 	import { applyPartNameAssignments, type PartNameAssignment } from '$lib/musicxml/partNameRewriter';
-	import { EditableScore, sameClef, type ClefSpec, type DurationType, type NotePitch } from '$lib/musicxml/editableScore';
+	import {
+		EditableScore,
+		sameClef,
+		toMidi,
+		type ClefSpec,
+		type DurationType,
+		type NotePitch
+	} from '$lib/musicxml/editableScore';
 	import { EditHistory } from '$lib/musicxml/editHistory';
 	import { matchEditableNotes, stepEditableNote, type NoteMatch } from '$lib/components/score/editableNoteMatch';
 	import { printedMeasureNumber } from '$lib/components/score/engineAdapter';
 	import { BarRange } from '$lib/components/score/barRange.svelte';
 	import {
+		barSelectionFor,
 		barSpan,
+		clampBarSelection,
 		measureIndexForNumber,
 		measureNumberAt,
 		nextBarSelection,
@@ -31,6 +40,7 @@
 		type BarSelection
 	} from '$lib/components/score/barRange';
 	import { pdfPageForBar } from '$lib/components/score/pdfPageForBar';
+	import { pitchesSoundingAt } from '$lib/practice/stepSequence';
 	import { capitalize } from '$lib/notation/voicePartAssignment';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -288,6 +298,9 @@
 				renderXml = source;
 			}
 			if (selectedIndex !== null && !model?.get(selectedIndex)) selectedIndex = null;
+			// Bars mode holds indices into the old model: a save keeps them
+			// (clamped), anything else starts over like the note selection.
+			if (barSelection) barSelection = keepSelection && model ? clampBarSelection(barSelection, model.measureCount()) : null;
 			rematch();
 		});
 	});
@@ -385,6 +398,41 @@
 		if (index === undefined) return;
 		selectedIndex = index;
 		notice = null;
+		auditionSelected();
+	}
+
+	// --- Audition ---
+	//
+	// Notes mode sounds what the editor touches: the selected note when a tap
+	// or an arrow key selects it and when its pitch changes (up/down, an
+	// accidental), and a tap between notes sounds the chord at that moment
+	// (every part, held notes included: `pitchesSoundingAt`). Through the
+	// playback bar's own player, as the piece page's Step mode does
+	// (`previewChord`, its own channel), so the playback position never
+	// moves. Silent for a rest, a duration or note-to-rest edit, in Bars
+	// mode, while picking the clef's bars, and while the piece is playing
+	// (a preview on top of the music would only muddle it).
+
+	// What the editor asked to sound, newest last (the e2e probe reads it:
+	// headless browsers play nothing).
+	let auditions: number[][] = [];
+
+	function sound(pitches: readonly number[]): void {
+		if (pitches.length === 0 || player?.isPlaying) return;
+		auditions = [...auditions.slice(-19), [...pitches]];
+		player?.previewChord(pitches.map((midiPitch) => ({ midiPitch, volume: 1 })));
+	}
+
+	function auditionSelected(): void {
+		const note = selectedIndex !== null ? editable?.get(selectedIndex) : undefined;
+		if (note?.pitch && !note.isRest) sound([toMidi(note.pitch)]);
+	}
+
+	function handleTimeClick(wholes: number): void {
+		if (!editing || editMode !== 'notes' || clefRange.picking) return;
+		// A redraw is pending: the drawn notes are a step behind the model.
+		if (renderTimer !== undefined || !engineScore || !engineOnsets) return;
+		sound(pitchesSoundingAt(engineScore, engineOnsets, wholes));
 	}
 
 	// Outside edit mode a tap fills the AI-edit range. In edit mode it
@@ -420,18 +468,20 @@
 	}
 
 	/** Applies one edit to the selected note. A refusal (the model returns
-	 * `false`, or nothing changed) leaves history alone and shows `refused`. */
-	function edit(apply: (score: EditableScore, index: number) => boolean | void, refused?: string): void {
-		if (!editable || selectedIndex === null) return;
+	 * `false`, or nothing changed) leaves history alone, shows `refused` and
+	 * returns `false`. */
+	function edit(apply: (score: EditableScore, index: number) => boolean | void, refused?: string): boolean {
+		if (!editable || selectedIndex === null) return false;
 		const before = workingXml;
 		const result = apply(editable, selectedIndex);
 		const after = editable.serialize();
 		if (result === false || after === before) {
 			notice = refused ?? m.review_editor_edit_refused();
-			return;
+			return false;
 		}
 		history.record(before);
 		commit(after);
+		return true;
 	}
 
 	function commit(xml: string): void {
@@ -445,7 +495,7 @@
 
 	function transpose(semitones: number): void {
 		if (selected?.note.isRest) return;
-		edit((score, index) => score.transpose(index, semitones));
+		if (edit((score, index) => score.transpose(index, semitones))) auditionSelected();
 	}
 
 	function toRest(): void {
@@ -454,7 +504,7 @@
 	}
 
 	function setAccidental(alter: number): void {
-		edit((score, index) => score.setAccidental(index, alter));
+		if (edit((score, index) => score.setAccidental(index, alter))) auditionSelected();
 	}
 
 	function setDuration(type: DurationType): void {
@@ -478,7 +528,7 @@
 		if (snapshot === undefined) return;
 		editable = new EditableScore(snapshot);
 		if (selectedIndex !== null && !editable.get(selectedIndex)) selectedIndex = null;
-		if (barSelection) barSelection = clampBars(barSelection, editable.measureCount());
+		if (barSelection) barSelection = clampBarSelection(barSelection, editable.measureCount());
 		commit(editable.serialize());
 	}
 
@@ -496,6 +546,7 @@
 		if (next !== null) {
 			selectedIndex = next;
 			notice = null;
+			auditionSelected();
 		}
 	}
 
@@ -696,19 +747,6 @@
 		notice = null;
 	}
 
-	function selectBars(start: number, end: number): void {
-		const count = editable?.measureCount() ?? 0;
-		barSelection = clampBars({ anchor: start, end, extended: start !== end }, count);
-	}
-
-	function clampBars(selection: BarSelection, count: number): BarSelection | null {
-		if (count < 1) return null;
-		const clamp = (i: number) => Math.max(0, Math.min(count - 1, i));
-		const anchor = clamp(selection.anchor);
-		const end = clamp(selection.end);
-		return { anchor, end, extended: selection.extended && anchor !== end };
-	}
-
 	/** One bar edit, through the same history as `edit`. `select` gets the
 	 * bars to select afterwards; a refusal shows `refused` and keeps them. */
 	function editBars(
@@ -726,7 +764,8 @@
 		}
 		history.record(before);
 		commit(after);
-		selectBars(...select());
+		const [start, end] = select();
+		barSelection = barSelectionFor(start, end, editable.measureCount());
 	}
 
 	function insertBars(where: 'before' | 'after'): void {
@@ -785,11 +824,22 @@
 	// The scan beside the score turns to the page of the selected note's bar
 	// (Notes mode) or of the first selected bar (Bars mode), but only when
 	// that is a different page from the last one it turned to: taps within
-	// one page never fight the reader's own scrolling of the PDF.
+	// one page never fight the reader's own scrolling of the PDF. Forgotten
+	// (so the next selection turns again) when the reader scrolls the PDF
+	// themselves, on leaving edit mode or switching Notes | Bars, and when
+	// the PDF (re)loads; only a turn that happened is remembered.
 
 	let pdfView = $state<ReturnType<typeof PdfView> | undefined>();
 	let pdfPageCount = $state(0);
+	let pdfReady = $state(false);
 	let lastPdfPage: number | null = null;
+
+	$effect(() => {
+		pdfReady;
+		editing;
+		editMode;
+		lastPdfPage = null;
+	});
 
 	let followBar = $derived.by((): number | null => {
 		if (!editing) return null;
@@ -801,14 +851,13 @@
 		const bar = followBar;
 		const pages = pdfPageCount;
 		const view = pdfView;
-		if (bar === null || !view || pages < 1) return;
+		if (bar === null || !view || pages < 1 || !pdfReady) return;
 		untrack(() => {
 			const score = editable;
 			if (!score) return;
 			const page = pdfPageForBar(bar, score.measureCount(), pages, score.pageBreaks());
 			if (page === null || page === lastPdfPage) return;
-			lastPdfPage = page;
-			view.scrollToPage(page);
+			if (view.scrollToPage(page)) lastPdfPage = page;
 		});
 	});
 
@@ -942,6 +991,8 @@
 			measureCount: () => editable?.measureCount() ?? 0,
 			// Bars mode's selection, 0-based and inclusive, or null.
 			bars: () => selectedBars,
+			// What the editor asked to sound (see `sound`), newest last.
+			auditions: () => auditions,
 			settled: () => !scoreRendering && renderTimer === undefined && drawnXml === renderXml
 		};
 		(window as unknown as { __divisiReviewProbe?: typeof probe }).__divisiReviewProbe = probe;
@@ -1048,7 +1099,15 @@
 		     of a broken half-empty layout. -->
 		{#if data.hasPdf}
 			<div class="pane">
-				<PdfView bind:this={pdfView} bind:pageCount={pdfPageCount} pdfUrl={data.pdfUrl} pieceId={data.pieceId} canMarkup={false} />
+				<PdfView
+					bind:this={pdfView}
+					bind:pageCount={pdfPageCount}
+					bind:ready={pdfReady}
+					onManualScroll={() => (lastPdfPage = null)}
+					pdfUrl={data.pdfUrl}
+					pieceId={data.pieceId}
+					canMarkup={false}
+				/>
 			</div>
 		{/if}
 		<!-- `pane-score`: unlike `PdfView` (which scrolls its own content
@@ -1426,6 +1485,7 @@
 					showBadge={false}
 					onMeasureClick={handleScoreMeasureClick}
 					onNoteClick={handleNoteClick}
+					onTimeClick={editing && editMode === 'notes' ? handleTimeClick : undefined}
 					onScore={handleScore}
 					practiceNoteIds={editHighlight}
 					practiceMarker="ring"

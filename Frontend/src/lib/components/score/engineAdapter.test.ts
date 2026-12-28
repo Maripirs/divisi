@@ -13,7 +13,8 @@ import {
 	stepAcrossStaves,
 	stepInVoice,
 	systemStaffExtent,
-	barBandRects
+	barBandRects,
+	onsetAtPoint
 } from './engineAdapter';
 
 /** A two-part score: a one-eighth pickup (numbered 0, a measure rest in
@@ -214,6 +215,54 @@ describe('barBandRects', () => {
 
 	it('is empty for a range with nothing laid out', () => {
 		expect(barBandRects(layout, 7, 9)).toEqual([]);
+	});
+});
+
+describe('onsetAtPoint', () => {
+	// Two staves, two lines: measures 0-1 (x 20-70, 70-120) on the first,
+	// 2-3 on the second. Each bar has notes at its left edge + 10 and + 30
+	// on the upper staff, and one at + 10 on the lower; onsets count in
+	// quarters from the bar's start (a bar is a half note).
+	const note = (measure: number, staff: number, dx: number) => ({
+		id: `m${measure}s${staff}x${dx}`,
+		bounds: { x: (measure % 2) * 50 + 20 + dx, y: 0, width: 6, height: 6 }
+	});
+	const layout = {
+		staffSpacePx: 10,
+		systems: [
+			{ measureIndices: [0, 1], topY: 100, staffIndex: 0, spacingScale: 1 },
+			{ measureIndices: [0, 1], topY: 200, staffIndex: 1, spacingScale: 1 },
+			{ measureIndices: [2, 3], topY: 400, staffIndex: 0, spacingScale: 1 },
+			{ measureIndices: [2, 3], topY: 500, staffIndex: 1, spacingScale: 1 }
+		],
+		measures: [0, 1, 2, 3].flatMap((index) => [
+			{ index, staffIndex: 0, region: { x: (index % 2) * 50 + 20, y: 0, width: 50, height: 40 }, notes: [note(index, 0, 10), note(index, 0, 30)] },
+			{ index, staffIndex: 1, region: { x: (index % 2) * 50 + 20, y: 0, width: 50, height: 40 }, notes: [note(index, 1, 10)] }
+		])
+	} as unknown as Parameters<typeof onsetAtPoint>[0];
+	const onsetOf = (id: string): number | undefined => {
+		const [, measure, , dx] = id.match(/m(\d)s(\d)x(\d+)/)!.map(Number);
+		return measure * 0.5 + (dx === 30 ? 0.25 : 0);
+	};
+
+	it('names the latest onset at or left of the tap, on any staff', () => {
+		// Second line, bar 3, right of its second onset: 1.5 + 0.25.
+		expect(onsetAtPoint(layout, onsetOf, 110, 420)).toBe(1.75);
+		// Between the staves of the first line, bar 0, between its onsets.
+		expect(onsetAtPoint(layout, onsetOf, 40, 160)).toBe(0);
+		// Just short of a note still counts it (half a staff space).
+		expect(onsetAtPoint(layout, onsetOf, 47, 120)).toBe(0.25);
+	});
+
+	it('before every note of the bar, its first onset', () => {
+		expect(onsetAtPoint(layout, onsetOf, 72, 120)).toBe(0.5);
+	});
+
+	it('takes the nearest line and bar, within reach', () => {
+		// Below the first line's lower staff (lyrics), left of the music.
+		expect(onsetAtPoint(layout, onsetOf, 5, 270)).toBe(0);
+		// Far from every line.
+		expect(onsetAtPoint(layout, onsetOf, 40, 900)).toBeNull();
 	});
 });
 

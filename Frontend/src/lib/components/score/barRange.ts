@@ -95,3 +95,21 @@ export function stepBarSelection(
 	const bar = clamp((direction < 0 ? start : end) + direction);
 	return { anchor: bar, end: bar, extended: false };
 }
+
+/** `selection` kept inside a score of `barCount` bars (after an undo or a
+ * reload shrank it): both ends clamped, and no longer `extended` once they
+ * meet. `null` for a score with no bars. */
+export function clampBarSelection(selection: BarSelection, barCount: number): BarSelection | null {
+	if (barCount < 1) return null;
+	const clamp = (i: number) => Math.max(0, Math.min(barCount - 1, i));
+	const anchor = clamp(selection.anchor);
+	const end = clamp(selection.end);
+	return { anchor, end, extended: selection.extended && anchor !== end };
+}
+
+/** The selection a bar tool leaves behind (the bars it inserted, the bar
+ * after a delete): `start..end`, a finished range when it spans more than
+ * one bar, clamped to `barCount`. */
+export function barSelectionFor(start: number, end: number, barCount: number): BarSelection | null {
+	return clampBarSelection({ anchor: start, end, extended: start !== end }, barCount);
+}
