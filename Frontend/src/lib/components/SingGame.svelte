@@ -25,7 +25,7 @@
 		type JudgedNote
 	} from '$lib/practice/game/gameScore';
 	import { barAt, fitLoop, LOOP_BARS, loopSpan, suggestLoop, type BarRange } from '$lib/practice/game/practiceLoop';
-	import { saveSettings, storedSettings, STRICTNESS, type Settings, type SingSettingsPanel } from '$lib/practice/game/singSettings';
+	import { PLAYHEAD_MS, saveSettings, storedSettings, STRICTNESS, type Settings, type SingSettingsPanel } from '$lib/practice/game/singSettings';
 	import { trailOffsetMs, type SungMoment } from '$lib/practice/game/timing';
 	import { nearestNote } from '$lib/audio/pitch/notes';
 	import { midiNoteName } from '$lib/practice/micTracker';
@@ -34,7 +34,7 @@
 	import { HeldMic } from '$lib/practice/game/heldMic';
 	import { GameStage, stageColors, VIBRATO_MS } from '$lib/practice/game/stage';
 	import { micErrorKind, type PitchTrackerFactory } from '$lib/practice/pitchMode';
-	import { DEFAULT_OUTPUT_LATENCY_MS, estimateLatencyMs, SingAlongController, type SingAlongPlayer } from '$lib/practice/singAlong';
+	import { estimateLatencyMs, SingAlongController, type SingAlongPlayer } from '$lib/practice/singAlong';
 	import { resolvedTheme, VERDICT_INKS } from '$lib/theme';
 	import type { NoteId } from 'notation-engine';
 
@@ -211,7 +211,11 @@
 			new SingAlongController<NoteId>({
 				player: counted,
 				createTracker: heldMic.createTracker,
-				estimateLatency: (sources) => Math.max(0, estimateLatencyMs(sources) + settings.timingMs),
+				// The playhead's hold-back is the measured output latency (the
+				// reported one misses the `<audio>` bridge), so the trail and
+				// the scoring line up with the playhead.
+				estimateLatency: (sources) =>
+					Math.max(0, estimateLatencyMs({ ...sources, outputMs: Math.max(0, -settings.playheadMs) }) + settings.timingMs),
 				onReading: (reading) => {
 					heard ||= reading.midi !== null;
 					if (reading.midi !== null && sung.length < 30_000) sung.push({ wholes: reading.wholes, midi: reading.midi });
@@ -450,6 +454,9 @@
 			setSettings(change);
 		},
 		setTiming,
+		setPlayhead(ms: number) {
+			setSettings({ playheadMs: Math.min(PLAYHEAD_MS.max, Math.max(PLAYHEAD_MS.min, ms)) });
+		},
 		get mic() {
 			return mic;
 		},
@@ -564,7 +571,12 @@
 			// Counting in: roll up to the starting line.
 			return counted.leadMs > 0 ? runStart - (counted.leadMs * rate) / mpw : restWholes;
 		}
-		return Math.max(runStart, (player.positionMs - (player.outputLatencyMs ?? DEFAULT_OUTPUT_LATENCY_MS) * rate) / mpw);
+		// Held back by the Playhead setting (default -300 ms) rather than the
+		// reported output latency: by eye, on a Mac's speakers, the sound
+		// reached the singer about that long after the synth played it (the
+		// `<audio>` bridge's buffering is not reported). Scoring keeps its
+		// own latency allowance.
+		return Math.max(runStart, (player.positionMs + settings.playheadMs * rate) / mpw);
 	}
 
 	function tick() {

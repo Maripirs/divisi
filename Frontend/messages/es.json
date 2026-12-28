@@ -1028,6 +1028,8 @@
 	"sing_strict_hard": "Estricta",
 	"sing_timing": "Sincronía del trazo",
 	"sing_timing_hint": "Si tu trazo llega tarde, muévelo a la derecha. Suele hacer falta con auriculares Bluetooth.",
+	"sing_playhead": "Línea de lectura",
+	"sing_playhead_hint": "Si las notas llegan a la línea después de oírlas, muévelo a la derecha.",
 	"sing_ms": "{ms} ms",
 	"sing_no_parts": "Esta obra no tiene ninguna voz para cantar.",
 	"sing_loop": "Bucle de práctica",

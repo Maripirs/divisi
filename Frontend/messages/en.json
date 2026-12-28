@@ -1028,6 +1028,8 @@
 	"sing_strict_hard": "Strict",
 	"sing_timing": "Trail timing",
 	"sing_timing_hint": "If your trail lands late, move this right. Bluetooth headphones usually need it.",
+	"sing_playhead": "Playhead",
+	"sing_playhead_hint": "If the notes reach the line after you hear them, move this right.",
 	"sing_ms": "{ms} ms",
 	"sing_no_parts": "This piece has no voice part to sing.",
 	"sing_loop": "Practice loop",

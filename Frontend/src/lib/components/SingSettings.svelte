@@ -6,7 +6,7 @@
 	// the mic test last in its drawer.
 	import { SING_TIMING_VISIBLE } from '$lib/features';
 	import { m } from '$lib/paraglide/messages';
-	import type { CountInWhen, SingSettingsPanel, Strictness } from '$lib/practice/game/singSettings';
+	import { PLAYHEAD_MS, type CountInWhen, type SingSettingsPanel, type Strictness } from '$lib/practice/game/singSettings';
 	import { resolvedTheme, VERDICT_INKS } from '$lib/theme';
 
 	let { game, show = 'all' }: { game: SingSettingsPanel; show?: 'all' | 'settings' | 'mic' } = $props();
@@ -100,6 +100,23 @@
 			<p>{m.sing_timing_hint()}</p>
 		</div>
 	{/if}
+
+	<div class="stacked">
+		<span class="label">{m.sing_playhead()}</span>
+		<div class="timing">
+			<input
+				type="range"
+				aria-label={m.sing_playhead()}
+				min={PLAYHEAD_MS.min}
+				max={PLAYHEAD_MS.max}
+				step="10"
+				value={game.settings.playheadMs}
+				oninput={(e) => game.setPlayhead(Number(e.currentTarget.value))}
+			/>
+			<output>{m.sing_ms({ ms: game.settings.playheadMs })}</output>
+		</div>
+		<p>{m.sing_playhead_hint()}</p>
+	</div>
 </section>
 {/if}
 

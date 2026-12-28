@@ -14,6 +14,7 @@ export const STRICTNESS = {
 	hard: { toleranceCents: 20, amberCents: 40 }
 } as const;
 export type Strictness = keyof typeof STRICTNESS;
+export const PLAYHEAD_MS = { min: -500, max: 300 } as const;
 export const COUNT_INS = ['off', 'start', 'always'] as const;
 export type CountInWhen = (typeof COUNT_INS)[number];
 
@@ -26,13 +27,15 @@ export interface Settings {
 	anyOctave: boolean;
 	/** Extra delay on top of the estimated latency, ms. */
 	timingMs: number;
+	/** How far the stage's playhead runs ahead of the player's clock, ms. */
+	playheadMs: number;
 	zoom: number;
 }
 // The singer hears their own part as loud as the others, as on the piece
 // page; the mic's echo cancellation (`createSingAlongTracker`) keeps a
 // speaker's guide from being scored as sung, and the slider can still
 // take it away.
-const DEFAULTS: Settings = { guide: 0.6, others: 0.6, strictness: 'normal', countIn: 'start', anyOctave: true, timingMs: 0, zoom: 1 };
+const DEFAULTS: Settings = { guide: 0.6, others: 0.6, strictness: 'normal', countIn: 'off', anyOctave: true, timingMs: 0, playheadMs: -300, zoom: 1 };
 
 export function storedSettings(): Settings {
 	try {
@@ -46,6 +49,7 @@ export function storedSettings(): Settings {
 			countIn: COUNT_INS.includes(stored.countIn) ? stored.countIn : DEFAULTS.countIn,
 			anyOctave: typeof stored.anyOctave === 'boolean' ? stored.anyOctave : DEFAULTS.anyOctave,
 			timingMs: number(stored.timingMs, -200, 400, DEFAULTS.timingMs),
+			playheadMs: number(stored.playheadMs, PLAYHEAD_MS.min, PLAYHEAD_MS.max, DEFAULTS.playheadMs),
 			zoom: clampZoom(number(stored.zoom, 0, 10, DEFAULTS.zoom))
 		};
 	} catch {
@@ -77,6 +81,8 @@ export interface SingSettingsPanel {
 	/** Changes settings, pausing a run first. */
 	change(change: Partial<Settings>): void;
 	setTiming(ms: number): void;
+	/** Moves the playhead against the music; a run keeps going. */
+	setPlayhead(ms: number): void;
 	readonly mic: 'prompt' | 'requesting' | 'listening' | 'denied' | 'unavailable';
 	readonly testing: boolean;
 	/** The mic's loudness, 0 to 1. */
