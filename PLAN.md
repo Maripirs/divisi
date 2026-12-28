@@ -89,14 +89,11 @@ branch, not on `main`.
 ## Open work
 
 **Handoff (2026-12-24, end of session):**
-- Prod runs `c41c84a` (engine-only renderer, OSMD removed). `main` is ahead
-  and NOT deployed: show-only-active-pages toggle and admin join link
-  (a3dedb2, b5c5735), review page `.mxl` fix (b9a6548), annotations hidden
-  (965ecd6, `ANNOTATIONS_VISIBLE`), password change keeps the device signed in
-  (2686255, backend + frontend), Sing mode on the piece page replacing Wait for
-  note (cb6093b), performance view arrows keep controls / music below the top
-  bar / labelled Draw button (c3726aa, effbd2e, d1123a5). No new migration.
-  Deploy: push, wait for Render, `npm run build && npx wrangler deploy`.
+- Prod frontend runs `6366b84` (deployed 2026-12-28): the Review page
+  editor (steps 1 to 5), Sing mode, and everything listed in the 12-24
+  handoff. Backend is `f7b222a` (no Backend change since). Sing's Playhead
+  setting defaults to -300 ms, measured by ear on Mac speakers; phones and
+  Bluetooth are unmeasured.
 - Open bug, not reproduced: the owner says the performance view "won't let me
   scroll properly". Wheel scrolling worked in Chromium and WebKit, PDF and
   Score, on the local "Ensayo" set list. Ask what goes wrong (snaps back,
