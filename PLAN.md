@@ -88,21 +88,18 @@ branch, not on `main`.
 
 ## Open work
 
-**Handoff (2026-12-29, end of session):**
-- Prod frontend runs `6366b84` (deployed 2026-12-28): the Review page
-  editor (steps 1 to 5), Sing mode, and everything listed in the 12-24
-  handoff. Backend is `f7b222a` (no Backend change since). Sing's Playhead
-  setting defaults to -300 ms, measured by ear on Mac speakers; phones and
-  Bluetooth are unmeasured.
-- Open, not diagnosed: playback sometimes sounds out of tune after moving
-  between pages (Mac speakers, so not a Bluetooth sample-rate switch). Both
-  pages destroy their player on unmount; suspect a second live player (a
-  piece-to-piece client nav reusing the page) or a stale `AudioContext`.
-  Count the `[divisi audio]` console lines per page visit to check.
-- Open: the owner hears a wrong note in Lacrymosa's first "La" chord (bar 3),
-  Listen mode too. File, parse and playback MIDI all give D minor (D3 D4 F4
-  A4, piano D2 D3 F4); the piano's C#5 half a second later is in the
-  arrangement. Next: tap the chord's notes one by one with tap-to-hear.
+**Handoff (2026-12-29, evening):**
+- Prod frontend runs `07ff2cc` (deployed 2026-12-29). Backend is `f7b222a`
+  (no Backend change since).
+- Fixed: "out of tune" on the Mac was the `<audio>` bridge going off pitch
+  once Sing opens the mic with echo cancellation. Computers now play direct
+  (Settings > Advanced > Audio route: Auto). Sing's Visual delay defaults to
+  0 ms direct, -300 ms bridge; the owner is still tuning the Mac value, a
+  new computer default may follow.
+- Resolved: Lacrymosa's bar 3 "wrong note" was a B-flat in the LOCAL copy of
+  the score only (prod was right). Local file swapped for the demo score.
+- New dev tools: `Frontend/scripts/audio-probe.py` (mic tuning log, with
+  `?probe=1` page events in dev) and `scripts/chord-compare.py`.
 - Check on a phone: tap-to-hear on iOS Safari (first tap must sound), the
   full-volume chord (maybe too loud), and the new note-select radius (only
   within half a staff space; farther plays the chord). Sing's Playhead
