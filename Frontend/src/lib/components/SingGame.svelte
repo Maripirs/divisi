@@ -25,7 +25,16 @@
 		type JudgedNote
 	} from '$lib/practice/game/gameScore';
 	import { barAt, fitLoop, LOOP_BARS, loopSpan, suggestLoop, type BarRange } from '$lib/practice/game/practiceLoop';
-	import { PLAYHEAD_MS, saveSettings, storedSettings, STRICTNESS, type Settings, type SingSettingsPanel } from '$lib/practice/game/singSettings';
+	import {
+		resolveCalibration,
+		saveSettings,
+		singCalibration,
+		storedSettings,
+		STRICTNESS,
+		TIMING_MS,
+		type Settings,
+		type SingSettingsPanel
+	} from '$lib/practice/game/singSettings';
 	import { trailOffsetMs, type SungMoment } from '$lib/practice/game/timing';
 	import { nearestNote } from '$lib/audio/pitch/notes';
 	import { midiNoteName } from '$lib/practice/micTracker';
@@ -48,6 +57,9 @@
 		click(accent: boolean): void;
 		/** The last playback stopped because the headphones went away. */
 		readonly headphonesLost?: boolean;
+		/** Plays straight to the speakers, with no `<audio>` bridge: picks the
+		 * Playhead default (`defaultPlayheadMs`). Missing means the bridge. */
+		readonly directOutput?: boolean;
 	}
 
 	interface Props {
@@ -123,7 +135,10 @@
 	}
 	let choiceKey = $state(untrack(() => choiceFor(partId)));
 	let choice = $derived(choices.find((c) => c.key === choiceKey));
-	let settings = $state.raw<Settings>(storedSettings());
+	// A player keeps its route for life, and the page mounts a fresh game
+	// per player.
+	const directOutput = untrack(() => player.directOutput ?? false);
+	let settings = $state.raw<Settings>(storedSettings(directOutput));
 	let tempoBpm = $state(untrack(() => tempo ?? baseTempo));
 
 	// The host's part and tempo, as they change (the piece page's drawer).
@@ -352,10 +367,25 @@
 	}
 	function setTiming(ms: number) {
 		pause();
-		setSettings({ timingMs: Math.min(400, Math.max(-200, ms)) });
+		setSettings({ timingMs: Math.min(TIMING_MS.max, Math.max(TIMING_MS.min, ms)) });
 		sung = [];
 		lateMs = null;
 	}
+	// The Visual delay and the timing live in the Settings drawer's Advanced
+	// section, which can change them while the game is open. The playhead
+	// follows at once, even mid-run; a new timing starts its check afresh.
+	onMount(() =>
+		singCalibration.subscribe((calibration) => {
+			const next = resolveCalibration(calibration, directOutput);
+			if (next.timingMs !== settings.timingMs) {
+				sung = [];
+				lateMs = null;
+			}
+			if (next.timingMs !== settings.timingMs || next.playheadMs !== settings.playheadMs) {
+				settings = { ...settings, ...next };
+			}
+		})
+	);
 
 	let collected = 0;
 	function collect(scores: (typeof controller)['state']['scores']) {
@@ -453,10 +483,6 @@
 			pause();
 			setSettings(change);
 		},
-		setTiming,
-		setPlayhead(ms: number) {
-			setSettings({ playheadMs: Math.min(PLAYHEAD_MS.max, Math.max(PLAYHEAD_MS.min, ms)) });
-		},
 		get mic() {
 			return mic;
 		},
@@ -539,7 +565,7 @@
 	function setSettings(change: Partial<Settings>) {
 		settings = { ...settings, ...change };
 		applyVolumes();
-		saveSettings(settings);
+		saveSettings(settings, directOutput);
 	}
 
 	/** Zooming leaves a run going: only the notes' size changes. */

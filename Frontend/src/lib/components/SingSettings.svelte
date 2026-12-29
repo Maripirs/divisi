@@ -2,19 +2,45 @@
 	// The sing game's settings, as sections of a settings drawer: the piece
 	// page's Practice Setup in Sing mode, or the standalone game's own
 	// drawer. The game (`SingGame`) owns the state; this only shows it.
-	// `show` picks the settings, the mic test, or both: the piece page puts
-	// the mic test last in its drawer.
-	import { SING_TIMING_VISIBLE } from '$lib/features';
+	// `show` picks the settings, the mic test, the folded Advanced part, or
+	// all: the piece page puts the mic test, then Advanced, last in its drawer. The Visual delay and the timing are
+	// per-device calibration, kept in the Settings drawer's Advanced section;
+	// the Visual delay shows here too, to tune it while singing (one store,
+	// `singCalibration`, so both places and the running game stay in step).
 	import { m } from '$lib/paraglide/messages';
-	import { PLAYHEAD_MS, type CountInWhen, type SingSettingsPanel, type Strictness } from '$lib/practice/game/singSettings';
+	import {
+		PLAYHEAD_MS,
+		setSingCalibration,
+		type CountInWhen,
+		type SingSettingsPanel,
+		type Strictness
+	} from '$lib/practice/game/singSettings';
+	import { audioDiagnostics, resolveDirectOutput } from '$lib/audio/audioDiagnostics';
 	import { resolvedTheme, VERDICT_INKS } from '$lib/theme';
+	import Segmented, { type SegmentedOption } from '$lib/components/ui/Segmented.svelte';
+	import Disclosure from '$lib/components/ui/Disclosure.svelte';
+	import { advancedOpen, setAdvancedOpen } from '$lib/advancedSettings';
 
-	let { game, show = 'all' }: { game: SingSettingsPanel; show?: 'all' | 'settings' | 'mic' } = $props();
+	let { game, show = 'all' }: { game: SingSettingsPanel; show?: 'all' | 'settings' | 'mic' | 'advanced' } = $props();
+	let advanced = $state(advancedOpen());
 
 	let inks = $derived(VERDICT_INKS[$resolvedTheme]);
+	// Not `change()`: that pauses a run, and the delay is tuned while one plays.
+	let directOutput = $derived(resolveDirectOutput($audioDiagnostics));
+
+	const COUNT_IN_OPTIONS: SegmentedOption<CountInWhen>[] = $derived([
+		{ value: 'off', label: m.sing_count_in_off() },
+		{ value: 'start', label: m.sing_count_in_start() },
+		{ value: 'always', label: m.sing_count_in_always() }
+	]);
+	const STRICTNESS_OPTIONS: SegmentedOption<Strictness>[] = $derived([
+		{ value: 'easy', label: m.sing_strict_easy() },
+		{ value: 'normal', label: m.sing_strict_normal() },
+		{ value: 'hard', label: m.sing_strict_hard() }
+	]);
 </script>
 
-{#if show !== 'mic'}
+{#if show === 'all' || show === 'settings'}
 <section class="sing-settings">
 	<h3>{m.piece_mode_sing()}</h3>
 	{#if game.ready}
@@ -51,76 +77,57 @@
 
 	<div class="row">
 		<span class="label" id="sing-count-in">{m.sing_count_in()}</span>
-		<div class="segmented" role="group" aria-labelledby="sing-count-in">
-			{#each [['off', m.sing_count_in_off()], ['start', m.sing_count_in_start()], ['always', m.sing_count_in_always()]] as [value, label] (value)}
-				<button
-					type="button"
-					class:active={game.settings.countIn === value}
-					aria-pressed={game.settings.countIn === value}
-					onclick={() => game.change({ countIn: value as CountInWhen })}>{label}</button
-				>
-			{/each}
-		</div>
+		<Segmented
+			labelledby="sing-count-in"
+			options={COUNT_IN_OPTIONS}
+			value={game.settings.countIn}
+			onchange={(countIn) => game.change({ countIn })}
+		/>
 	</div>
 
 	<div class="row">
 		<span class="label" id="sing-strict">{m.sing_strictness()}</span>
-		<div class="segmented" role="group" aria-labelledby="sing-strict">
-			{#each [['easy', m.sing_strict_easy()], ['normal', m.sing_strict_normal()], ['hard', m.sing_strict_hard()]] as [value, label] (value)}
-				<button
-					type="button"
-					class:active={game.settings.strictness === value}
-					aria-pressed={game.settings.strictness === value}
-					onclick={() => game.change({ strictness: value as Strictness })}>{label}</button
-				>
-			{/each}
-		</div>
+		<Segmented
+			labelledby="sing-strict"
+			options={STRICTNESS_OPTIONS}
+			value={game.settings.strictness}
+			onchange={(strictness) => game.change({ strictness })}
+		/>
 	</div>
 
 	<label class="row check">
 		<span class="label">{m.piece_pitch_any_octave()}</span>
 		<input type="checkbox" checked={game.settings.anyOctave} onchange={(e) => game.change({ anyOctave: e.currentTarget.checked })} />
 	</label>
-
-	{#if SING_TIMING_VISIBLE}
-		<div class="stacked">
-			<span class="label">{m.sing_timing()}</span>
-			<div class="timing">
-				<input
-					type="range"
-					aria-label={m.sing_timing()}
-					min="-200"
-					max="400"
-					step="10"
-					value={game.settings.timingMs}
-					onchange={(e) => game.setTiming(Number(e.currentTarget.value))}
-				/>
-				<output>{m.sing_ms({ ms: game.settings.timingMs })}</output>
-			</div>
-			<p>{m.sing_timing_hint()}</p>
-		</div>
-	{/if}
-
-	<div class="stacked">
-		<span class="label">{m.sing_playhead()}</span>
-		<div class="timing">
-			<input
-				type="range"
-				aria-label={m.sing_playhead()}
-				min={PLAYHEAD_MS.min}
-				max={PLAYHEAD_MS.max}
-				step="10"
-				value={game.settings.playheadMs}
-				oninput={(e) => game.setPlayhead(Number(e.currentTarget.value))}
-			/>
-			<output>{m.sing_ms({ ms: game.settings.playheadMs })}</output>
-		</div>
-		<p>{m.sing_playhead_hint()}</p>
-	</div>
 </section>
 {/if}
 
-{#if show !== 'settings'}
+{#if show === 'all' || show === 'advanced'}
+<!-- Folded like Settings' Advanced (and remembered with it): calibration
+     most singers never touch. -->
+<Disclosure title={m.settings_advanced()} bind:open={advanced} ontoggle={setAdvancedOpen}>
+	<div class="sing-settings">
+		<div class="row">
+			<span class="label" id="sing-visual-delay">{m.settings_visual_delay()}</span>
+			<span class="delay">
+				<input
+					type="range"
+					aria-labelledby="sing-visual-delay"
+					min={PLAYHEAD_MS.min}
+					max={PLAYHEAD_MS.max}
+					step="10"
+					value={game.settings.playheadMs}
+					oninput={(e) => setSingCalibration({ playheadMs: Number(e.currentTarget.value) }, directOutput)}
+				/>
+				<output>{m.sing_ms({ ms: game.settings.playheadMs })}</output>
+			</span>
+		</div>
+		<p class="hint">{m.sing_playhead_hint()}</p>
+	</div>
+</Disclosure>
+{/if}
+
+{#if show === 'all' || show === 'mic'}
 <section class="sing-settings" style:--in-tune={inks.green}>
 	<div class="heading-row">
 		<h3>{m.sing_mic()}</h3>
@@ -145,7 +152,7 @@
 {/if}
 
 <style>
-	/* The host drawer's section look (the piece page's `.menu-section`):
+	/* The host drawer's section look (`ui/DrawerSection`):
 	   one eyebrow heading, then compact rows, label left and control right. */
 	h3 {
 		margin: 0 0 0.625rem;
@@ -176,6 +183,31 @@
 		min-height: 36px;
 	}
 
+	.delay {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex: 1;
+		max-width: 14rem;
+	}
+
+	.delay input {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.delay output {
+		min-width: 3.5rem;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.hint {
+		margin: 0.25rem 0 0;
+		color: var(--text-muted);
+		font-size: 0.8125rem;
+	}
+
 	.row + .row,
 	p + .row {
 		margin-top: 0.5rem;
@@ -186,12 +218,6 @@
 		color: var(--text);
 		font-size: 0.875rem;
 		font-weight: 500;
-	}
-
-	.stacked {
-		display: grid;
-		gap: 0.4rem;
-		margin-top: 0.75rem;
 	}
 
 	p {
@@ -280,32 +306,6 @@
 		margin-left: 0.25rem;
 	}
 
-	.segmented {
-		display: flex;
-		gap: 2px;
-		padding: 2px;
-		border-radius: var(--radius-full);
-		background: var(--surface-2);
-	}
-
-	.segmented button {
-		flex: 1 1 auto;
-		min-height: 32px;
-		padding: 0.3rem 0.6rem;
-		white-space: nowrap;
-		border: 0;
-		border-radius: var(--radius-full);
-		background: transparent;
-		color: var(--text-muted);
-		font-size: 0.8125rem;
-		font-weight: 600;
-	}
-
-	.segmented .active {
-		background: var(--accent);
-		color: var(--accent-contrast);
-	}
-
 	.check {
 		cursor: pointer;
 	}
@@ -349,17 +349,5 @@
 		border-radius: inherit;
 		background: var(--in-tune);
 		transition: width 0.08s linear;
-	}
-
-	.timing {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 3.5rem;
-		align-items: center;
-		gap: 0.6rem;
-	}
-
-	.timing input {
-		display: block;
-		margin: 0;
 	}
 </style>

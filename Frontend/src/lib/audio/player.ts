@@ -3,7 +3,8 @@ import { wakeContext } from './wakeContext';
 import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from './tempo';
 import { get } from 'svelte/store';
 import { buildPlaybackMidi } from '../midi/playbackMidiBuilder.ts';
-import { audioDiagnostics } from './audioDiagnostics.ts';
+import { audioDiagnostics, resolveDirectOutput } from './audioDiagnostics.ts';
+import { probe } from './probeLog.ts';
 import { MIX_PARTS, VOICE_PARTS, type MixPart, type ParsedMIDI } from '../midi/types.ts';
 
 const TICKS_PER_BEAT = 480; // must match `playbackMidiBuilder.ts`'s constant
@@ -92,6 +93,11 @@ const SOUNDFONT_URL = '/soundfonts/TimGM6mb.sf2';
 
 let vendorScriptsLoaded: Promise<void> | null = null;
 
+// Dev-only probe log (`./probeLog.ts`): a per-player id and how many players
+// are alive, to catch a second player running alongside the first.
+let nextProbeId = 1;
+let livePlayers = 0;
+
 function loadVendorScript(src: string): Promise<void> {
 	const existing = document.querySelector<HTMLScriptElement>(`script[data-divisi-vendor-src="${src}"]`);
 	if (existing?.dataset.loaded === 'true') return Promise.resolve();
@@ -162,14 +168,14 @@ export class MidiPlayer {
 	// real element to attach to; they don't grant background execution by
 	// themselves).
 	//
-	// TEMPORARY (CarPlay audio diagnostics, see `./audioDiagnostics.ts`):
-	// both are `null` in "direct output" mode, where the synth node goes
+	// Both are `null` with direct output (Settings > Advanced > Audio
+	// route, see `./audioDiagnostics.ts`), where the synth node goes
 	// straight to `context.destination` and no bridge exists; every use
 	// below is null-safe for that. Background/lock-screen playback is
-	// expected not to survive in direct mode, which is an accepted part of
-	// the test. The Settings drawer's "Background audio" toggle has no say
-	// in this either way: it's a placeholder that's never persisted or read
-	// here, so the bridge is always on unless direct mode is.
+	// expected not to survive in direct mode. Desktops default to direct,
+	// since there the bridge plays off pitch once Sing mode opens the mic
+	// and nobody needs lock-screen audio; phones and tablets keep the
+	// bridge unless the singer picks otherwise.
 	private readonly streamDestination: MediaStreamAudioDestinationNode | null;
 	private readonly audioEl: HTMLAudioElement | null;
 	private channelForPart: Record<MixPart, number> | null = null;
@@ -190,6 +196,7 @@ export class MidiPlayer {
 	// and diverges only once the human moves the tempo control.
 	private currentTempoBPM = 120;
 	private destroyed = false;
+	private readonly probeId = nextProbeId++;
 	// The keys `previewChord` currently has sounding (empty if none), and the
 	// timers that end them and later re-pause the `<audio>` element. Kept
 	// separate: `play()` cancels only the re-pause (so it can't pause real
@@ -218,6 +225,12 @@ export class MidiPlayer {
 		});
 	}
 
+	/** True when the synth plays straight to `context.destination`, with no
+	 * `<audio>` bridge (and so none of its extra output delay). */
+	get directOutput(): boolean {
+		return this.audioEl === null;
+	}
+
 	/** True when the last playback stopped because the headphones went away. */
 	get headphonesLost(): boolean {
 		return this.lostRoute;
@@ -242,9 +255,11 @@ export class MidiPlayer {
 
 	static async create(): Promise<MidiPlayer> {
 		await loadVendorScripts();
-		// TEMPORARY (CarPlay audio diagnostics): read once here, so a change
-		// applies to the next player created, never to a live one.
+		// The Advanced audio options (`./audioDiagnostics.ts`): read once
+		// here, so a change applies to the next player created, never to a
+		// live one.
 		const diagnostics = get(audioDiagnostics);
+		const directOutput = resolveDirectOutput(diagnostics);
 		const context = diagnostics.latencyPlayback ? new AudioContext({ latencyHint: 'playback' }) : new AudioContext();
 		// Must happen before constructing the node below — these register
 		// the processor into this context's own AudioWorklet global scope,
@@ -258,10 +273,11 @@ export class MidiPlayer {
 
 		let streamDestination: MediaStreamAudioDestinationNode | null = null;
 		let audioEl: HTMLAudioElement | null = null;
-		if (diagnostics.directOutput) {
-			// TEMPORARY (CarPlay audio diagnostics): no bridge at all, one
-			// buffering stage fewer. See the `streamDestination` field comment
-			// for what that costs (background audio).
+		if (directOutput) {
+			// Direct output: no bridge at all, one buffering stage fewer, and
+			// the desktop default. See the
+			// `streamDestination` field comment for what that costs
+			// (background audio).
 			node.connect(context.destination);
 		} else {
 			streamDestination = context.createMediaStreamDestination();
@@ -278,14 +294,15 @@ export class MidiPlayer {
 			document.body.appendChild(audioEl);
 		}
 
-		// TEMPORARY (CarPlay audio diagnostics): one line per player so a
-		// Web Inspector session on the phone shows which variant is live.
+		// One line per player so a Web Inspector session on the phone shows
+		// which audio options are live.
 		// `outputLatency` is missing on some Safari versions (logs
 		// `undefined`), and both latencies can still read 0 until the
 		// context has actually started running.
 		console.info('[divisi audio]', {
 			latencyHint: diagnostics.latencyPlayback ? 'playback' : 'interactive (default)',
-			routing: diagnostics.directOutput ? 'direct (context.destination)' : 'bridge (<audio> element)',
+			routing: directOutput ? 'direct (context.destination)' : 'bridge (<audio> element)',
+			routingChosen: diagnostics.directOutput === null ? 'device default' : 'explicit',
 			sampleRate: context.sampleRate,
 			baseLatency: context.baseLatency,
 			outputLatency: context.outputLatency
@@ -294,7 +311,9 @@ export class MidiPlayer {
 		const soundfont = await fetch(SOUNDFONT_URL).then((r) => r.arrayBuffer());
 		await synth.loadSFont(soundfont);
 
-		return new MidiPlayer(context, synth, streamDestination, audioEl);
+		const player = new MidiPlayer(context, synth, streamDestination, audioEl);
+		probe('player.create', { id: player.probeId, live: ++livePlayers, sampleRate: context.sampleRate });
+		return player;
 	}
 
 	/** Loads a new piece, replacing whatever was previously loaded and
@@ -322,6 +341,7 @@ export class MidiPlayer {
 		// the underlying fluid_player_t and would otherwise clobber this back
 		// to the SMF's own tempo events.
 		this.synth.setPlayerTempo(window.JSSynth.Constants.PlayerSetTempoType.ExternalBpm, this.currentTempoBPM);
+		probe('player.load', { id: this.probeId, durationMs: this.durationMs, tempoBPM: this.currentTempoBPM });
 	}
 
 	/** Resolves once playing, or without playing when paused meanwhile or when
@@ -331,6 +351,7 @@ export class MidiPlayer {
 		if (this.destroyed) return;
 		if (this.playing) return;
 		if (this.starting) return this.starting.done;
+		probe('player.play', { id: this.probeId, atMs: this.pausedAtMs, contextState: this.context.state });
 		const start = { done: Promise.resolve() };
 		this.starting = start;
 		start.done = this.startPlaying(start).finally(() => {
@@ -349,6 +370,7 @@ export class MidiPlayer {
 		const [awake] = await Promise.all([wakeContext(this.context), resumeAudioEl]);
 		if (this.starting !== start) return;
 		if (!awake) {
+			probe('player.wakeFailed', { id: this.probeId, contextState: this.context.state });
 			this.audioEl?.pause();
 			return;
 		}
@@ -364,10 +386,12 @@ export class MidiPlayer {
 		this.playing = true;
 		this.lostRoute = false;
 		this.watchRoute();
+		probe('player.started', { id: this.probeId, contextTime: this.context.currentTime });
 	}
 
 	pause(): void {
 		if (this.destroyed) return;
+		probe('player.pause', { id: this.probeId, atMs: Math.round(this.positionMs), wasPlaying: this.playing });
 		if (this.starting) {
 			this.starting = null;
 			this.audioEl?.pause();
@@ -392,6 +416,7 @@ export class MidiPlayer {
 
 	destroy(): void {
 		if (this.destroyed) return;
+		probe('player.destroy', { id: this.probeId, live: --livePlayers });
 		this.starting = null;
 		this.unwatchRoute();
 		this.endPreviewNote();
@@ -446,6 +471,7 @@ export class MidiPlayer {
 			if (velocity > 0 && velocity > (keys.get(key) ?? 0)) keys.set(key, velocity);
 		}
 		if (keys.size === 0) return;
+		probe('player.preview', { id: this.probeId, keys: [...keys.keys()] });
 		if (this.audioEl?.paused) void this.audioEl.play().catch(() => {});
 		if (this.context.state !== 'running') void this.context.resume().catch(() => {});
 		this.endPreviewNote();
@@ -511,6 +537,7 @@ export class MidiPlayer {
 		if (this.destroyed) return;
 		const clamped = Math.min(this.durationMs, Math.max(0, ms));
 		this.pausedAtMs = clamped;
+		probe('player.seek', { id: this.probeId, ms: Math.round(clamped), playing: this.playing });
 		this.synth.seekPlayer(this.msToTick(clamped));
 		if (this.playing) {
 			this.startContextTime = this.context.currentTime - clamped / 1000 / this.rate;
@@ -524,6 +551,7 @@ export class MidiPlayer {
 		if (this.destroyed) return;
 		const clamped = Math.round(Math.min(MAX_TEMPO_BPM, Math.max(MIN_TEMPO_BPM, bpm)));
 		if (clamped === this.currentTempoBPM) return;
+		probe('player.tempo', { id: this.probeId, bpm: clamped });
 		if (this.playing) {
 			const positionAtOldRate = this.positionMs;
 			this.currentTempoBPM = clamped;
@@ -556,6 +584,7 @@ export class MidiPlayer {
 		if (!this.channelForPart) return;
 		const channel = this.channelForPart[part];
 		const midiValue = Math.round(Math.min(1, Math.max(0, volume)) * 127);
+		probe('player.volume', { id: this.probeId, part, volume: midiValue });
 		this.synth.midiControl(channel, 7, midiValue);
 	}
 

@@ -16,6 +16,7 @@
 import { detectPitch, yinLagRange, type YinOptions } from '$lib/audio/pitch/yin';
 import { cancelSteadyFrame, requestSteadyFrame } from './frameClock';
 import { nearestNote, DEFAULT_A4_HZ } from '$lib/audio/pitch/notes';
+import { probe } from '$lib/audio/probeLog';
 
 /** One tracker reading. With no pitch (silence, noise) every pitch field is
  * null and `confidence` is 0. */
@@ -235,10 +236,12 @@ export class MicTracker {
 		this.samples = new Float32Array(this.frameSize);
 		this.scratch = new Float32Array(yinLagRange(this.frameSize, this.context.sampleRate, this.yin).maxLag + 1);
 		this.frameId = this.deps.requestFrame(this.tick);
+		probe('mic.start', { sampleRate: this.context.sampleRate, echoCancellation: this.echoCancellation, ownsContext: this.ownsContext });
 	}
 
 	/** Stops the mic and releases everything. Safe to call more than once. */
 	stop(): void {
+		if (this.stream) probe('mic.stop', { ownsContext: this.ownsContext });
 		this.generation++;
 		if (this.frameId !== null) this.deps.cancelFrame(this.frameId);
 		this.frameId = null;

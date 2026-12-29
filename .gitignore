@@ -19,3 +19,4 @@ Backend/.pytest_cache/
 
 # UI review screenshots and capture scripts (local only, see docs/UI_REVIEW.md)
 docs/ui-review/
+Frontend/scripts/audio-probe-out/

@@ -386,7 +386,13 @@
 		return id ? [id] : NO_NOTES;
 	});
 
-	function handleNoteClick(_wholeNotes: number, _midiPitch: number | null, noteId: NoteId): void {
+	function handleNoteClick(_wholeNotes: number, midiPitch: number | null, noteId: NoteId): void {
+		// Before edit mode a tap only listens (the bar still goes to the AI
+		// range, through `handleScoreMeasureClick`).
+		if (!editing) {
+			if (midiPitch !== null) sound([midiPitch]);
+			return;
+		}
 		// In Bars mode a tap on a note is a tap on its bar (`handleScoreMeasureClick`).
 		if (!editing || editMode === 'bars') return;
 		// Picking the clef tool's bars: the tap names a bar, the selected
@@ -403,7 +409,9 @@
 
 	// --- Audition ---
 	//
-	// Notes mode sounds what the editor touches: the selected note when a tap
+	// Before edit mode a tap on a note sounds it and a tap between notes
+	// sounds the chord there, as in Notes mode. Notes mode sounds what the
+	// editor touches: the selected note when a tap
 	// or an arrow key selects it and when its pitch changes (up/down, an
 	// accidental), and a tap between notes sounds the chord at that moment
 	// (every part, held notes included: `pitchesSoundingAt`). Through the
@@ -417,10 +425,12 @@
 	// headless browsers play nothing).
 	let auditions: number[][] = [];
 
-	function sound(pitches: readonly number[]): void {
-		if (pitches.length === 0 || player?.isPlaying) return;
+	/** Whether it sounded (the score view marks a sounded chord's column). */
+	function sound(pitches: readonly number[]): boolean {
+		if (pitches.length === 0 || player?.isPlaying) return false;
 		auditions = [...auditions.slice(-19), [...pitches]];
 		player?.previewChord(pitches.map((midiPitch) => ({ midiPitch, volume: 1 })));
+		return true;
 	}
 
 	function auditionSelected(): void {
@@ -428,11 +438,11 @@
 		if (note?.pitch && !note.isRest) sound([toMidi(note.pitch)]);
 	}
 
-	function handleTimeClick(wholes: number): void {
-		if (!editing || editMode !== 'notes' || clefRange.picking) return;
+	function handleTimeClick(wholes: number): boolean {
+		if (editing && (editMode !== 'notes' || clefRange.picking)) return false;
 		// A redraw is pending: the drawn notes are a step behind the model.
-		if (renderTimer !== undefined || !engineScore || !engineOnsets) return;
-		sound(pitchesSoundingAt(engineScore, engineOnsets, wholes));
+		if (renderTimer !== undefined || !engineScore || !engineOnsets) return false;
+		return sound(pitchesSoundingAt(engineScore, engineOnsets, wholes));
 	}
 
 	// Outside edit mode a tap fills the AI-edit range. In edit mode it
@@ -1485,7 +1495,7 @@
 					showBadge={false}
 					onMeasureClick={handleScoreMeasureClick}
 					onNoteClick={handleNoteClick}
-					onTimeClick={editing && editMode === 'notes' ? handleTimeClick : undefined}
+					onTimeClick={!editing || editMode === 'notes' ? handleTimeClick : undefined}
 					onScore={handleScore}
 					practiceNoteIds={editHighlight}
 					practiceMarker="ring"

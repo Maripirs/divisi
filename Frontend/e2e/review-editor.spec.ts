@@ -7,8 +7,9 @@ import { test, expect, type APIRequestContext, type Page } from '@playwright/tes
 // The same round trip for the clef tool (over bars picked on the score, then
 // the whole part) and the key tool. Bars mode: select bars on the score,
 // insert and delete, undo, and leave with nothing saved. Audition: what the
-// editor asks to sound for a tap, a step and a pitch change (the probe's
-// list, since a headless browser plays nothing).
+// editor asks to sound for a tap, a step and a pitch change, and for a tap
+// before edit mode (the probe's list, since a headless browser plays
+// nothing).
 //
 // Needs a piece the test user administers, with a music file and a PDF and
 // no pending draft (so Discard can only ever drop the draft this test made).
@@ -126,6 +127,19 @@ async function tapNote(page: Page, index: number): Promise<ProbeNote | null> {
 	expect(rect, `note ${index} is not laid out`).not.toBeNull();
 	await page.mouse.click(rect!.x + rect!.width / 2, rect!.y + rect!.height / 2);
 	return probeCall<ProbeNote | null>(page, 'selected');
+}
+
+/** A column tap's flash is up, straddling `head` horizontally and taller
+ * than it (it spans the system), and goes again by itself. */
+async function expectColumnFlash(page: Page, head: { x: number; y: number; width: number; height: number }): Promise<void> {
+	const flash = page.getByTestId('column-flash');
+	await expect(flash).toHaveCount(1);
+	const box = (await flash.boundingBox())!;
+	expect(box.x).toBeLessThan(head.x);
+	expect(box.x + box.width).toBeGreaterThan(head.x + head.width);
+	expect(box.y).toBeLessThan(head.y);
+	expect(box.y + box.height).toBeGreaterThan(head.y + head.height);
+	await expect(flash).toHaveCount(0, { timeout: 3000 });
 }
 
 /** Scrolls the score pane so the first pitched note sits near its top
@@ -490,10 +504,12 @@ test.describe('review page note editor', () => {
 		expect(target, 'no bar with notes in two parts').toBeDefined();
 		const pitch = midi(target.pitch)!;
 
-		// A tap selects and sounds the note.
+		// A tap selects and sounds the note, and marks no column.
+		const flash = page.getByTestId('column-flash');
 		await scrollToNote(page, target.index);
 		expect((await tapNote(page, target.index))?.index).toBe(target.index);
 		expect(await last()).toEqual([pitch]);
+		await expect(flash).toHaveCount(0);
 
 		// A pitch change sounds the new pitch; undo stays silent.
 		await page.keyboard.press('ArrowUp');
@@ -520,6 +536,8 @@ test.describe('review page note editor', () => {
 		expect((await auditions()).length).toBe(count + 1);
 		expect(await last()).toContain(pitch);
 		expect((await probeCall<ProbeNote | null>(page, 'selected'))?.index).toBe(target.index);
+		// The column flashes, over the target's head, then fades away.
+		await expectColumnFlash(page, a);
 
 		// Bars mode taps select bars and sound nothing.
 		await page.getByRole('button', { name: 'Bars', exact: true }).click();
@@ -528,6 +546,50 @@ test.describe('review page note editor', () => {
 		expect((await auditions()).length).toBe(count + 1);
 
 		expect(await pendingDraft(request, token, pieceId!)).toBe(draftBefore);
+	});
+
+	test('audition before edit mode: a tap on a note sounds it, a tap between notes sounds the chord', async ({
+		page,
+		request
+	}) => {
+		const token = await authToken(page);
+		const pieceId = await findPiece(request, token);
+		test.skip(!pieceId, 'No piece with music + PDF and no pending draft for the test user.');
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.goto(`/piece/${pieceId}/review?e2e`);
+		await waitSettled(page);
+		// Edit mode builds the model the probe finds notes with; it stays
+		// built after leaving.
+		await enterEditMode(page);
+		const notes = await probeCall<ProbeNote[]>(page, 'notes');
+		const single = (n: ProbeNote) => !n.isRest && !n.isGrace && !n.isChord && !!n.pitch;
+		const partner = (a: ProbeNote) =>
+			notes.find((b) => single(b) && b.partId !== a.partId && b.measureIndex === a.measureIndex);
+		const target = notes.find((a) => single(a) && partner(a))!;
+		expect(target, 'no bar with notes in two parts').toBeDefined();
+		const pitch = midi(target.pitch)!;
+		const toggle = page.getByRole('button', { name: 'Edit notes' });
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+		await waitSettled(page);
+
+		const auditions = () => probeCall<number[][]>(page, 'auditions');
+		await scrollToNote(page, target.index);
+		const count = (await auditions()).length;
+		// A tap on the note sounds it, selects nothing and marks no column.
+		expect(await tapNote(page, target.index)).toBeNull();
+		expect((await auditions()).length).toBe(count + 1);
+		expect((await auditions()).at(-1)).toEqual([pitch]);
+		await expect(page.getByTestId('column-flash')).toHaveCount(0);
+
+		// A tap between the two parts' staves, in the target's column.
+		const a = (await probeCall<{ x: number; y: number; width: number; height: number }>(page, 'noteRect', target.index))!;
+		const b = (await probeCall<{ y: number; height: number }>(page, 'noteRect', partner(target)!.index))!;
+		await page.mouse.click(a.x + a.width / 2, (a.y + a.height / 2 + b.y + b.height / 2) / 2);
+		expect((await auditions()).length).toBe(count + 2);
+		expect((await auditions()).at(-1)).toContain(pitch);
+		await expectColumnFlash(page, a);
 	});
 
 	test('bars at phone width: the bar tools fit', async ({ page, request }) => {

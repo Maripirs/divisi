@@ -25,7 +25,9 @@ async function cursorBox(page: Page): Promise<{ x: number; y: number }> {
 }
 
 test('steps a real piece forward and back in Step mode', async ({ page }) => {
-	await page.goto(PIECE_URL);
+	// The `<audio>` bridge, which desktops no longer get by default: its
+	// element is what shows below that a replay sounds.
+	await page.goto(`${PIECE_URL}?audio=bridge`);
 	// The engine view has laid the score out once its canvas is there.
 	await expect(page.locator('[data-renderer="engine"] canvas')).toBeVisible({ timeout: 30_000 });
 

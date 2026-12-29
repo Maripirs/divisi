@@ -148,7 +148,6 @@ export interface AppSettings {
 	theme: 'system' | 'light' | 'dark';
 	keepScreenAwake: boolean;
 	countIn: boolean;
-	backgroundAudio: boolean;
 	defaultZoom: number;
 	annotationSharingDefault: Annotation['visibility'];
 }
@@ -159,7 +158,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
 	theme: 'system',
 	keepScreenAwake: true,
 	countIn: false,
-	backgroundAudio: true,
 	defaultZoom: 1,
 	annotationSharingDefault: 'private'
 };

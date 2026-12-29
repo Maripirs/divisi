@@ -8,9 +8,12 @@ import {
 	applyAudioDiagnosticsUrlFlags,
 	DEFAULT_AUDIO_DIAGNOSTICS,
 	diagnosticsFromUrl,
+	isPhoneOrTablet,
 	parseStoredDiagnostics,
 	readAudioDiagnostics,
+	resolveDirectOutput,
 	writeAudioDiagnostics,
+	type DeviceInfo,
 	type DiagnosticsStorage
 } from './audioDiagnostics';
 
@@ -34,11 +37,74 @@ const throwingStorage: DiagnosticsStorage = {
 	}
 };
 
+const MAC_CHROME: DeviceInfo = {
+	userAgent:
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+	platform: 'MacIntel',
+	maxTouchPoints: 0
+};
+const WINDOWS: DeviceInfo = {
+	userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+	platform: 'Win32',
+	maxTouchPoints: 10
+};
+const IPHONE: DeviceInfo = {
+	userAgent:
+		'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+	platform: 'iPhone',
+	maxTouchPoints: 5
+};
+// iPadOS Safari asks for the desktop site by default: a Mac user agent.
+const IPAD_AS_MAC: DeviceInfo = {
+	userAgent:
+		'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+	platform: 'MacIntel',
+	maxTouchPoints: 5
+};
+const ANDROID: DeviceInfo = {
+	userAgent:
+		'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+	platform: 'Linux armv8l',
+	maxTouchPoints: 5
+};
+
+describe('isPhoneOrTablet', () => {
+	it('knows phones and tablets, including an iPad that says it is a Mac', () => {
+		expect(isPhoneOrTablet(IPHONE)).toBe(true);
+		expect(isPhoneOrTablet(IPAD_AS_MAC)).toBe(true);
+		expect(isPhoneOrTablet(ANDROID)).toBe(true);
+	});
+
+	it('treats desktops as desktops, even a touchscreen laptop', () => {
+		expect(isPhoneOrTablet(MAC_CHROME)).toBe(false);
+		expect(isPhoneOrTablet(WINDOWS)).toBe(false);
+	});
+});
+
+describe('resolveDirectOutput', () => {
+	it('defaults to direct on desktops and the bridge on phones and tablets', () => {
+		expect(resolveDirectOutput(DEFAULT_AUDIO_DIAGNOSTICS, MAC_CHROME)).toBe(true);
+		expect(resolveDirectOutput(DEFAULT_AUDIO_DIAGNOSTICS, WINDOWS)).toBe(true);
+		expect(resolveDirectOutput(DEFAULT_AUDIO_DIAGNOSTICS, IPHONE)).toBe(false);
+		expect(resolveDirectOutput(DEFAULT_AUDIO_DIAGNOSTICS, IPAD_AS_MAC)).toBe(false);
+		expect(resolveDirectOutput(DEFAULT_AUDIO_DIAGNOSTICS, ANDROID)).toBe(false);
+	});
+
+	it('lets an explicit choice win over the device', () => {
+		expect(resolveDirectOutput({ latencyPlayback: false, directOutput: false }, MAC_CHROME)).toBe(false);
+		expect(resolveDirectOutput({ latencyPlayback: false, directOutput: true }, IPHONE)).toBe(true);
+	});
+
+	it('keeps the bridge when there is no device to ask', () => {
+		expect(resolveDirectOutput(DEFAULT_AUDIO_DIAGNOSTICS, null)).toBe(false);
+	});
+});
+
 describe('diagnosticsFromUrl', () => {
 	it('reads each flag', () => {
 		expect(diagnosticsFromUrl(new URLSearchParams('latency=playback'), DEFAULT_AUDIO_DIAGNOSTICS)).toEqual({
 			latencyPlayback: true,
-			directOutput: false
+			directOutput: null
 		});
 		expect(diagnosticsFromUrl(new URLSearchParams('audio=direct'), DEFAULT_AUDIO_DIAGNOSTICS)).toEqual({
 			latencyPlayback: false,
@@ -55,6 +121,10 @@ describe('diagnosticsFromUrl', () => {
 		expect(diagnosticsFromUrl(new URLSearchParams('audio=bridge'), current)).toEqual({
 			latencyPlayback: true,
 			directOutput: false
+		});
+		expect(diagnosticsFromUrl(new URLSearchParams('audio=auto'), current)).toEqual({
+			latencyPlayback: true,
+			directOutput: null
 		});
 	});
 
@@ -115,7 +185,7 @@ describe('storage persistence', () => {
 		expect(() => writeAudioDiagnostics({ latencyPlayback: true, directOutput: true }, throwingStorage)).not.toThrow();
 		expect(applyAudioDiagnosticsUrlFlags(new URLSearchParams('latency=playback'), throwingStorage)).toEqual({
 			latencyPlayback: true,
-			directOutput: false
+			directOutput: null
 		});
 	});
 

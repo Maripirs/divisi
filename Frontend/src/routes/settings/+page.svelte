@@ -80,7 +80,6 @@
 
 	let keepScreenAwake = $state(DEFAULT_SETTINGS.keepScreenAwake);
 	let countIn = $state(DEFAULT_SETTINGS.countIn);
-	let backgroundAudio = $state(DEFAULT_SETTINGS.backgroundAudio);
 </script>
 
 <main class="shell">
@@ -206,10 +205,6 @@
 		<label class="toggle-row">
 			<span>{m.settings_count_in()}</span>
 			<input type="checkbox" bind:checked={countIn} />
-		</label>
-		<label class="toggle-row">
-			<span>{m.settings_background_audio()}</span>
-			<input type="checkbox" bind:checked={backgroundAudio} />
 		</label>
 	</section>
 

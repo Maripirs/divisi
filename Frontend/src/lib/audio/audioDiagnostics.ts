@@ -1,32 +1,38 @@
 /**
- * TEMPORARY (CarPlay audio diagnostics): remove once we know which fix wins.
+ * Two per-device audio options, user-facing in the Settings drawer's
+ * Advanced section. They came out of chasing CarPlay trouble: on iPhone
+ * over CarPlay, play-along synth audio had intermittent crackle and
+ * few-second silences that recover on their own (no pitch drift, not a
+ * navigation interruption). That reads like buffer underruns, with two
+ * suspects, each behind one switch here:
  *
- * On iPhone over CarPlay, play-along synth audio has intermittent crackle
- * and few-second silences that recover on their own (no pitch drift, not a
- * navigation interruption). That reads like buffer underruns, and there are
- * two suspects, each behind one switch here so they can be tried in the car
- * independently:
- *
- *  - `latencyPlayback`: build `MidiPlayer`'s `AudioContext` with
- *    `latencyHint: 'playback'` instead of the default `'interactive'`, so
- *    the browser picks a larger output buffer (more latency, which a
- *    play-along doesn't care about, in exchange for more slack before an
- *    underrun).
- *  - `directOutput`: connect the synth node straight to
+ *  - `latencyPlayback` (Larger audio buffer): build `MidiPlayer`'s
+ *    `AudioContext` with `latencyHint: 'playback'` instead of the default
+ *    `'interactive'`, so the browser picks a larger output buffer (more
+ *    latency, which a play-along doesn't care about, in exchange for more
+ *    slack before an underrun).
+ *  - `directOutput` (Audio route): connect the synth node straight to
  *    `context.destination` instead of through the
  *    `MediaStreamAudioDestinationNode` to hidden `<audio>` element bridge
  *    (see `player.ts`). That bridge adds a second buffering stage, which is
  *    exactly the kind of thing that can starve on a Bluetooth/CarPlay route.
+ *
+ * `directOutput` left unset (Auto) follows the device
+ * (`defaultDirectOutput`): phones and tablets keep the bridge, since it is
+ * what keeps audio going in the background and on the lock screen, while
+ * desktops go direct, since on a Mac in Chrome the bridge plays about 30
+ * cents flat once Sing mode opens the mic with echo cancellation (macOS
+ * switches to voice processing).
  *
  * Both are read once, when `MidiPlayer.create()` builds its context, so a
  * change takes effect the next time a piece's player is created (reload the
  * piece). They are per-browser (localStorage), not per-account, like the
  * other player prefs in `$lib/playerDefaults.ts`.
  *
- * Two ways in: the admin-only toggles in the Settings drawer's Playback
- * section, and URL flags anyone can use (`?latency=playback|default`,
- * `?audio=direct|bridge`), applied by the root layout on page load and
- * written to storage so they stick across navigation.
+ * Two ways in: the Advanced section, open to everyone, and URL flags
+ * (`?latency=playback|default`, `?audio=direct|bridge|auto`, `auto` going
+ * back to the device's default), applied by the root layout on page load
+ * and written to storage so they stick across navigation.
  */
 import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
@@ -37,14 +43,50 @@ export interface AudioDiagnostics {
 	/** `new AudioContext({ latencyHint: 'playback' })` instead of the
 	 * default (`'interactive'`). */
 	latencyPlayback: boolean;
-	/** Synth node to `context.destination` directly, no `<audio>` bridge. */
-	directOutput: boolean;
+	/** Synth node to `context.destination` directly, no `<audio>` bridge.
+	 * `null`: nobody chose, so the device decides (`resolveDirectOutput`). */
+	directOutput: boolean | null;
 }
 
 export const DEFAULT_AUDIO_DIAGNOSTICS: AudioDiagnostics = {
 	latencyPlayback: false,
-	directOutput: false
+	directOutput: null
 };
+
+/** The slice of `navigator` the device check reads, so tests can hand in
+ * any device. */
+export interface DeviceInfo {
+	userAgent: string;
+	platform: string;
+	maxTouchPoints: number;
+}
+
+/** iPhone, iPad (including an iPad that reports itself as a Mac, which only
+ * its touch points give away) or Android. */
+export function isPhoneOrTablet(device: DeviceInfo): boolean {
+	if (/iPhone|iPad|iPod|Android/i.test(device.userAgent)) return true;
+	return device.platform === 'MacIntel' && device.maxTouchPoints > 1;
+}
+
+/** Desktops go direct, phones and tablets keep the bridge. See the module
+ * comment for why. */
+export function defaultDirectOutput(device: DeviceInfo): boolean {
+	return !isPhoneOrTablet(device);
+}
+
+/** `navigator` itself, or `null` off the browser. */
+function defaultDevice(): DeviceInfo | null {
+	return browser ? navigator : null;
+}
+
+/** The route a player built now would use: an explicit choice, else the
+ * device's default (the bridge when there is no device to ask). */
+export function resolveDirectOutput(
+	diagnostics: AudioDiagnostics,
+	device: DeviceInfo | null = defaultDevice()
+): boolean {
+	return diagnostics.directOutput ?? (device ? defaultDirectOutput(device) : false);
+}
 
 /** The slice of `Storage` this module uses, so tests can hand in a fake
  * (including one that throws). */
@@ -115,8 +157,8 @@ export function diagnosticsFromUrl(params: URLSearchParams, current: AudioDiagno
 	if (latency === 'playback' || latency === 'default') {
 		next = { ...(next ?? current), latencyPlayback: latency === 'playback' };
 	}
-	if (audio === 'direct' || audio === 'bridge') {
-		next = { ...(next ?? current), directOutput: audio === 'direct' };
+	if (audio === 'direct' || audio === 'bridge' || audio === 'auto') {
+		next = { ...(next ?? current), directOutput: audio === 'auto' ? null : audio === 'direct' };
 	}
 	return next;
 }
@@ -151,10 +193,3 @@ export function setAudioDiagnostics(next: AudioDiagnostics): void {
 export function initAudioDiagnosticsFromUrl(search: string): void {
 	audioDiagnostics.set(applyAudioDiagnosticsUrlFlags(new URLSearchParams(search)));
 }
-
-/** Whether the piece page currently open says its caller is an admin of the
- * piece's owning group. The piece page learns that client-side (from
- * `resolve/+server.ts`), not through `page.data`, so the Settings drawer
- * can't see it on its own; the piece page sets this while mounted. Only
- * used to decide whether to show the diagnostic toggles. */
-export const pieceAdminForDiagnostics = writable(false);

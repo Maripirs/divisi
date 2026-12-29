@@ -14,7 +14,8 @@ import {
 	stepInVoice,
 	systemStaffExtent,
 	barBandRects,
-	onsetAtPoint
+	onsetAtPoint,
+	onsetColumnRect
 } from './engineAdapter';
 
 /** A two-part score: a one-eighth pickup (numbered 0, a measure rest in
@@ -263,6 +264,43 @@ describe('onsetAtPoint', () => {
 		expect(onsetAtPoint(layout, onsetOf, 5, 270)).toBe(0);
 		// Far from every line.
 		expect(onsetAtPoint(layout, onsetOf, 40, 900)).toBeNull();
+	});
+});
+
+describe('onsetColumnRect', () => {
+	const head = (id: string, x: number, width = 12) => ({ id, bounds: { x, y: 0, width, height: 8 } });
+	// Two staves, two lines: bar 0 on the first, bar 1 on the second.
+	const layout = {
+		staffSpacePx: 10,
+		systems: [
+			{ measureIndices: [0], topY: 100, staffIndex: 0, spacingScale: 1 },
+			{ measureIndices: [0], topY: 200, staffIndex: 1, spacingScale: 1 },
+			{ measureIndices: [1], topY: 400, staffIndex: 0, spacingScale: 1 },
+			{ measureIndices: [1], topY: 500, staffIndex: 1, spacingScale: 1 }
+		],
+		measures: [
+			{ index: 0, staffIndex: 0, notes: [head('a', 30), head('b', 60, 6)] },
+			// A second displaced a head's width to the right of its partner.
+			{ index: 0, staffIndex: 1, notes: [head('c', 30), head('d', 42)] },
+			{ index: 1, staffIndex: 0, notes: [head('e', 30)] },
+			{ index: 1, staffIndex: 1, notes: [head('f', 30)] }
+		]
+	} as unknown as Parameters<typeof onsetColumnRect>[0];
+	const onsets: Record<string, number> = { a: 0, b: 0.25, c: 0, d: 0, e: 0.5, f: 0.5 };
+	const onsetOf = (id: string): number | undefined => onsets[id];
+
+	it('centres on the heads that start there, over the system’s staves', () => {
+		// Heads span 30..54: a space wider, centred on 42.
+		expect(onsetColumnRect(layout, onsetOf, 0)).toEqual({ x: 25, y: 90, width: 34, height: 160 });
+		expect(onsetColumnRect(layout, onsetOf, 0.5)).toEqual({ x: 25, y: 390, width: 22, height: 160 });
+	});
+
+	it('is at least two spaces wide', () => {
+		expect(onsetColumnRect(layout, onsetOf, 0.25)).toEqual({ x: 53, y: 90, width: 20, height: 160 });
+	});
+
+	it('is null where no note starts', () => {
+		expect(onsetColumnRect(layout, onsetOf, 0.125)).toBeNull();
 	});
 });
 

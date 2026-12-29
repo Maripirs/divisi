@@ -4,7 +4,6 @@
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { MAX_TEMPO_BPM, MIN_TEMPO_BPM, MidiPlayer } from '$lib/audio/player';
-	import { pieceAdminForDiagnostics } from '$lib/audio/audioDiagnostics';
 	import { extractYoutubeVideoId, YoutubeAudioPlayer } from '$lib/audio/youtubeAudioPlayer';
 	import { convertVisualParts } from '$lib/midi/musicXmlConverter';
 	import { buildAdaptiveStaffSections, type StaffLayoutSection } from '$lib/musicxml/adaptiveStaffLayout';
@@ -25,7 +24,6 @@
 		collapseToBaseRecord,
 		expandBaseRecord,
 		materializePartRecord,
-		matchingDisplayMode,
 		matchingMixMode,
 		mixerRows,
 		presetBalances,
@@ -47,6 +45,7 @@
 	import {
 		buildStepSequence,
 		otherStavesSounding,
+		pitchesSoundingAt,
 		practiceParts,
 		type PracticePart,
 		type PracticeStep
@@ -57,7 +56,14 @@
 	import SingGame from '$lib/components/SingGame.svelte';
 	import SingSettings from '$lib/components/SingSettings.svelte';
 	import type { NoteId, OnsetIndex, Score as EngineScore } from 'notation-engine';
+	import { midiPitchForEngineNote } from '$lib/components/score/engineAdapter';
 	import AnnotationSheet from '$lib/components/AnnotationSheet.svelte';
+	import DrawerShell from '$lib/components/ui/DrawerShell.svelte';
+	import DrawerSection from '$lib/components/ui/DrawerSection.svelte';
+	import DrawerLink from '$lib/components/ui/DrawerLink.svelte';
+	import Segmented from '$lib/components/ui/Segmented.svelte';
+	import Select from '$lib/components/ui/Select.svelte';
+	import ToggleRow from '$lib/components/ui/ToggleRow.svelte';
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
 	import { ANNOTATIONS_VISIBLE, PIECE_NOTES_VISIBLE } from '$lib/features';
 	import { listGuestGroupNotes, type PieceNote } from '$lib/api/pieceNotes';
@@ -107,14 +113,6 @@
 	let isOwningGroupAdmin = $state(false);
 	// Kept as the name the Piece Notes panel already binds to.
 	const canManagePieceNotes = $derived(isOwningGroupAdmin);
-	// TEMPORARY (CarPlay audio diagnostics): lets the Settings drawer show
-	// its admin-only audio toggles while an admin has a piece open. The
-	// drawer can't see `isOwningGroupAdmin` itself (it's resolved here,
-	// client-side, not in `page.data`). Reset on leaving the page.
-	$effect(() => {
-		pieceAdminForDiagnostics.set(isOwningGroupAdmin);
-		return () => pieceAdminForDiagnostics.set(false);
-	});
 	// A logged-in caller who isn't in this piece's group and couldn't be
 	// self-joined into it (e.g. the demo group) but opened it with a join
 	// code (`resolve/+server.ts`'s `viaJoinCode`): they get the guest view, so the member-only extras below (annotations, member
@@ -254,6 +252,8 @@
 	};
 	// The drawer's order: from the most of everyone to the least, then Custom.
 	const MIX_MODE_ORDER: readonly MixMode[] = ['everyone', 'mostlyMe', 'minusMe', 'custom'];
+	const MIX_MODE_OPTIONS = $derived(MIX_MODE_ORDER.map((mode) => ({ value: mode, label: MIX_MODE_LABELS[mode]() })));
+	const DISPLAY_MODE_OPTIONS = $derived(DISPLAY_MODES.map((mode) => ({ value: mode, label: DISPLAY_MODE_LABELS[mode]() })));
 
 	// Same labels/pattern as the Settings page's "Default voice" dropdown.
 	const VOICE_PART_LABELS: Record<VoicePart, () => string> = {
@@ -976,6 +976,57 @@
 		if (midiPitch !== null && !playing) player?.previewNote(midiPitch);
 	}
 
+	// What a tap between notes asked to sound, newest last (the e2e probe
+	// reads it: headless browsers play nothing).
+	let chordTaps: number[][] = [];
+
+	/** A tap between notes, in Listen or Step mode: the chord sounding at
+	 * that moment, every part and held notes included (`pitchesSoundingAt`,
+	 * as the review editor), through the synth's `previewChord`, so neither
+	 * the playback position nor Step's cursor moves. Silent while playing,
+	 * for the same reason as a note tap. Returns whether it sounded (the
+	 * score view then marks the column). */
+	function handleTimeClick(wholes: number): boolean {
+		if (!engineScore || !player || (practiceMode !== 'listen' && practiceMode !== 'step')) return false;
+		const playing = audioSource === 'reference' ? referencePlayer?.isPlaying : player.isPlaying;
+		if (playing) return false;
+		const pitches = pitchesSoundingAt(engineScore.score, engineScore.onsets, wholes);
+		if (pitches.length === 0) return false;
+		chordTaps = [...chordTaps.slice(-19), pitches];
+		player.previewChord(pitches.map((midiPitch) => ({ midiPitch, volume: 1 })));
+		return true;
+	}
+
+	// Dev or `?e2e` only: what a score tap sounded and where playback is, and
+	// where each drawn note is, so a test can tap a column.
+	onMount(() => {
+		if (!import.meta.env.DEV && !new URLSearchParams(location.search).has('e2e')) return;
+		const probe = {
+			chordTaps: () => chordTaps,
+			positionMs: () => positionMs,
+			stepIndex: () => stepState?.stepIndex ?? null,
+			notes: () =>
+				(engineScore?.score.staves ?? []).flatMap((staff, staffIndex) =>
+					staff.measures.flatMap((measure) =>
+						measure.notes.map((note) => ({
+							id: note.id,
+							staffIndex,
+							measureIndex: measure.index,
+							onset: engineScore?.onsets.onsetWholes(note.id) ?? null,
+							midi: midiPitchForEngineNote(note),
+							isGrace: note.isGrace
+						}))
+					)
+				),
+			noteRect: (id: NoteId) =>
+				scoreView && 'noteClientRect' in scoreView ? scoreView.noteClientRect(id) : null
+		};
+		(window as unknown as { __divisiPieceProbe?: typeof probe }).__divisiPieceProbe = probe;
+		return () => {
+			delete (window as unknown as { __divisiPieceProbe?: typeof probe }).__divisiPieceProbe;
+		};
+	});
+
 	// `ids` is a mixer row's full `deskIds` — one id for the focus voice's
 	// own desks (each is its own row), every desk of a non-focus voice
 	// otherwise (see `mixerRows`'s doc comment): moving that row's single
@@ -1159,7 +1210,10 @@
 		const nextStates = { ...visualStates };
 		for (const id of ids) nextStates[id] = nextState;
 		visualStates = nextStates;
-		displayMode = matchingDisplayMode(parsed?.parts ?? [], nextStates, voicePart, subPart);
+		// Stays on Custom even when the states happen to equal a preset (the
+		// bulbs only show in Custom, so switching would hide them mid-edit),
+		// as Mix's sliders stay on Custom.
+		displayMode = 'custom';
 		persistSettings();
 	}
 
@@ -1749,6 +1803,7 @@
 								scoreTheme={$resolvedTheme}
 								positionWholeNotes={msPerWholeNote > 0 ? positionMs / msPerWholeNote : 0}
 								onNoteClick={handleNoteClick}
+								onTimeClick={practiceMode === 'listen' || practiceMode === 'step' ? handleTimeClick : undefined}
 								annotations={ANNOTATIONS_VISIBLE ? ann.annotations : []}
 								annotateMode={ann.annotateMode && practiceMode === 'listen'}
 								onAnnotationPlace={ann.openCreate}
@@ -1992,44 +2047,53 @@
 			     applies to the current piece, per UX_WIREFRAME.md's
 			     Redundancy Rules ("Do not call the player drawer Settings").
 			     The account-wide screen keeps the "Settings" name. -->
-			<button class="menu-backdrop" onclick={() => (menuOpen = false)} aria-label={m.piece_close_practice_setup()}></button>
-			<aside class="menu-drawer" aria-label={m.piece_practice_setup()}>
-				<header class="menu-header">
-					<h2>{m.piece_practice_setup()}</h2>
-					<button class="icon-btn" onclick={() => (menuOpen = false)} aria-label={m.piece_close_practice_setup()}>
-						<svg viewBox="0 0 24 24" aria-hidden="true">
-							<path d="M18 6 6 18M6 6l12 12" />
-						</svg>
-					</button>
-				</header>
+			<DrawerShell
+				title={m.piece_practice_setup()}
+				closeLabel={m.piece_close_practice_setup()}
+				onclose={() => (menuOpen = false)}
+				layer={2}
+				busy={scoreRendering}
+			>
+				{#snippet status()}
+					{#if scoreRendering}
+						<!-- Sticks to the top of the drawer as you scroll, so the
+						     "your tap landed, the score is redrawing" hint stays next
+						     to whichever control was just used. The controls below go
+						     `inert` + dimmed for the same second or two. -->
+						<div class="menu-updating" role="status" aria-live="polite">
+							<span class="menu-updating__dot" aria-hidden="true"></span>
+							{m.piece_updating_score()}
+						</div>
+					{/if}
+				{/snippet}
 
-				{#if scoreRendering}
-					<!-- Sticks to the top of the drawer as you scroll, so the
-					     "your tap landed, the score is redrawing" hint stays next
-					     to whichever control was just used. The controls below go
-					     `inert` + dimmed for the same second or two. -->
-					<div class="menu-updating" role="status" aria-live="polite">
-						<span class="menu-updating__dot" aria-hidden="true"></span>
-						{m.piece_updating_score()}
-					</div>
-				{/if}
-
-				<div class="menu-body" class:menu-body--updating={scoreRendering} inert={scoreRendering}>
 				{#if hasPlayer && audioSource !== 'reference'}
 				<!-- F13: the mixer balances the synthesized mix's own parts —
 				     meaningless with no player at all (a PDF-only piece), and
 				     just as meaningless while the bottom bar is actually
 				     playing the reference recording's single audio track
 				     instead. -->
-				<section class="menu-section">
-					<h3>{m.piece_mix()}</h3>
-					<div class="segmented" role="group" aria-label={m.piece_mix_mode()}>
-						{#each MIX_MODE_ORDER as mode (mode)}
-							<button class:active={mixMode === mode} onclick={() => setMixMode(mode)}>
-								{MIX_MODE_LABELS[mode]()}
-							</button>
-						{/each}
-					</div>
+				<DrawerSection title={m.piece_mix()}>
+					<Segmented
+						label={m.piece_mix_mode()}
+						options={MIX_MODE_OPTIONS}
+						value={mixMode}
+						onchange={setMixMode}
+					/>
+					{#if viewMode === 'player' && practiceMode !== 'sing'}
+						<!-- Display sits with Mix: their Custom modes share the
+						     part rows below (bulb for Display, slider for Mix).
+						     The player view always has a player, so this is
+						     never hidden with Mix. -->
+						<DrawerSection sub title={m.settings_display()}>
+							<Segmented
+								label={m.piece_display_mode()}
+								options={DISPLAY_MODE_OPTIONS}
+								value={displayMode}
+								onchange={setDisplayMode}
+							/>
+						</DrawerSection>
+					{/if}
 					{#if displayMode === 'custom' || mixMode === 'custom'}
 					<!-- Only the focus voice gets one row per desk — every other
 					     section collapses to a single row covering all its desks
@@ -2077,78 +2141,76 @@
 						{/each}
 					</div>
 					{/if}
-				</section>
+				</DrawerSection>
 				{/if}
 				{#if hasPlayer}
 				<!-- F13: tempo only means anything against the synthesized
 				     mix — a PDF-only piece (or one whose PDF view is showing
 				     the reference recording, see the Mix section's own gate
 				     above) has no player-driven clock to speed up/slow down. -->
-				<section class="menu-section">
-					<div class="section-row">
-					<h3 id="tempo-heading">{m.piece_tempo()}</h3>
-					<div class="tempo-row" role="group" aria-labelledby="tempo-heading">
-						<button
-							type="button"
-							class="tempo-step-btn"
-							disabled={tempoBpm <= MIN_TEMPO_BPM}
-							aria-label={m.piece_decrease_tempo()}
-							onclick={() => stepTempo(-1)}
-						>
-							<svg viewBox="0 0 24 24" aria-hidden="true">
-								<path d="M5 12h14" />
-							</svg>
-						</button>
-						<span class="tempo-value">{tempoBpm} BPM <small>{tempoPercent(tempoBpm)}</small></span>
-						<button
-							type="button"
-							class="tempo-step-btn"
-							disabled={tempoBpm >= MAX_TEMPO_BPM}
-							aria-label={m.piece_increase_tempo()}
-							onclick={() => stepTempo(1)}
-						>
-							<svg viewBox="0 0 24 24" aria-hidden="true">
-								<path d="M12 5v14M5 12h14" />
-							</svg>
-						</button>
-					</div>
-					</div>
+				<DrawerSection title={m.piece_tempo()} headingId="tempo-heading">
+					{#snippet control()}
+						<div class="tempo-row" role="group" aria-labelledby="tempo-heading">
+							<button
+								type="button"
+								class="tempo-step-btn"
+								disabled={tempoBpm <= MIN_TEMPO_BPM}
+								aria-label={m.piece_decrease_tempo()}
+								onclick={() => stepTempo(-1)}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M5 12h14" />
+								</svg>
+							</button>
+							<span class="tempo-value">{tempoBpm} BPM <small>{tempoPercent(tempoBpm)}</small></span>
+							<button
+								type="button"
+								class="tempo-step-btn"
+								disabled={tempoBpm >= MAX_TEMPO_BPM}
+								aria-label={m.piece_increase_tempo()}
+								onclick={() => stepTempo(1)}
+							>
+								<svg viewBox="0 0 24 24" aria-hidden="true">
+									<path d="M12 5v14M5 12h14" />
+								</svg>
+							</button>
+						</div>
+					{/snippet}
 					{#if adminDefaultTempo !== null && tempoBpm !== adminDefaultTempo}
 						<button type="button" class="text-link section-link" onclick={() => setTempo(adminDefaultTempo)}>
 							{m.piece_reset_to_default({ bpm: adminDefaultTempo })}
 						</button>
 					{/if}
-				</section>
+				</DrawerSection>
 
-				<section class="menu-section">
-					<div class="section-row">
-					<h3 id="your-part-heading">{m.piece_your_part()}</h3>
-					<select
-						class="your-part-select"
-						aria-label={m.piece_your_part()}
-						value={voicePart}
-						onchange={(e) => {
-							setFocus((e.target as HTMLSelectElement).value as VoicePart);
-							voicePromptDismissed = true;
-						}}
-					>
-						{#each VOICE_PARTS as part (part)}
-							<option value={part}>{VOICE_PART_LABELS[part]()}</option>
-						{/each}
-					</select>
-					</div>
-					{#if desksForFocus.length > 1}
-						<p class="subsection-hint">{m.piece_specific_desk()}</p>
-						<div class="segmented" role="group" aria-label={m.piece_desk()}>
-							<button class:active={subPart === null} onclick={() => setSubPart(null)}>{m.piece_all()}</button>
-							{#each desksForFocus as desk (desk.id)}
-								<button class:active={subPart === desk.id} onclick={() => setSubPart(desk.id)}>
-									{desk.label}
-								</button>
+				<DrawerSection title={m.piece_your_part()} headingId="your-part-heading">
+					{#snippet control()}
+						<Select
+							label={m.piece_your_part()}
+							value={voicePart}
+							onchange={(value) => {
+								setFocus(value as VoicePart);
+								voicePromptDismissed = true;
+							}}
+						>
+							{#each VOICE_PARTS as part (part)}
+								<option value={part}>{VOICE_PART_LABELS[part]()}</option>
 							{/each}
-						</div>
+						</Select>
+					{/snippet}
+					{#if desksForFocus.length > 1}
+						<p class="subsection-hint">{m.settings_split_part()}</p>
+						<Segmented
+							label={m.settings_split_part()}
+							options={[
+								{ value: null, label: m.piece_all() },
+								...desksForFocus.map((desk) => ({ value: desk.id, label: desk.label }))
+							]}
+							value={subPart}
+							onchange={setSubPart}
+						/>
 					{/if}
-				</section>
+				</DrawerSection>
 				{/if}
 
 				{#if singing && singPanel}
@@ -2164,16 +2226,14 @@
 					     just one of the two has nothing to toggle, so it skips
 					     straight to that view with no menu section at all.
 					     Step and Sing stay on the score (see `setViewMode`). -->
-					<section class="menu-section">
-						<h3>{m.settings_view()}</h3>
-						<div class="segmented" role="group" aria-label={m.settings_view()}>
-							{#each availableViewModes as mode (mode)}
-								<button class:active={viewMode === mode} onclick={() => setViewMode(mode)}>
-									{VIEW_MODE_LABELS[mode]()}
-								</button>
-							{/each}
-						</div>
-					</section>
+					<DrawerSection title={m.settings_view()}>
+						<Segmented
+							label={m.settings_view()}
+							options={availableViewModes.map((mode) => ({ value: mode, label: VIEW_MODE_LABELS[mode]() }))}
+							value={viewMode}
+							onchange={setViewMode}
+						/>
+					</DrawerSection>
 				{/if}
 
 				{#if viewMode === 'pdf' && (hasPlayer || piece?.youtubeUrl)}
@@ -2186,26 +2246,22 @@
 					     with no reference recording has nothing to switch to).
 					     Leaving the PDF pane always snaps back to `'mix'` —
 					     see `setViewMode`. -->
-					<section class="menu-section">
-						<h3>{m.piece_audio_source()}</h3>
-						<div class="segmented" role="group" aria-label={m.piece_audio_source()}>
-							<button class:active={audioSource === 'mix'} disabled={!hasPlayer} onclick={() => setAudioSource('mix')}>
-								{m.piece_audio_source_mix()}
-							</button>
-							<button
-								class:active={audioSource === 'reference'}
-								disabled={!piece?.youtubeUrl}
-								onclick={() => setAudioSource('reference')}
-							>
-								{m.piece_audio_source_reference()}
-							</button>
-						</div>
+					<DrawerSection title={m.piece_audio_source()}>
+						<Segmented
+							label={m.piece_audio_source()}
+							options={[
+								{ value: 'mix' as const, label: m.piece_audio_source_mix(), disabled: !hasPlayer },
+								{ value: 'reference' as const, label: m.piece_audio_source_reference(), disabled: !piece?.youtubeUrl }
+							]}
+							value={audioSource}
+							onchange={setAudioSource}
+						/>
 						{#if audioSource === 'reference' && referencePlayerLoading}
 							<p class="status-note">{m.piece_reference_loading()}</p>
 						{:else if audioSource === 'reference' && referencePlayerError}
 							<p class="status-note status-note--error">{referencePlayerError}</p>
 						{/if}
-					</section>
+					</DrawerSection>
 				{/if}
 
 				<!-- Sing draws its own stage, so markup and display only show
@@ -2215,50 +2271,17 @@
 					     None/Mine/Group picker). "Show director markup" only
 					     applies to a group-owned piece. `PdfView` two-way-binds
 					     both. -->
-					<section class="menu-section">
-						<h3>{m.markup_visibility_heading()}</h3>
-						<button
-							type="button"
-							class="markup-toggle"
-							class:active={showMineMarkup}
-							role="switch"
-							aria-checked={showMineMarkup}
-							onclick={() => (showMineMarkup = !showMineMarkup)}
-						>
-							<span class="markup-toggle-box" aria-hidden="true"></span>
-							{m.markup_show_mine()}
-						</button>
+					<DrawerSection title={m.markup_visibility_heading()}>
+						<ToggleRow label={m.markup_show_mine()} bind:checked={showMineMarkup} />
 						{#if remoteMeta?.groupId}
-							<button
-								type="button"
-								class="markup-toggle"
-								class:active={showDirectorMarkup}
-								role="switch"
-								aria-checked={showDirectorMarkup}
-								onclick={() => (showDirectorMarkup = !showDirectorMarkup)}
-							>
-								<span class="markup-toggle-box" aria-hidden="true"></span>
-								{m.markup_show_director()}
-							</button>
+							<ToggleRow label={m.markup_show_director()} bind:checked={showDirectorMarkup} />
 						{/if}
-					</section>
-				{/if}
-
-				{#if viewMode === 'player' && practiceMode !== 'sing'}
-					<section class="menu-section">
-						<h3>{m.settings_display()}</h3>
-						<div class="segmented" role="group" aria-label={m.piece_display_mode()}>
-							{#each DISPLAY_MODES as mode (mode)}
-								<button class:active={displayMode === mode} onclick={() => setDisplayMode(mode)}>
-									{DISPLAY_MODE_LABELS[mode]()}
-								</button>
-							{/each}
-						</div>
-					</section>
+					</DrawerSection>
 				{/if}
 
 				{#if singing && singPanel}
 					<SingSettings game={singPanel} show="mic" />
+					<SingSettings game={singPanel} show="advanced" />
 				{/if}
 
 				<!-- Theme is app-wide, not per-piece — lives in Settings, not
@@ -2278,12 +2301,11 @@
 						     load guard) -- gating on the same `hasPlayer`/`hasPdfPane`
 						     this page already derives from `piece` keeps this link
 						     from ever going somewhere that 400s. -->
-						<a class="menu-link" href={lh(`/piece/${data.id}/review`)}>{m.piece_review_and_edit_score()}</a>
+						<DrawerLink href={lh(`/piece/${data.id}/review`)} label={m.piece_review_and_edit_score()} />
 					{/if}
 				</div>
 				{/if}
-				</div>
-			</aside>
+			</DrawerShell>
 		{/if}
 
 		<AnnotationSheet
@@ -2893,19 +2915,6 @@
 		color: var(--accent-contrast);
 	}
 
-	/* The drawer's controls share one height, and each option keeps to one
-	   line, taking the width its label needs. */
-	.menu-body .segmented {
-		padding: 2px;
-	}
-
-	.menu-body .segmented button {
-		flex: 1 1 auto;
-		min-height: 32px;
-		padding: 0.3rem 0.375rem;
-		white-space: nowrap;
-	}
-
 	.segmented button:disabled {
 		opacity: 0.4;
 		cursor: default;
@@ -2915,71 +2924,6 @@
 		color: var(--text-muted);
 		text-align: center;
 		padding: 3rem 0;
-	}
-
-	.menu-backdrop {
-		position: fixed;
-		inset: 0;
-		border: none;
-		background: rgba(10, 10, 20, 0.35);
-		z-index: 2;
-		cursor: default;
-	}
-
-	.menu-drawer {
-		position: fixed;
-		top: 0;
-		right: 0;
-		bottom: 0;
-		width: min(360px, 100vw);
-		display: flex;
-		flex-direction: column;
-		gap: 1.25rem;
-		overflow-y: auto;
-		padding: calc(1rem + env(safe-area-inset-top, 0px)) 1rem
-			calc(1.5rem + env(safe-area-inset-bottom, 0px));
-		border-left: 1px solid var(--border);
-		background: var(--surface);
-		box-shadow: var(--shadow);
-		z-index: 3;
-		animation: slide-in 0.18s ease-out;
-	}
-
-	@keyframes slide-in {
-		from {
-			transform: translateX(100%);
-		}
-
-		to {
-			transform: translateX(0);
-		}
-	}
-
-	.menu-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-	}
-
-	/* Holds every drawer section so they can all be dimmed/`inert` as one
-	   while the score re-engraves. One rhythm for all of them: the same gap
-	   and a hairline above each, SingSettings' sections included. */
-	.menu-body {
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		transition: opacity 0.15s ease;
-	}
-	.menu-body > :global(* + *) {
-		padding-top: 1rem;
-		border-top: 1px solid var(--border);
-	}
-	.menu-body--updating {
-		opacity: 0.45;
-		/* `inert` already blocks interaction; this is the belt-and-suspenders
-		   visual + a guard for anything that ignores `inert`. */
-		pointer-events: none;
 	}
 
 	.menu-updating {
@@ -3022,47 +2966,6 @@
 			animation: none;
 			opacity: 0.8;
 		}
-		.menu-body {
-			transition: none;
-		}
-	}
-
-	.menu-header h2 {
-		margin: 0;
-		color: var(--text);
-		font-size: 1.0625rem;
-		font-weight: 800;
-	}
-
-	/* Same button-shaped row with a trailing chevron as shell's
-	   `.list-row-link`, which this page doesn't load. */
-	.menu-link {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.5rem;
-		min-height: 2.75rem;
-		padding: 0.65rem 0.9rem;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface-2);
-		color: var(--text);
-		text-decoration: none;
-	}
-
-	.menu-link::after {
-		content: '';
-		flex: 0 0 auto;
-		width: 7px;
-		height: 7px;
-		border-top: 2px solid currentColor;
-		border-right: 2px solid currentColor;
-		transform: rotate(45deg);
-		opacity: 0.6;
-	}
-
-	.menu-link:hover {
-		border-color: var(--accent);
 	}
 
 	/* The drawer's closing row: the one defaults action, then the admin's
@@ -3072,90 +2975,6 @@
 		flex-direction: column;
 		align-items: flex-start;
 		gap: 0.75rem;
-	}
-
-	.menu-footer .menu-link {
-		align-self: stretch;
-	}
-
-	/* A section whose control fits beside its heading (Tempo, Your part). */
-	.section-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-		min-height: 36px;
-	}
-
-	.menu-section .section-row h3 {
-		margin: 0;
-	}
-
-	.menu-section h3 {
-		margin: 0 0 0.625rem;
-		color: var(--text-muted);
-		font-size: 0.8125rem;
-		font-weight: 700;
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-	}
-
-	/* F21: independent on/off markup-visibility toggles. */
-	.markup-toggle {
-		display: flex;
-		align-items: center;
-		gap: 0.55rem;
-		width: 100%;
-		min-height: 36px;
-		padding: 0.4rem 0.7rem;
-		margin-bottom: 0.5rem;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-md);
-		background: var(--surface);
-		color: var(--text);
-		font: inherit;
-		font-size: 0.875rem;
-		font-weight: 600;
-		text-align: left;
-		cursor: pointer;
-	}
-
-	.markup-toggle:last-child {
-		margin-bottom: 0;
-	}
-
-	.markup-toggle-box {
-		flex: none;
-		width: 1.1rem;
-		height: 1.1rem;
-		border: 2px solid var(--border);
-		border-radius: 0.35rem;
-		background: var(--surface-2);
-	}
-
-	.markup-toggle.active {
-		border-color: var(--accent);
-		background: color-mix(in srgb, var(--accent) 12%, transparent);
-		color: var(--accent);
-	}
-
-	.markup-toggle.active .markup-toggle-box {
-		border-color: var(--accent);
-		background: var(--accent);
-		box-shadow: inset 0 0 0 3px var(--surface);
-	}
-
-	.your-part-select {
-		min-width: 9rem;
-		min-height: 36px;
-		font: inherit;
-		font-size: 0.875rem;
-		font-weight: 600;
-		border: 1px solid var(--border);
-		background: var(--surface);
-		color: var(--text);
-		border-radius: var(--radius-md);
-		padding: 0.4rem 0.6rem;
 	}
 
 	.subsection-hint {

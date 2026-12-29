@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { navigating } from '$app/state';
-	import { invalidateAll } from '$app/navigation';
+	import { afterNavigate, invalidateAll } from '$app/navigation';
 	import '../app.css';
 	import favicon from '$lib/assets/favicon.svg';
 	import { initTheme } from '$lib/theme';
 	import { browser } from '$app/environment';
 	import { initAudioDiagnosticsFromUrl } from '$lib/audio/audioDiagnostics';
+	import { initProbeFromUrl, probe } from '$lib/audio/probeLog';
 	import SettingsDrawer from '$lib/components/SettingsDrawer.svelte';
 	import { m } from '$lib/paraglide/messages';
 
@@ -14,11 +15,25 @@
 
 	onMount(() => initTheme());
 
-	// TEMPORARY (CarPlay audio diagnostics, `$lib/audio/audioDiagnostics.ts`):
-	// `?latency=...` / `?audio=...` URL flags. Run in the script body, not
+	// The Advanced audio options' URL flags (`?latency=...` / `?audio=...`,
+	// `$lib/audio/audioDiagnostics.ts`). Run in the script body, not
 	// `onMount`, because a child route's `onMount` (the piece page creating
 	// its `MidiPlayer`) fires before this layout's own `onMount` would.
 	if (browser) initAudioDiagnosticsFromUrl(window.location.search);
+
+	// Dev-only audio probe log (`$lib/audio/probeLog.ts`, paired with
+	// `scripts/audio-probe.py`): `?probe=1` turns it on for the tab. Same
+	// script-body timing as above, so its `AudioContext` wrapper is in place
+	// before a child route's `onMount` builds a player.
+	if (browser && initProbeFromUrl(window.location.search)) {
+		afterNavigate(({ from, to, type }) =>
+			probe('nav', {
+				from: from ? from.url.pathname + from.url.search : null,
+				to: to ? to.url.pathname + to.url.search : null,
+				navType: type
+			})
+		);
+	}
 
 	// Cold-start reconcile: `+layout.server.ts` gave up waiting on a
 	// still-waking Backend and painted with an optimistic session (real id,

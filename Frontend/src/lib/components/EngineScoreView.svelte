@@ -13,6 +13,7 @@
 		midiPitchForEngineNote,
 		nearestByX,
 		onsetAtPoint,
+		onsetColumnRect,
 		printedMeasureNumber,
 		staffInkMap,
 		stepAcrossStaves,
@@ -57,7 +58,8 @@
 	 *   The tapped note itself takes the engine's selection colour
 	 *   (`renderer.setSelection`) until the cursor plays past it. A host
 	 *   with `onTimeClick` gets a tap that missed the notes as the written
-	 *   time under it instead.
+	 *   time under it instead, and when it sounds that time the column
+	 *   there flashes in the accent.
 	 * - Muted staves: `renderer.setStaffColors`, in `highlightedMutedInk`.
 	 * - Annotation markers: DOM buttons over the score, moved on every
 	 *   `layout` event.
@@ -139,8 +141,12 @@
 		 * Given, it changes what a near miss means: only a tap within half
 		 * a staff space of a note still lands on it, instead of on the
 		 * nearest note of the bar. The bar is still reported to
-		 * `onMeasureClick`. Not called in `annotateMode`. */
-		onTimeClick?: (wholeNotes: number) => void;
+		 * `onMeasureClick`. Not called in `annotateMode`. Returns whether it
+		 * sounded anything: `true` flashes the column there (a translucent
+		 * accent block over the system's staves, for about as long as the
+		 * preview chord sounds), `false` (silent: playing, a rest, a redraw
+		 * pending) leaves the score as it is. */
+		onTimeClick?: (wholeNotes: number) => boolean;
 	} = $props();
 
 	// Staff space at zoom 1: 10 px, the scale persisted zoom levels were
@@ -150,6 +156,10 @@
 	// `setZoom` relays the whole score out (a few hundred ms on a long one),
 	// so a pinch or a run of +/- taps previews with a CSS scale instead.
 	const ZOOM_SETTLE_MS = 250;
+	// How long a sounded column stays marked: the player's preview chord
+	// (600 ms) and then a fade (the `column-flash` animation runs the whole
+	// span).
+	const COLUMN_FLASH_MS = 1000;
 	// Fixed, distinct from the playback accent, in both themes.
 	const MARKER_COLOR = { light: '#b45309', dark: '#fbbf24' } as const;
 
@@ -225,6 +235,7 @@
 		container?.removeEventListener('click', handleContainerClick);
 		container?.removeEventListener('wheel', cancelFollow);
 		if (zoomTimer !== undefined) clearTimeout(zoomTimer);
+		if (columnTimer !== undefined) clearTimeout(columnTimer);
 		unsubscribeLayout?.();
 		view?.destroy();
 		view = undefined;
@@ -382,9 +393,13 @@
 
 	// Muted staves in `highlightedMutedInk`, the rest in the theme's ink.
 	// The renderer
-	// keeps the colours across relayouts, so only a new view, new states or
-	// a new theme repaint.
+	// keeps the colours across relayouts, so only a new score, new states or
+	// a new theme repaint. A new score usually loads into the same view
+	// (`mount`), hence `scoreVersion`: the states arrive with the new score's
+	// xml, before it has loaded, so without it a staff the old score didn't
+	// have (a part turned back on) would never get its colour.
 	$effect(() => {
+		scoreVersion;
 		const current = view;
 		const states = staffVisualStates ?? [];
 		const colors = palette(scoreTheme);
@@ -727,6 +742,48 @@
 		return out;
 	});
 
+	// --- Column flash -----------------------------------------------------
+
+	// The written time the last sounded column tap named, with a serial so
+	// a tap on the same column restarts the flash. `null` once it has faded
+	// or a note tap took over.
+	let column = $state<{ wholes: number; serial: number } | null>(null);
+	let columnSerial = 0;
+	let columnTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function flashColumn(wholes: number | null): void {
+		if (columnTimer !== undefined) clearTimeout(columnTimer);
+		columnTimer = undefined;
+		if (wholes === null) {
+			column = null;
+			return;
+		}
+		column = { wholes, serial: ++columnSerial };
+		columnTimer = setTimeout(() => {
+			columnTimer = undefined;
+			column = null;
+		}, COLUMN_FLASH_MS);
+	}
+
+	// The flashed column in container space, re-derived per layout (load,
+	// zoom, resize), so it follows the notes it marks.
+	let columnBox = $derived.by(() => {
+		layoutVersion;
+		const flash = column;
+		const current = view;
+		const transform = toContainer;
+		if (!flash || !current || !transform) return null;
+		const r = onsetColumnRect(current.layout, (id) => noteInfo.get(id)?.onset, flash.wholes);
+		if (!r) return null;
+		return {
+			serial: flash.serial,
+			x: transform.originX + r.x * transform.scale,
+			y: transform.originY + r.y * transform.scale,
+			width: r.width * transform.scale,
+			height: r.height * transform.scale
+		};
+	});
+
 	// --- Clicks ------------------------------------------------------------
 
 	/** A tap on the score: the note under it, else the nearest note in the
@@ -764,7 +821,7 @@
 			if (tapped && !annotateMode) onMeasureClick?.(printedMeasureNumber(tapped), tapped.index);
 			if (!noteId && timeTaps) {
 				const wholes = onsetAtPoint(current.layout, (id) => noteInfo.get(id)?.onset, layoutX, layoutY);
-				if (wholes !== null) onTimeClick?.(wholes);
+				flashColumn(wholes !== null && onTimeClick?.(wholes) ? wholes : null);
 				return;
 			}
 		}
@@ -772,6 +829,8 @@
 		const info = noteInfo.get(noteId);
 		const timestamp = info?.onset;
 		if (!info || timestamp === undefined) return;
+		// A note tap takes over from a chord still marked.
+		if (column) flashColumn(null);
 		if (annotateMode) onAnnotationPlace?.(timestamp);
 		// Step mode moves its own cursor there; no selection to paint.
 		else if (practiceNoteIds) onNoteClick?.(timestamp, midiPitchForEngineNote(info.note), noteId);
@@ -873,6 +932,20 @@
 					style:background={palette(scoreTheme).accent}
 				></div>
 			{/each}
+			{#if columnBox}
+				{#key columnBox.serial}
+					<div
+						class="column-flash"
+						data-testid="column-flash"
+						style:left="{columnBox.x}px"
+						style:top="{columnBox.y}px"
+						style:width="{columnBox.width}px"
+						style:height="{columnBox.height}px"
+						style:background={palette(scoreTheme).accent}
+						style:animation-duration="{COLUMN_FLASH_MS}ms"
+					></div>
+				{/key}
+			{/if}
 			{#if ringBox}
 				<div
 					class="note-ring"
@@ -988,6 +1061,27 @@
 		position: absolute;
 		border-radius: 4px;
 		opacity: 0.14;
+	}
+
+	/* A sounded column: the accent, a little stronger than the bar band,
+	   held while the chord sounds and then faded out. */
+	.column-flash {
+		position: absolute;
+		border-radius: 4px;
+		opacity: 0;
+		animation-name: column-flash;
+		animation-timing-function: ease-out;
+		animation-fill-mode: forwards;
+	}
+
+	@keyframes column-flash {
+		0%,
+		60% {
+			opacity: 0.22;
+		}
+		100% {
+			opacity: 0;
+		}
 	}
 
 	/* The playback cursor: a 3px accent pill. */

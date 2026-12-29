@@ -263,6 +263,42 @@ export function onsetAtPoint(
 	return Number.isFinite(earliest) ? earliest : null;
 }
 
+/** How wide (in staff spaces) the column highlight is at the least: a
+ * notehead and a little either side. */
+const COLUMN_MIN_WIDTH_SPACES = 2;
+
+/** The box (layout coordinates) that marks the column a chord tap sounded:
+ * the notes that start at `wholes` (on any staff of their bar), centred on
+ * the span of their heads, at least `COLUMN_MIN_WIDTH_SPACES` wide and half
+ * a space wider than that span either side, over the staves of their system
+ * (`systemStaffExtent`). `onsetOf` as for `onsetAtPoint`. `null` when no
+ * laid-out note starts there. */
+export function onsetColumnRect(
+	layout: Pick<LaidOutScore, 'measures' | 'systems' | 'staffSpacePx'>,
+	onsetOf: (noteId: NoteId) => number | undefined,
+	wholes: number
+): Rect | null {
+	let barIndex: number | null = null;
+	let left = Infinity;
+	let right = -Infinity;
+	for (const measure of layout.measures) {
+		if (barIndex !== null && measure.index !== barIndex) continue;
+		for (const note of measure.notes) {
+			const onset = onsetOf(note.id);
+			if (onset === undefined || Math.abs(onset - wholes) > EPSILON) continue;
+			barIndex = measure.index;
+			left = Math.min(left, note.bounds.x);
+			right = Math.max(right, note.bounds.x + note.bounds.width);
+		}
+	}
+	if (barIndex === null) return null;
+	const extent = systemStaffExtent(layout, barIndex);
+	if (!extent) return null;
+	const space = layout.staffSpacePx;
+	const width = Math.max(COLUMN_MIN_WIDTH_SPACES * space, right - left + space);
+	return { x: (left + right) / 2 - width / 2, y: extent.top, width, height: extent.bottom - extent.top };
+}
+
 /** The entry whose box centre is nearest `x` horizontally: given the notes
  * of the clicked measure, the one a click in empty staff space meant (the
  * engine's `hitTest` has no tolerance for a near miss). `null` when `boxes` is empty. */
