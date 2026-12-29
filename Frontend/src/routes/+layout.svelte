@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { navigating } from '$app/state';
-	import { afterNavigate, invalidateAll } from '$app/navigation';
+	import { navigating, updated } from '$app/state';
+	import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
 	import '../app.css';
 	import favicon from '$lib/assets/favicon.svg';
 	import { initTheme } from '$lib/theme';
@@ -12,6 +12,28 @@
 	import { m } from '$lib/paraglide/messages';
 
 	let { children, data } = $props();
+
+	// A new release is out (`version.pollInterval` in vite.config.ts): this
+	// tab's code names chunks the deploy deleted, so the next navigation is a
+	// full load instead of a client-side one that would 500.
+	beforeNavigate(({ willUnload, to }) => {
+		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
+	});
+
+	// Between polls, a missing chunk still fails the import: reload once
+	// (not in a loop if the chunk really is gone).
+	if (browser) {
+		window.addEventListener('vite:preloadError', (event) => {
+			try {
+				if (sessionStorage.getItem('divisi:chunk-reload') === location.href) return;
+				sessionStorage.setItem('divisi:chunk-reload', location.href);
+			} catch {
+				// No storage: still reload, a loop is still unlikely.
+			}
+			event.preventDefault();
+			location.reload();
+		});
+	}
 
 	onMount(() => initTheme());
 

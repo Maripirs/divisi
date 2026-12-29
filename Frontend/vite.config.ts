@@ -83,7 +83,12 @@ export default defineConfig({
 
 			// Deploy target settled: Cloudflare Workers/Pages. See
 			// Frontend/plan.md's Log.
-			adapter: adapter()
+			adapter: adapter(),
+			// A tab opened before a deploy asks for chunks the deploy deleted
+			// (Workers assets keep only the current build), and a client-side
+			// navigation then 500s. Polling lets the root layout spot a new
+			// release and turn the next navigation into a full load.
+			version: { pollInterval: 60_000 }
 		})
 	],
 	server: {
