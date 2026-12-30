@@ -15,13 +15,11 @@ current status. What it does:
    FluidSynth) plus multi-part MusicXML, cached per version. The current
    frontend actually synthesizes client-side and does not wire this up, but
    the pipeline and manifest endpoint exist.
-5. **OMR** — scanned-PDF → MusicXML/MIDI via Audiveris (primary) or oemer
-   (single-page fallback). Verified end-to-end on macOS against a real 4-part
-   choral scan — see "OMR engines" below for the local install recipe
-   (Audiveris correctly recovers per-part structure and lyrics; oemer
-   flattens parts and has no lyrics, confirming it's a last-resort fallback
-   only). The full OMR pipeline + in-app editor is currently parked on the
-   `omr-editor` branch — see the root `PLAN.md`.
+5. **OMR**: scanned PDF to MusicXML/MIDI via Audiveris, the sole engine.
+   Verified end-to-end on macOS against a real 4-part choral scan (Audiveris
+   correctly recovers per-part structure and lyrics); see "OMR engines" below
+   for the local install recipe and the Cloud Run worker. The in-app OMR
+   editor is still on the `omr-editor` branch; see the root `PLAN.md`.
 
 Uploaded files go to **Neon Object Storage** (S3-compatible, `uploads` bucket)
 when the `AWS_*` env vars are set, and fall back to local disk otherwise; the
@@ -34,12 +32,11 @@ install it locally with `brew install fluid-synth` (macOS) or `apt install fluid
 
 ## OMR engines
 
-Neither engine is a Python dependency (`pyproject.toml`) — both are external
-CLIs the wrappers `shutil.which()` and shell out to, same pattern as
-`fluidsynth`. Install path verified on macOS (arm64):
+Audiveris is not a Python dependency (`pyproject.toml`): it's an external CLI
+the wrapper `shutil.which()`es and shells out to, same pattern as `fluidsynth`.
+Install path verified on macOS (arm64):
 
-**Audiveris** (preferred — multi-page PDFs, correct per-part structure, OCR'd
-lyrics):
+**Audiveris** (multi-page PDFs, correct per-part structure, OCR'd lyrics):
 1. Download the latest `Audiveris-<version>-macosx-<arch>.dmg` from
    [GitHub releases](https://github.com/Audiveris/audiveris/releases/latest)
    (ships its own bundled JRE — no separate JDK install needed) and drag
@@ -60,26 +57,6 @@ lyrics):
 4. The 120s-per-step default (`sheetStepTimeOut`) is too tight for real
    scores — the app already passes `audiveris_step_timeout_seconds` (1800s
    default, see `app/core/config.py`) on every run, no manual flag needed.
-
-**oemer** (fallback — single page only, flattens parts, no lyrics):
-```bash
-# onnxruntime-gpu (oemer's declared dep) has no macOS wheel — install the
-# CPU package first, then oemer itself with --no-deps to skip that pull:
-pip install onnxruntime opencv-python-headless matplotlib pillow scipy \
-  "scikit-learn>=1.2" typing-extensions
-pip install --no-deps oemer
-```
-Two known bugs in oemer 0.1.8 itself (unmaintained since ~2022), both
-reproduced and worked around locally during OMR-pipeline testing — no upstream fix
-available, so these need re-patching in `site-packages/oemer/` after any
-fresh install until oemer cuts a new release:
-- `inference.py` hardcodes `CoreMLExecutionProvider` on macOS, which fails
-  mid-inference on Apple Silicon with recent onnxruntime (`error code: -1`);
-  drop it and use `["CPUExecutionProvider"]` on `sys.platform == "darwin"`.
-- `bbox.py`'s `find_lines()` assumes `cv2.HoughLinesP` always returns shape
-  `(N, 1, 4)`; modern `opencv-python-headless` (5.x) can return `(N, 4)`
-  directly, causing `IndexError: invalid index to scalar variable`. Reshape
-  defensively: `line = np.asarray(line).reshape(-1)` before indexing.
 
 ## Local dev
 
@@ -169,8 +146,8 @@ pipeline) are marked `@pytest.mark.integration`. Run everything by default, or
 `.venv/bin/python -m pytest -m "not integration"` on a host without
 `fluidsynth`.
 
-OMR tests force `shutil.which` to report both engines missing where that
-matters, so they pass regardless of whether Audiveris/oemer happen to be
+OMR tests force `shutil.which` to report the engine missing where that
+matters, so they pass regardless of whether Audiveris happens to be
 installed locally.
 
 CI (`.github/workflows/backend-ci.yml`) runs the full suite, including the

@@ -313,7 +313,7 @@ def merge_musicxml(
             m.number = n
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    # makeNotation=False: the measures came from Audiveris/oemer already
+    # makeNotation=False: the measures came from Audiveris already
     # fully notated. Letting music21 re-run makeRests/makeTies over the
     # stitched score both wastes time and crashes on measures whose
     # duration doesn't match their contents (common in a rough OMR page).
@@ -535,13 +535,25 @@ def run_omr_paged(
 
     for i, page_pdf in enumerate(page_pdfs, start=1):
         report.pages.append(_transcribe_page(i, page_pdf, _page_dir(output_dir, i), chosen))
+        # E11: rebuild the merge from pages 1..i after every page, so the
+        # read endpoints serve a growing `score.musicxml` / `paged-report.json`
+        # while the job is still `running`. `_finalize_paged_run` tolerates a
+        # partial or all-failed page list (`_safe_merge` swallows a merge
+        # failure, `_segment_pages` works on whatever is present), so a page-1
+        # failure still writes a report rather than aborting the loop. The
+        # end-of-run call below stays the authoritative one.
+        # Note: finalizing every page (segments + MIDI + JSON rewrite) is
+        # O(pages^2) work over a run; if it proves slow this could be trimmed
+        # to rewrite score.musicxml + report only and defer the per-segment
+        # files + MIDI to the final call. Not done now.
+        _finalize_paged_run(report, output_dir)
         if on_page_done is not None:
             on_page_done(i, total)
 
     if not any(p.ok for p in report.pages):
         raise OmrEngineError(
             f"paged run: every page failed ({total} pages). "
-            f"See pages/*/audiveris.log or oemer.log."
+            f"See pages/*/audiveris.log."
         )
 
     musicxml_path, midi_path = _finalize_paged_run(report, output_dir)

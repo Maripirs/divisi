@@ -1,5 +1,5 @@
 """B16 paged OMR: segmenting, the force-merge, and `run_omr_paged`'s
-end-to-end shape with the engine stubbed per page (no Audiveris/oemer
+end-to-end shape with the engine stubbed per page (no Audiveris
 install needed). Real `music21` throughout, not mocked.
 """
 
@@ -183,6 +183,55 @@ def test_one_failed_page_still_yields_the_rest(tmp_path, monkeypatch):
     assert report.failed_pages == [2]
     assert report.needs_review is True
     assert [s.pages for s in report.segments] == [[1], [3]]
+
+
+# --- E11: stream the merge after every page ---------------------------
+
+
+def test_finalize_runs_after_every_page_and_grows_the_report(tmp_path, monkeypatch):
+    _stub_engine(monkeypatch, {1: (4, 3), 2: (4, 3), 3: (4, 3)})
+
+    real_finalize = paged._finalize_paged_run
+    seen_page_counts: list[int] = []
+
+    def spy(report, output_dir):
+        seen_page_counts.append(len(report.pages))
+        return real_finalize(report, output_dir)
+
+    monkeypatch.setattr(paged, "_finalize_paged_run", spy)
+
+    mx, _mid, report = run_omr_paged(tmp_path / "src.pdf", tmp_path / "out")
+
+    # One in-loop finalize per page (over 1, 2, then 3 pages) plus the
+    # authoritative end-of-run call.
+    assert seen_page_counts == [1, 2, 3, 3]
+    assert len(report.pages) == 3
+    assert mx.is_file()
+
+    report_path = tmp_path / "out" / "paged-report.json"
+    assert report_path.is_file()
+    data = json.loads(report_path.read_text())
+    assert isinstance(data, dict)
+    assert isinstance(data["pages"], list)
+    assert [p["page"] for p in data["pages"]] == [1, 2, 3]
+    # The provisional whole-score merge parses.
+    assert len(list(converter.parse(str(mx)).parts)) == 4
+
+
+def test_mid_run_failed_page_survives_the_per_page_finalize(tmp_path, monkeypatch):
+    _stub_engine(monkeypatch, {1: (4, 3), 3: (4, 3)}, total=3)  # page 2 fails
+
+    mx, _mid, report = run_omr_paged(tmp_path / "src.pdf", tmp_path / "out")
+
+    assert report.failed_pages == [2]
+    assert mx.is_file()
+    data = json.loads((tmp_path / "out" / "paged-report.json").read_text())
+    assert data["failed_pages"] == [2]
+    assert isinstance(data["pages"], list) and len(data["pages"]) == 3
+    # `score.musicxml` is merged from pages 1 and 3 (3 + 3 bars); page 2
+    # contributed nothing.
+    merged = converter.parse(str(mx))
+    assert max(len(p.getElementsByClass(stream.Measure)) for p in merged.parts) == 6
 
 
 # --- B17: per-page progress + per-page re-run --------------------------

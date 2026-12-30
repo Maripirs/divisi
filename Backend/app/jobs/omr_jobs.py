@@ -24,7 +24,7 @@ from app.db.models import DraftKind, OmrJob, OmrJobStatus, PieceVersion, Version
 from app.omr.paged import run_omr_paged
 from app.omr.pipeline import OmrEngineUnavailable, run_omr
 from app.services.pieces import add_version, get_piece_or_404, working_draft
-from app.storage.files import load_file, save_file
+from app.storage.files import load_file, resolve_existing_source_path, save_file
 
 
 def _page_count(path: Path) -> int:
@@ -53,7 +53,17 @@ def run_omr_job(job_id: str) -> None:
 
         settings = get_settings()
         storage_dir = Path(settings.storage_dir)
-        source_path = storage_dir / job.source_file_path
+        # `source_file_path` may be an `obj/...` object-storage key, not a
+        # plain `storage_dir`-relative name. Resolve it (materializing from
+        # object storage into the local cache if needed) so the engine gets
+        # a real filesystem path.
+        try:
+            source_path = resolve_existing_source_path(job.source_file_path)
+        except FileNotFoundError as exc:
+            job.status = OmrJobStatus.failed
+            job.error_message = f"source file not found: {exc}"
+            db.commit()
+            return
         output_dir = _job_output_dir(job_id)
 
         # A multi-page PDF is transcribed page-by-page and re-merged so one
@@ -75,11 +85,39 @@ def run_omr_job(job_id: str) -> None:
 
         try:
             if use_paged:
+                # E11: commit the paged result-path fields up front so the
+                # read endpoints (`/paged-report`, `/pages/{n}/musicxml`,
+                # `/result/musicxml`) serve the streamed merge while the job
+                # is still `running`. These are the deterministic paths
+                # `_finalize_paged_run` (re)writes after every page; the
+                # endpoints 404 on `path.is_file()` until page 1's finalize
+                # has actually created the files, which is the right transient
+                # behaviour. `needs_review` is provisional here; the
+                # end-of-run block below is still the authority and overwrites
+                # it (and the paths) with the real values from `report`.
+                job.paged = True
+                job.needs_review = True
+                job.paged_report_path = str(
+                    (output_dir / "paged-report.json").relative_to(storage_dir)
+                )
+                job.result_musicxml_path = str(
+                    (output_dir / "score.musicxml").relative_to(storage_dir)
+                )
+                job.result_midi_path = str(
+                    (output_dir / "score.mid").relative_to(storage_dir)
+                )
+                db.commit()
                 try:
                     musicxml_path, midi_path, report = run_omr_paged(
                         source_path, output_dir, on_page_done=_on_page_done
                     )
                 except OmrEngineUnavailable:
+                    # Audiveris missing: fall back to the single-run pipeline
+                    # and undo the eager paged fields. The end-of-run block
+                    # below sets the real single-run result paths from the
+                    # `run_omr` return.
+                    job.paged = False
+                    job.paged_report_path = None
                     musicxml_path, midi_path = run_omr(source_path, output_dir)
                     report = None
             else:

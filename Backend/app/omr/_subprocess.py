@@ -1,8 +1,8 @@
 """Run an OMR engine subprocess while teeing its output to a log file.
 
-The engines (Audiveris, oemer) log each step as they go — on a long run
-that's the only progress signal there is. `run_logged` streams their
-combined stdout/stderr to this process's console *and* writes it to a
+Audiveris logs each step as it goes; on a long run that's the only
+progress signal there is. `run_logged` streams its combined
+stdout/stderr to this process's console *and* writes it to a
 `<engine>.log` file in the output directory, so there's a persistent
 record afterwards (a per-page `pages/pNN/audiveris.log` is the trail for
 diagnosing which page crashed a paged run — see `app/omr/paged.py`).

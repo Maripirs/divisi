@@ -78,6 +78,12 @@ def _materialize_object(key: str) -> Path:
     if cache_path.is_file():
         return cache_path
 
+    # No object-storage credentials configured (common in local dev): the
+    # bytes are unreachable here, so surface it as a clean 404 rather than
+    # letting boto3 raise deeper down.
+    if not settings.object_storage_enabled:
+        raise FileNotFoundError(key)
+
     try:
         obj = _s3_client().get_object(Bucket=settings.s3_bucket, Key=key)
     except ClientError as exc:

@@ -14,3 +14,6 @@ lyric_runs/
 
 # Per-piece rebuild scripts and manifests, kept locally, never committed.
 local_scripts/
+
+# Local dev override (MinIO for object storage). Not committed.
+docker-compose.override.yml

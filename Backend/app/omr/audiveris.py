@@ -34,8 +34,7 @@ def run_audiveris(source_path: Path, output_dir: Path) -> Path:
     resulting `.mxl` (compressed MusicXML) file.
 
     Audiveris natively treats a multi-page PDF as a single "book" and
-    exports one `.mxl` for it, which is why it's the preferred engine
-    over oemer's page-at-a-time image pipeline (see `pipeline.py`).
+    exports one `.mxl` for it (see `pipeline.py`).
     """
     bin_name = get_settings().audiveris_bin
     if shutil.which(bin_name) is None:

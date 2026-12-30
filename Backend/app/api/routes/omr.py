@@ -250,6 +250,9 @@ def get_job_result(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> FileResponse:
+    # E11: no status gate here, so this also serves the in-progress paged
+    # merge (`score.musicxml` / `score.mid`) once page 1's finalize has
+    # written it, while the job is still `running`.
     job = _get_own_job_or_404(job_id, current_user, db)
     result_path = {"musicxml": job.result_musicxml_path, "midi": job.result_midi_path}.get(kind)
     if result_path is None:

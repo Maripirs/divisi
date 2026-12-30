@@ -81,23 +81,19 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
-    # B8: OMR engine selection. "audiveris" is preferred (handles
-    # multi-page PDFs natively, correctly recovers multi-part structure
-    # and lyrics via OCR); "oemer" is a single-page-only fallback whose
-    # output flattens all staves into one part with no lyrics. Neither
-    # binary ships with the app — see Backend/README.md's OMR section for
-    # the local install recipe (verified working on macOS).
+    # B8: OMR engine selection. Audiveris is the sole engine: it handles
+    # multi-page PDFs natively and correctly recovers multi-part structure
+    # and lyrics via OCR. Its binary does not ship with the app; see
+    # Backend/README.md's OMR section for the local install recipe
+    # (verified working on macOS).
     omr_engine: str = "audiveris"
     audiveris_bin: str = "audiveris"
-    oemer_bin: str = "oemer"
     # B16: a PDF with more than one page is transcribed page-by-page and
     # re-merged (see app/omr/paged.py) so one bad page doesn't sink the
     # whole book export, which is Audiveris's all-or-nothing default.
     # A single-page input, or the case where Audiveris isn't installed,
     # falls back to the B8 single-run pipeline.
     omr_paged_multipage: bool = True
-    # DPI when rasterizing a page for oemer (which only takes images).
-    oemer_dpi: int = 300
     # Audiveris's own per-step timeout (its `sheetStepTimeOut` constant)
     # defaults to 120s, which real (non-trivial) scores routinely exceed —
     # e.g. HEADERS (OCR-based clef/key/time recognition) and HEADS took

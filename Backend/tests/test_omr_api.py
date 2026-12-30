@@ -682,3 +682,78 @@ def test_rerun_page_reports_a_page_that_still_fails(client, monkeypatch):
     assert body["still_failed"] is True
     assert body["measure_count"] == 0
     assert body["page_musicxml_url"] is None
+
+
+# --- E11: read endpoints serve a still-running paged job ----------------
+
+
+def test_running_paged_job_serves_the_streamed_artifacts(client):
+    """A paged job frozen mid-run (`status = running`, the eager E11 fields
+    set, page 1's finalize output on disk) already serves its paged report,
+    a page's MusicXML, and the provisional whole-score merge, with no wait
+    for `done`."""
+    from pathlib import Path
+
+    from app.core.config import get_settings
+    from app.db import models
+    from app.db import session as db_session
+    from app.jobs.omr_jobs import _job_output_dir
+
+    headers = _register_and_login(client, "e11running@example.com")
+
+    db = db_session.SessionLocal()
+    try:
+        user = db.query(models.User).filter_by(email="e11running@example.com").one()
+        job = models.OmrJob(
+            user_id=user.id,
+            status=models.OmrJobStatus.running,
+            source_file_path="unused.pdf",
+            paged=True,
+            needs_review=True,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        job_id = job.id
+
+        storage_dir = Path(get_settings().storage_dir)
+        out = _job_output_dir(job_id)
+        (out / "pages" / "p01").mkdir(parents=True, exist_ok=True)
+        (out / "score.musicxml").write_bytes(b"<score-partwise/>")
+        (out / "score.mid").write_bytes(b"MThd\x00\x00\x00\x06")
+        (out / "pages" / "p01" / "page.musicxml").write_bytes(b"<score-partwise><p1/></score-partwise>")
+        report = {
+            "total": 3,
+            "ok": 1,
+            "failed_pages": [],
+            "needs_review": True,
+            "combined_error": None,
+            "segments": [],
+            "unresolved_boundaries": [],
+            "pages": [
+                {"page": 1, "ok": True, "error": None, "start_measure": 1, "measure_count": 3},
+            ],
+        }
+        (out / "paged-report.json").write_text(json.dumps(report), encoding="utf-8")
+
+        job.paged_report_path = str((out / "paged-report.json").relative_to(storage_dir))
+        job.result_musicxml_path = str((out / "score.musicxml").relative_to(storage_dir))
+        job.result_midi_path = str((out / "score.mid").relative_to(storage_dir))
+        db.commit()
+    finally:
+        db.close()
+
+    polled = client.get(f"/omr/jobs/{job_id}", headers=headers).json()
+    assert polled["status"] == "running"
+
+    got_report = client.get(f"/omr/jobs/{job_id}/paged-report", headers=headers)
+    assert got_report.status_code == 200
+    assert [p["page"] for p in got_report.json()["pages"]] == [1]
+
+    got_page = client.get(f"/omr/jobs/{job_id}/pages/1/musicxml", headers=headers)
+    assert got_page.status_code == 200
+    assert b"<p1/>" in got_page.content
+
+    got_score = client.get(f"/omr/jobs/{job_id}/result/musicxml", headers=headers)
+    assert got_score.status_code == 200
+    assert got_score.content == b"<score-partwise/>"
