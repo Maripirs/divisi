@@ -76,7 +76,7 @@ in-app correction editor is the differentiator.
 - [ ] Any new migration verified from scratch against docker compose Postgres, never against the prod `.env`
 
 **Tasks (Claude):**
-- [ ] Commit the per-piece scripts and review manifests, reusable ones separated from one-offs
+- [x] Commit the per-piece scripts and review manifests, reusable ones separated from one-offs
 - [ ] Survey the scripts and list the repeated steps and their inputs
 - [ ] Turn the repeated steps into backend modules with tests (Lacrymosa demo or tiny made-up MusicXML, never `Backend/fixtures/SFCC` or lyric_runs)
 - [ ] Bring 74e408a and 6f7db89 (oemer removal, object-storage fix, paged finalize) over by cherry-pick or port, not a merge; the job writes the working draft
