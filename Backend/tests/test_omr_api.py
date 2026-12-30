@@ -13,6 +13,9 @@ producing logic in isolation with mocked engine calls.
 import io
 import json
 
+from app.db.models import DraftKind, PieceVersion
+from app.jobs import omr_jobs
+
 
 def _register_and_login(client, email, name="Name", password="hunter22"):
     client.post("/auth/register", json={"email": email, "name": name, "password": password})
@@ -267,9 +270,102 @@ def test_create_job_with_piece_id_auto_imports_a_draft_version(client, monkeypat
     assert entry["latest_omr_job"]["status"] == "done"
     assert entry["pending_generated_version_id"] is not None
     assert entry["pending_generated_version_id"] != original_version_id
-    # The draft carries the track's existing PDF forward, plus the derived MIDI.
+    # The draft carries the track's existing PDF forward, plus the cleaned MusicXML.
     assert entry["has_pdf"] is True
     assert entry["has_music"] is True
+
+
+_TINY_SCORE = b"""<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Soprano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef></attributes>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><type>whole</type>
+        <lyric><syllabic>single</syllabic><text>Ah</text></lyric></note>
+    </measure>
+  </part>
+</score-partwise>
+"""
+
+
+def _fake_run_omr_score(monkeypatch, musicxml: bytes | None) -> None:
+    """A fake engine that writes `musicxml` (or no MusicXML at all) plus a
+    MIDI file, for the draft-file tests below. The real cleanup runs on it."""
+    def fake_run_omr(source_path, output_dir):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        musicxml_path = output_dir / "score.musicxml"
+        if musicxml is not None:
+            musicxml_path.write_bytes(musicxml)
+        midi_path = output_dir / "score.mid"
+        midi_path.write_bytes(b"MThd fake midi bytes")
+        return musicxml_path, midi_path
+
+    monkeypatch.setattr(omr_jobs, "run_omr", fake_run_omr)
+    # The cleanup pass needs a real score; these tests are about the draft.
+    pass  # TMP
+
+
+def _run_piece_job(client, headers, piece_id):
+    created = client.post(
+        "/omr/jobs",
+        files={"file": ("score.pdf", io.BytesIO(b"%PDF-1.4 fake"), "application/pdf")},
+        data={"piece_id": piece_id},
+        headers=headers,
+    )
+    assert created.status_code == 201
+    return created.json()["id"]
+
+
+def test_omr_draft_file_is_the_cleaned_musicxml(client, monkeypatch, db_session):
+    headers = _register_and_login(client, "genxml@example.com")
+    _fake_run_omr_score(monkeypatch, _TINY_SCORE)
+    piece_id, _ = _upload_pdf_track(client, headers, "Sung Track")
+    job_id = _run_piece_job(client, headers, piece_id)
+
+    entry = _entry_for(client, headers, piece_id)
+    draft_id = entry["pending_generated_version_id"]
+    assert entry["pending_draft_kind"] == "omr"
+    assert entry["music_file_name"] == "score.musicxml"
+    served = client.get(f"/library/versions/{draft_id}/file", headers=headers)
+    assert served.status_code == 200
+    # The cleaned score (the raw merge is kept aside), not the MIDI.
+    output_dir = omr_jobs._job_output_dir(job_id)
+    assert (output_dir / "score.raw.musicxml").read_bytes() == _TINY_SCORE
+    assert served.content == (output_dir / "score.musicxml").read_bytes()
+    assert b"<lyric>" in served.content
+
+    draft = db_session.get(PieceVersion, draft_id)
+    assert draft.file_path.endswith(".musicxml")
+    assert draft.has_lyrics is True
+    assert draft.draft_kind == DraftKind.omr
+    assert draft.pdf_file_path is not None
+
+
+def test_omr_draft_without_lyrics_says_so(client, monkeypatch, db_session):
+    headers = _register_and_login(client, "genxml2@example.com")
+    _fake_run_omr_score(monkeypatch, _TINY_SCORE.replace(
+        b"<lyric><syllabic>single</syllabic><text>Ah</text></lyric>", b""))
+    piece_id, _ = _upload_pdf_track(client, headers, "Wordless Track")
+    _run_piece_job(client, headers, piece_id)
+
+    draft_id = _entry_for(client, headers, piece_id)["pending_generated_version_id"]
+    assert db_session.get(PieceVersion, draft_id).has_lyrics is False
+
+
+def test_omr_draft_falls_back_to_midi_without_musicxml(client, monkeypatch, db_session):
+    headers = _register_and_login(client, "genmidi@example.com")
+    _fake_run_omr_score(monkeypatch, None)
+    piece_id, _ = _upload_pdf_track(client, headers, "Midi Track")
+    _run_piece_job(client, headers, piece_id)
+
+    entry = _entry_for(client, headers, piece_id)
+    draft = db_session.get(PieceVersion, entry["pending_generated_version_id"])
+    assert draft.file_path.endswith(".mid")
+    assert draft.file_name == "score.mid"
+    assert draft.has_lyrics is False
+    assert entry["pending_draft_kind"] == "omr"
 
 
 def test_create_job_rejects_piece_id_the_caller_cannot_edit(client, monkeypatch):

@@ -261,6 +261,9 @@ def _omr_fields_batch(piece_ids: list[str], db: Session) -> dict[str, dict]:
             "pending_generated_version_id": (
                 pending_by_piece[piece_id].id if piece_id in pending_by_piece else None
             ),
+            "pending_draft_kind": (
+                pending_by_piece[piece_id].draft_kind if piece_id in pending_by_piece else None
+            ),
             "lyrics_pending_review": (
                 piece_id in pending_by_piece
                 and pending_by_piece[piece_id].draft_kind == DraftKind.lyrics_generation

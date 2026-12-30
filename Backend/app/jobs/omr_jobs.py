@@ -24,7 +24,7 @@ from app.db.models import DraftKind, OmrJob, OmrJobStatus, PieceVersion, Version
 from app.omr.cleanup import clean_score
 from app.omr.paged import run_omr_paged
 from app.omr.pipeline import OmrEngineUnavailable, run_omr
-from app.services.pieces import add_version, get_piece_or_404, working_draft
+from app.services.pieces import add_version, detect_has_lyrics, get_piece_or_404, working_draft
 from app.storage.files import load_file, resolve_existing_source_path, save_file
 
 
@@ -158,7 +158,7 @@ def run_omr_job(job_id: str) -> None:
         db.commit()
 
         # Job started against an existing track ("Generate music from PDF"
-        # on the Tracks tab): land the derived MIDI as a *draft* version on
+        # on the Tracks tab): land the cleaned MusicXML as a *draft* version on
         # that piece automatically. No submit/approve/distribute — OMR
         # output is rough, so an admin reviews it before it goes live.
         if job.piece_id is not None:
@@ -173,8 +173,30 @@ def run_omr_job(job_id: str) -> None:
         db.close()
 
 
+def _draft_music_file(job: OmrJob) -> tuple[str, str, bool]:
+    """The file a job's draft gets: `(stored copy, display name, has_lyrics)`.
+
+    The cleaned MusicXML (`clean_score` rewrites `score.musicxml` in place),
+    since Review & edit only opens MusicXML and it is the only form that
+    keeps lyrics. A job with no MusicXML on disk falls back to its MIDI,
+    which never carries lyrics. Always an own copy, not a pointer at the
+    job's output: a version's file must outlive the job (same reasoning as
+    `import_job_result`)."""
+    if job.result_musicxml_path:
+        try:
+            data = load_file(job.result_musicxml_path)
+        except FileNotFoundError:
+            data = None
+        if data:
+            suffix = Path(job.result_musicxml_path).suffix or ".musicxml"
+            name = f"score{suffix}"
+            return save_file(data, suffix=suffix), name, detect_has_lyrics(data, name)
+    suffix = Path(job.result_midi_path).suffix
+    return save_file(load_file(job.result_midi_path), suffix=suffix), f"score{suffix}", False
+
+
 def _import_draft_version(job: OmrJob, db) -> None:
-    """Turn a finished job's derived MIDI into a draft `PieceVersion` on
+    """Turn a finished job's cleaned MusicXML into a draft `PieceVersion` on
     `job.piece_id`. Deliberately does NOT reuse `POST /omr/jobs/{id}/import`
     (`app/api/routes/omr.py`): that path never carries the piece's current
     PDF forward, so an OMR'd draft would lose its readable score. Here the
@@ -191,10 +213,7 @@ def _import_draft_version(job: OmrJob, db) -> None:
         stale.reviewed_at = datetime.now(timezone.utc)
         db.flush()
 
-    # Own copy of the result MIDI, not a pointer at `result_midi_path` — a
-    # version's file must outlive the job (same reasoning as `import_job_result`).
-    suffix = Path(job.result_midi_path).suffix
-    midi_path = save_file(load_file(job.result_midi_path), suffix=suffix)
+    file_path, file_name, has_lyrics = _draft_music_file(job)
 
     latest = (
         db.query(PieceVersion)
@@ -205,10 +224,10 @@ def _import_draft_version(job: OmrJob, db) -> None:
     add_version(
         piece=piece,
         created_by=job.user_id,
-        file_path=midi_path,
+        file_path=file_path,
+        file_name=file_name,
         source=VersionSource.modification,
-        # The job's derived MIDI, never MusicXML -- never lyric-bearing.
-        has_lyrics=False,
+        has_lyrics=has_lyrics,
         draft_kind=DraftKind.omr,
         db=db,
         pdf_file_path=latest.pdf_file_path if latest is not None else None,

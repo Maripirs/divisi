@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.db.models import OmrJobStatus, OwnerType, VersionSource, VersionStatus
+from app.db.models import DraftKind, OmrJobStatus, OwnerType, VersionSource, VersionStatus
 
 # Admin-set hint for how a piece first presents to a viewer who has never
 # opened it. `None` = today's automatic behavior. `"score_reference"` seeds
@@ -167,6 +167,9 @@ class LibraryEntryOut(BaseModel):
     # used on this track.
     latest_omr_job: LibraryEntryOmrJobOut | None = None
     pending_generated_version_id: str | None = None
+    # What produced that waiting draft (`DraftKind`), null for a hand-made
+    # one. Review & edit shows the OMR cleanup report only for `omr`.
+    pending_draft_kind: DraftKind | None = None
     # Lyrics-status indicator (Tracks tab, admin-only): `has_lyrics` is the
     # piece's *live* version's `PieceVersion.has_lyrics`; `lyrics_pending_review`
     # is `True` only when `pending_generated_version_id` is set *and* that
