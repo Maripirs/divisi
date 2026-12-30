@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import pytest
 from music21 import converter, note, stream
@@ -19,6 +20,9 @@ from app.omr.paged import (
     rerun_page,
     run_omr_paged,
 )
+from app.omr.cleanup import clean_score
+from app.scoreimport.musicxml import serialize
+from tests.scoreimport_audiveris import audiveris_score, line
 
 
 def _write_score(path: Path, parts: int, measures: int) -> Path:
@@ -68,6 +72,42 @@ def test_merge_rest_pads_a_part_that_appears_late(tmp_path):
     for part in parts:
         assert len(part.getElementsByClass(stream.Measure)) == 4
     assert any("first appears here" in n for n in notes)
+
+
+def test_merge_starts_every_later_page_on_a_new_page(tmp_path):
+    p1 = _write_score(tmp_path / "p1.musicxml", parts=2, measures=2)
+    p2 = _write_score(tmp_path / "p2.musicxml", parts=2, measures=2)
+
+    out, _, _ = merge_musicxml([(1, p1), (2, p2)], tmp_path / "merged.musicxml")
+
+    for part in ET.parse(out).getroot().findall("part"):
+        prints = {m.get("number"): m.find("print") for m in part.findall("measure")}
+        assert prints["1"] is None or prints["1"].get("new-page") != "yes"
+        assert prints["3"] is not None and prints["3"].get("new-page") == "yes"
+
+
+def test_page_seam_keeps_voices_the_previous_system_hid(tmp_path):
+    """Page 1 ends on a system that prints one staff, page 2 starts with
+    both. Unmarked, the seam ran page 2's first system on from that one and
+    part linking dropped the voice it didn't print."""
+    labels = {"P1": "SOPRANO", "P2": "ALTO"}
+    clefs = {pid: "G2" for pid in labels}
+    p1 = tmp_path / "p1.musicxml"
+    p1.write_bytes(serialize(audiveris_score(labels, clefs, [
+        {"P1": [line("C5 D5 E5 F5")], "P2": [line("F4 G4 A4 G4")]},
+        {"P1": [line("G5 F5 E5 D5")]},
+    ])))
+    p2 = tmp_path / "p2.musicxml"
+    p2.write_bytes(serialize(audiveris_score(labels, clefs, [
+        {"P1": [line("C5 D5 E5 F5")], "P2": [line("E4 F4 G4 A4")]},
+    ])))
+    out, _, _ = merge_musicxml([(1, p1), (2, p2)], tmp_path / "score.musicxml")
+
+    clean_score(out, tmp_path / "score.mid", tmp_path)
+
+    alto = ET.parse(out).getroot().findall("part")[1]
+    pitched = [len(m.findall("note/pitch")) for m in alto.findall("measure")]
+    assert pitched == [4, 0, 4]
 
 
 # --- _segment_pages -----------------------------------------------------

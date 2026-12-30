@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pymupdf
-from music21 import converter, note, stream
+from music21 import converter, layout, note, stream
 
 from app.omr.audiveris import OmrEngineError, OmrEngineUnavailable, OmrRunAborted
 from app.omr.pipeline import _ENGINES, _musicxml_to_midi, _normalize_to_musicxml
@@ -219,6 +219,19 @@ def _full_measure_rest(number: int) -> stream.Measure:
     return m
 
 
+def _mark_new_page(measure: stream.Measure) -> None:
+    """Make `measure` start a new page (`<print new-page="yes">`). Audiveris
+    reads every page as its own book, so a page's first measure carries a
+    plain `<print>`; without the mark the merged score runs a page's first
+    system on from the previous page's last, and part linking
+    (`app/scoreimport/linking.py`) reads both as one system."""
+    existing = measure.getElementsByClass(layout.PageLayout).first()
+    if existing is not None:
+        existing.isNew = True
+    else:
+        measure.insert(0, layout.PageLayout(isNew=True))
+
+
 def _part_count(page_xml: Path) -> int:
     return len(list(converter.parse(str(page_xml)).parts))
 
@@ -290,6 +303,7 @@ def merge_musicxml(
 
         for idx, cp in enumerate(canonical):
             got = 0
+            start = len(cp.getElementsByClass(stream.Measure))
             if idx < len(page_parts):
                 measures = list(page_parts[idx].getElementsByClass(stream.Measure))
                 for m in measures:
@@ -305,6 +319,8 @@ def merge_musicxml(
                 )
             for _ in range(page_len - got):
                 cp.append(_full_measure_rest(0))
+            if total_measures:
+                _mark_new_page(cp.getElementsByClass(stream.Measure)[start])
 
         per_page_measures[page_no] = page_len
         total_measures += page_len
