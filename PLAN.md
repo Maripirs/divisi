@@ -47,15 +47,12 @@ An admin uploads a scanned PDF and ends up in Review & edit
 (`Frontend/src/routes/piece/[id]/review/`) on a draft MusicXML to correct,
 with no per-piece scripts.
 
-Today SFCC pieces are converted by one-off scripts in `Backend/scripts/`,
-all uncommitted: `build_der_abend_candidate.py`,
-`build_der_abend_measure_map.py`, `repair_der_abend_vocals.py`,
-`apply_der_abend_lyrics.py`, `build_the_fountain_candidate.py`,
-`apply_lily_monroe_lyrics.py`, `add_didnt_it_rain_lyrics.py`,
-`split_didnt_it_rain_women.py`, `assign_northern_land_divisi.py`,
-`repair_challenge_of_thor_divisi.py`, `repair_sfcc_lyrics_progress.py`,
-`ocr_scanned_lyric_strips.py`, the `scripts/reviews/` manifests, and edits to
-`create_review_lyrics_draft.py` and `update_reviewed_score_draft.py`.
+SFCC pieces were converted by per-piece scripts. Those now live in the
+gitignored `Backend/local_scripts/` (with their `reviews/` manifests and
+frozen OMR files). The reusable steps are tested modules: `Backend/app/scoreimport/`
+(`musicxml`, `measures`, `parts`, `lyrics`, `manifest`, `staffs`, `vision_ocr`)
+and `app/lyrics/reviewed.py` plus `parse_syllables` in `app/lyrics/text.py`.
+The generic `Backend/scripts/` are thin CLIs over them.
 
 On `main` the backend OMR stack already exists: `Backend/app/omr/`
 (`audiveris.py`, `oemer.py`, `paged.py`, `pipeline.py`, `_subprocess.py`),
@@ -76,9 +73,9 @@ in-app correction editor is the differentiator.
 - [ ] Any new migration verified from scratch against docker compose Postgres, never against the prod `.env`
 
 **Tasks (Claude):**
-- [x] Commit the per-piece scripts and review manifests, reusable ones separated from one-offs
-- [ ] Survey the scripts and list the repeated steps and their inputs
-- [ ] Turn the repeated steps into backend modules with tests (Lacrymosa demo or tiny made-up MusicXML, never `Backend/fixtures/SFCC` or lyric_runs)
+- [x] Per-piece scripts moved out of git into gitignored Backend/local_scripts/
+- [x] Survey the scripts and list the repeated steps and their inputs
+- [x] Turn the repeated steps into backend modules with tests (Lacrymosa demo or tiny made-up MusicXML, never `Backend/fixtures/SFCC` or lyric_runs)
 - [ ] Bring 74e408a and 6f7db89 (oemer removal, object-storage fix, paged finalize) over by cherry-pick or port, not a merge; the job writes the working draft
 - [ ] Audiveris on Google Cloud Run (decided 2026-12-29; Render free has 512 MB RAM): Docker image, the backend calls it per job and stores the MusicXML
 - [ ] Frontend: PDF upload, job progress (port `omrJobs.svelte.ts`), then open Review & edit on the draft
@@ -202,4 +199,6 @@ Human-only checks on real devices and accounts.
 - Server-rendered stems pipeline is dormant: soundfont quality unheard, live tempo would need time-stretching.
 - Always build the frontend with `PUBLIC_API_BASE_URL` set (`.env.production`), never a bare build.
 - `generate-lyrics` layers onto the live version's old lyrics; regenerate from the pre-lyrics source first.
+- Score import steps seen in the per-piece scripts but not extracted yet: prepend rest bars a source lacks (pickup or piano intro), copy lyrics from a prior approved version through a measure map, move a passage between two parts' staves, write the `divisi-staff-layout` miscellaneous field, an OCR lyric typo table, fetch a pinned source from object storage with its SHA check.
+- Point the scripts in `Backend/local_scripts/` at `app/scoreimport/` (they still carry their own copies of onsets, syllables and chord splits).
 - God-file cleanup: `groups/[id]/+page.svelte` tabs, `ResponsibilitiesTab`, `db/models/` split, player composables.
