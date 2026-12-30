@@ -48,6 +48,28 @@ notation-engine engraving, and a real Backend round-trip.
   to pick one); it writes a draft and discards it, so local only.
   `E2E_SHOTS_DIR` saves desktop and phone screenshots.
 
+- `omr-flow.spec.ts`: M1 "PDF to score" with the OMR worker faked, so the
+  real Backend job runs (paged run, part linking and clef snap, draft
+  import). "New piece from PDF", "Reading page N of M" on the card, the
+  header alert, Review & edit on the draft (PDF beside it, the
+  low-confidence systems, a tap selects that system's bars), Discard back
+  to the Tracks tab, "Generate score from PDF" from the edit panel; then a
+  failed job's error, alert and Try again. `fakeOmrWorker.ts` is the fake:
+  the spec starts it on `E2E_OMR_WORKER_PORT` and answers each page with a
+  canned Audiveris-shaped page after 4 s (`mode = 'fail'` answers 422).
+  The spec makes its own pieces in the test user's first admin group
+  (`E2E_OMR_GROUP_ID` to pick one) and deletes them. Local only, and it
+  skips unless `E2E_OMR_WORKER_PORT` is set:
+
+  ```sh
+  # from Backend/: the api container, pointed at the fake worker on :8790
+  docker compose -f docker-compose.yml -f docker-compose.omr-e2e.yml up -d --no-deps api
+  # from Frontend/
+  E2E_OMR_WORKER_PORT=8790 npx playwright test omr-flow
+  # afterwards, back on the local Audiveris path
+  (cd ../Backend && docker compose up -d --no-deps api)
+  ```
+
 ## Running
 
 ```sh

@@ -1,0 +1,14 @@
+# Local dev only: points the api at the fake OMR worker that
+# `Frontend/e2e/omr-flow.spec.ts` runs on the host (see Frontend/e2e/README.md).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.omr-e2e.yml up -d api
+#
+# Plain `docker compose up -d api` puts it back on the local Audiveris path.
+services:
+  api:
+    environment:
+      OMR_WORKER_URL: http://host.docker.internal:8790
+      OMR_WORKER_TOKEN: divisi-e2e
+      OMR_WORKER_RETRY_DELAY_SECONDS: "1"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
