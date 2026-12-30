@@ -8,12 +8,14 @@ MusicXML reader does.
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from copy import deepcopy
 from xml.etree import ElementTree as ET
 
 _STEPS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _DOCTYPE = re.compile(rb"<!DOCTYPE[^>]+>")
+_ATTRIBUTE_ORDER = ("divisions", "key", "time", "staves", "part-symbol", "instruments",
+                    "clef", "staff-details", "transpose", "directive", "measure-style")
 PARTWISE_DOCTYPE = (
     '<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" '
     '"http://www.musicxml.org/dtds/partwise.dtd">'
@@ -90,6 +92,46 @@ def find_measure(part: ET.Element, number: int | str) -> ET.Element:
     if len(matches) != 1:
         raise ValueError(f"Expected one measure {number} in part {part.get('id')}, found {len(matches)}")
     return matches[0]
+
+
+def keyed_measures(part: ET.Element) -> dict[str, ET.Element]:
+    """Measures by key: the number, plus "#2", "#3" for repeated numbers.
+
+    Audiveris repeats a number when it splits a measure across a page
+    turn, so the number alone is not unique.
+    """
+    seen: Counter = Counter()
+    result = {}
+    for measure in part.findall("measure"):
+        number = measure.get("number", "")
+        seen[number] += 1
+        result[number if seen[number] == 1 else f"{number}#{seen[number]}"] = measure
+    return result
+
+
+def is_new_system(measure: ET.Element) -> bool:
+    printed = measure.find("print")
+    return printed is not None and (printed.get("new-system") == "yes" or printed.get("new-page") == "yes")
+
+
+def put_attribute(measure: ET.Element, element: ET.Element) -> None:
+    """Add a copy of an `<attributes>` child in schema order, unless one is there."""
+    attributes = measure.find("attributes")
+    if attributes is None:
+        attributes = ET.Element("attributes")
+        index = 1 if len(measure) and measure[0].tag == "print" else 0
+        measure.insert(index, attributes)
+    existing = attributes.find(element.tag)
+    if existing is not None:
+        return
+    rank = _ATTRIBUTE_ORDER.index(element.tag) if element.tag in _ATTRIBUTE_ORDER else len(_ATTRIBUTE_ORDER)
+    position = len(attributes)
+    for i, child in enumerate(attributes):
+        other = _ATTRIBUTE_ORDER.index(child.tag) if child.tag in _ATTRIBUTE_ORDER else len(_ATTRIBUTE_ORDER)
+        if other > rank:
+            position = i
+            break
+    attributes.insert(position, deepcopy(element))
 
 
 def parts_by_id(root: ET.Element) -> dict[str, ET.Element]:
