@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Logo from './Logo.svelte';
+	import OmrJobAlerts from './OmrJobAlerts.svelte';
 	import { settingsDrawer } from '$lib/stores/settingsDrawer.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -30,6 +31,10 @@
 				<span>Divisi</span>
 			</a>
 			<div class="brand-row-actions">
+				<!-- Reads its own store, no props: an admin hears that a score
+				     from PDF they started is done on whatever screen they're on.
+				     Renders nothing for anyone without a recent job. -->
+				<OmrJobAlerts />
 				<button class="settings-link" onclick={() => (settingsDrawer.open = true)} aria-label={m.settings_title()}>
 				<svg viewBox="0 0 24 24" aria-hidden="true">
 					<circle cx="12" cy="12" r="3" />

@@ -9,6 +9,7 @@ export type GroupRole = 'admin' | 'member';
 export type VersionStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 export type VersionSource = 'original' | 'modification';
 export type OwnerType = 'user' | 'group';
+export type OmrJobStatus = 'pending' | 'running' | 'done' | 'failed';
 
 export interface GroupOut {
 	id: string;
@@ -461,6 +462,18 @@ export interface LibraryEntryOut {
 	 * Null when nothing's pending. See `working_draft`/
 	 * `pending_generated_version_id` in `Backend/app/services/pieces.py`. */
 	pending_generated_version_id: string | null;
+	/** The newest OMR job ("Generate score from PDF") on this track, or
+	 * null if none ever ran. Mirrors `LibraryEntryOmrJobOut`: `pages_done`
+	 * / `pages_total` are set from the start of a paged run. */
+	latest_omr_job: {
+		id: string;
+		status: OmrJobStatus;
+		error_message: string | null;
+		paged: boolean;
+		needs_review: boolean | null;
+		pages_done: number | null;
+		pages_total: number | null;
+	} | null;
 	/** Lyrics-status indicator (Tracks tab, admin-only). `has_lyrics` is
 	 * the piece's *live* version's `PieceVersion.has_lyrics`.
 	 * `lyrics_pending_review` is true only when `pending_generated_version_id`
@@ -506,4 +519,44 @@ export interface PieceVersionOut {
 export interface WorkingDraftOut {
 	version: PieceVersionOut;
 	forked_from_live: boolean;
+}
+
+/** `GET /omr/jobs/{id}`: one OMR job's status, per-page progress and
+ * result links. Mirrors `Backend/app/api/schemas/omr.py`'s `OmrJobOut`. */
+export interface OmrJobOut {
+	id: string;
+	piece_id: string | null;
+	status: OmrJobStatus;
+	error_message: string | null;
+	musicxml_url: string | null;
+	midi_url: string | null;
+	paged: boolean;
+	/** True when a paged merge left unresolved joins, or part linking placed
+	 * a system with low confidence: the draft needs a closer review. */
+	needs_review: boolean | null;
+	report_url: string | null;
+	cleanup_report_url: string | null;
+	pages_done: number | null;
+	pages_total: number | null;
+	created_at: string;
+	updated_at: string;
+}
+
+/** One row of `GET /omr/jobs`: the caller's own OMR jobs, newest first,
+ * with the piece's title and group for the header alert.
+ * `pending_generated_version_id` is the piece's waiting draft, if any.
+ * Mirrors `OmrJobListItemOut`. */
+export interface OmrJobListItem {
+	id: string;
+	status: OmrJobStatus;
+	error_message: string | null;
+	piece_id: string | null;
+	piece_title: string | null;
+	group_id: string | null;
+	pending_generated_version_id: string | null;
+	needs_review: boolean | null;
+	pages_done: number | null;
+	pages_total: number | null;
+	created_at: string;
+	updated_at: string;
 }

@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import FileSlot from '$lib/components/FileSlot.svelte';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
@@ -11,6 +13,8 @@
 	import { pieceAvailability, resourceCount } from '$lib/pieces/availability';
 	import { parseMusicBytes } from '$lib/pieces/parseMusicBytes';
 	import { withSubmitting } from '$lib/utils/enhance';
+	import { omrJobs } from '$lib/stores/omrJobs.svelte';
+	import { canStartJob, isActive, jobProgress, type OmrJobSnapshot } from '$lib/omr/jobState';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
 	import { pieceHref } from '$lib/cleanUrls';
@@ -63,6 +67,83 @@
 	// "Archive track" and the "Archived" section's per-row Restore.
 	let archivingTrack = $state(false);
 	let restoringPieceId = $state<string | null>(null);
+	// M1 "Generate score from PDF" (admin only): the track whose job request
+	// is in flight, and the one the last request came from, so its error
+	// shows on that card. "New piece from PDF" is its own reveal form.
+	let generatingPieceId = $state<string | null>(null);
+	let omrRequestPieceId = $state<string | null>(null);
+	let showNewFromPdfForm = $state(false);
+	let newFromPdfFiles = $state<FileList | null>(null);
+	let creatingFromPdf = $state(false);
+
+	// Hand every track's latest OMR job to the shared store, which polls the
+	// ones still running (`GET /omr/jobs/{id}`). `untrack` because `watch`
+	// reads the store's own map; only new page data should rerun this.
+	$effect(() => {
+		if (mode !== 'admin') return;
+		const jobs = data.tracks.flatMap((t) => (t.latest_omr_job ? [t.latest_omr_job] : []));
+		untrack(() => jobs.forEach((job) => omrJobs.watch(job)));
+	});
+
+	// A polled job just finished: reload so its card shows the new draft.
+	let lastSettled = omrJobs.settledCount;
+	$effect(() => {
+		const n = omrJobs.settledCount;
+		if (n === lastSettled) return;
+		lastSettled = n;
+		void invalidateAll();
+	});
+
+	/** The freshest view of a track's latest job: the store's polled copy
+	 * when it has one, else the page data's. */
+	function liveJob(track: PageData['tracks'][number]): OmrJobSnapshot | null {
+		const job = track.latest_omr_job;
+		return job ? (omrJobs.get(job.id) ?? job) : null;
+	}
+
+	function progressText(job: OmrJobSnapshot): string {
+		const p = jobProgress(job);
+		switch (p.kind) {
+			case 'queued':
+				return m.groups_omr_queued();
+			case 'reading':
+				return m.groups_omr_reading({ page: p.page, total: p.total });
+			case 'finishing':
+				return m.groups_omr_finishing();
+			case 'failed':
+				return p.error ? m.groups_omr_failed({ error: p.error }) : m.groups_omr_failed_unknown();
+			default:
+				return m.groups_omr_working();
+		}
+	}
+
+	/** "New piece from PDF": closes only on success, so a refusal (no PDF,
+	 * upload error) stays readable next to what was typed. */
+	const submitNewFromPdf: SubmitFunction = () => {
+		creatingFromPdf = true;
+		omrJobs.expect();
+		return async ({ result, update }) => {
+			creatingFromPdf = false;
+			if (result.type === 'success') showNewFromPdfForm = false;
+			await update();
+		};
+	};
+
+	/** The generate/retry forms: remember which card asked so a refusal
+	 * renders there, and close the edit panel once the job has started so
+	 * the card face shows its progress. */
+	function withOmrRequest(pieceId: string): SubmitFunction {
+		return () => {
+			generatingPieceId = pieceId;
+			omrRequestPieceId = pieceId;
+			omrJobs.expect();
+			return async ({ result, update }) => {
+				generatingPieceId = null;
+				if (result.type === 'success' && editingDetailsPieceId === pieceId) editingDetailsPieceId = null;
+				await update();
+			};
+		};
+	}
 
 	// `archived_at` is only ever set on an entry the caller admins (the
 	// Backend never sends an archived piece to a member), so this split
@@ -186,7 +267,12 @@
 			{@const availableHasPlayer = availability.hasPlayer}
 			{@const availableHasReference = availability.hasReference}
 			{@const availableHasPdf = availability.hasPdf}
-		<section class="card track-card">
+			{@const omrJob = mode === 'admin' ? liveJob(track) : null}
+			{@const omrCanStart = canStartJob({
+				latest_omr_job: omrJob,
+				pending_generated_version_id: track.pending_generated_version_id
+			})}
+		<section class="card track-card" id={`track-${track.piece_id}`}>
 			<div class="track-card-row">
 			<div class="track-info">
 				{#if mode === 'admin' && editingDetailsPieceId === track.piece_id}
@@ -318,6 +404,43 @@
 						</div>
 					</form>
 
+					<!-- M1 step 1, "Generate score from PDF": OMR on the track's
+					     current PDF, saved as its working draft for Review & edit.
+					     Its own <form> (can't nest in the edit form above). While a
+					     job runs or a draft waits the button is replaced by why:
+					     a second job would overwrite that draft. -->
+					{#if track.has_pdf}
+						<div class="edit-section">
+							{#if omrJob && isActive(omrJob.status)}
+								<p class="card-note">{progressText(omrJob)}</p>
+							{:else if !omrCanStart}
+								<p class="card-note">{m.groups_omr_draft_waiting()}</p>
+							{:else}
+								<form
+									method="POST"
+									action="?/generateTrackFromPdf"
+									use:enhance={withOmrRequest(track.piece_id)}
+								>
+									<input type="hidden" name="pieceId" value={track.piece_id} />
+									<input type="hidden" name="versionId" value={track.version_id} />
+									<div class="btn-row">
+										<button
+											type="submit"
+											class="btn btn-outline"
+											disabled={generatingPieceId !== null || savingDetails}
+										>
+											{generatingPieceId === track.piece_id ? m.groups_omr_starting() : m.groups_omr_generate()}
+										</button>
+									</div>
+								</form>
+								<p class="card-note">{m.groups_omr_generate_hint()}</p>
+							{/if}
+							{#if form?.form === 'generateFromPdf' && form?.error && omrRequestPieceId === track.piece_id}
+								<p class="error">{form.error}</p>
+							{/if}
+						</div>
+					{/if}
+
 					<!-- Archive: hides the track from members and guests, nothing
 					     deleted. Its own `<form>` (can't nest inside the edit form
 					     above), and deliberately not behind a confirm step: it's
@@ -436,6 +559,37 @@
 						<p class="card-meta">
 							{track.default_tempo_bpm ? m.groups_default_tempo({ bpm: track.default_tempo_bpm }) : m.groups_default_tempo_midi()}
 						</p>
+						<!-- M1 step 3: the latest OMR job on the card face. Running:
+						     "Reading page N of M" from the store's poll. Failed: the
+						     error and a retry, unless a draft blocks it. Done with
+						     its draft waiting: straight to Review & edit. -->
+						{#if omrJob && isActive(omrJob.status)}
+							<p class="card-meta omr-status" role="status">
+								<span class="omr-status-dot" aria-hidden="true"></span>{progressText(omrJob)}
+							</p>
+						{:else if omrJob?.status === 'failed' && omrCanStart && track.has_pdf}
+							<div class="omr-status omr-status--failed">
+								<p class="error">{progressText(omrJob)}</p>
+								<form
+									method="POST"
+									action="?/generateTrackFromPdf"
+									use:enhance={withOmrRequest(track.piece_id)}
+								>
+									<input type="hidden" name="pieceId" value={track.piece_id} />
+									<input type="hidden" name="versionId" value={track.version_id} />
+									<button type="submit" class="text-link" disabled={generatingPieceId !== null}>
+										{generatingPieceId === track.piece_id ? m.groups_omr_starting() : m.groups_omr_retry()}
+									</button>
+								</form>
+							</div>
+						{:else if omrJob?.status === 'done' && track.pending_generated_version_id && !track.lyrics_pending_review}
+							<p class="card-meta omr-status">
+								<a class="text-link" href={lh(`/piece/${track.piece_id}/review`)}>{m.groups_omr_draft_ready()}</a>
+							</p>
+						{/if}
+						{#if form?.form === 'generateFromPdf' && form?.error && omrRequestPieceId === track.piece_id}
+							<p class="error">{form.error}</p>
+						{/if}
 						<button
 							type="button"
 							class="text-link"
@@ -616,10 +770,63 @@
 				</div>
 			</form>
 		</section>
+	{:else if showNewFromPdfForm}
+		<!-- M1 step 1, "New piece from PDF": creates a PDF-only piece and
+		     starts OMR on it; its card then shows the job's progress. -->
+		<section class="card">
+			<p class="card-eyebrow">{m.groups_omr_new_piece_title()}</p>
+			<p class="card-note">{m.groups_omr_new_piece_hint()}</p>
+			<form
+				method="POST"
+				action="?/newPieceFromPdf"
+				enctype="multipart/form-data"
+				use:enhance={submitNewFromPdf}
+			>
+				<label class="field">
+					<span>{m.groups_upload_name()}</span>
+					<input name="title" required />
+				</label>
+				<label class="field">
+					<span>{m.groups_upload_author()}</span>
+					<input name="composer" placeholder={m.groups_optional()} />
+				</label>
+				<FileSlot
+					label={m.groups_edit_pdf_file_label()}
+					hasCurrent={false}
+					currentName={null}
+					currentCaption={m.groups_edit_current_pdf()}
+					emptyTitle={m.groups_edit_no_pdf_added()}
+					emptyHint={m.groups_edit_pdf_hint()}
+					addLabel={m.groups_edit_add_pdf_button()}
+					inputName="pdf_file"
+					accept="application/pdf"
+					bind:files={newFromPdfFiles}
+				/>
+				{#if form?.form === 'newPieceFromPdf' && form?.error}
+					<p class="error">{form.error}</p>
+				{/if}
+				<div class="btn-row">
+					<button class="btn btn-primary" type="submit" disabled={creatingFromPdf || !newFromPdfFiles?.length}>
+						{creatingFromPdf ? m.groups_uploading() : m.groups_omr_new_piece_submit()}
+					</button>
+					<button
+						type="button"
+						class="text-link"
+						onclick={() => (showNewFromPdfForm = false)}
+						disabled={creatingFromPdf}
+					>
+						{m.action_cancel()}
+					</button>
+				</div>
+			</form>
+		</section>
 	{:else}
 		<div class="btn-row">
 			<button type="button" class="btn btn-outline" onclick={() => (showUploadForm = true)}>
 				{m.groups_upload_track_button()}
+			</button>
+			<button type="button" class="btn btn-outline" onclick={() => (showNewFromPdfForm = true)}>
+				{m.groups_omr_new_piece_button()}
 			</button>
 		</div>
 	{/if}
@@ -630,6 +837,55 @@
 		margin: -0.4rem 0 0;
 		font-size: 0.8125rem;
 		color: var(--text-muted);
+	}
+
+	/* M1: the header OMR alert deep-links to `#track-<pieceId>`; flash the
+	   card so it's clear which one (`scroll-margin-top` on `.track-card`
+	   below keeps it off the top edge). */
+	.track-card:target {
+		animation: track-card-flash 1.6s ease-out;
+	}
+
+	@keyframes track-card-flash {
+		from {
+			box-shadow: 0 0 0 2px var(--accent);
+		}
+		to {
+			box-shadow: 0 0 0 2px transparent;
+		}
+	}
+
+	.omr-status {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.4rem 0.6rem;
+	}
+
+	.omr-status--failed .error {
+		margin: 0;
+	}
+
+	.omr-status-dot {
+		flex-shrink: 0;
+		width: 0.45rem;
+		height: 0.45rem;
+		border-radius: 50%;
+		background: var(--accent);
+		animation: omr-status-pulse 1.4s ease-in-out infinite;
+	}
+
+	@keyframes omr-status-pulse {
+		50% {
+			opacity: 0.35;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.omr-status-dot,
+		.track-card:target {
+			animation: none;
+		}
 	}
 
 	.track-contents {
@@ -662,6 +918,7 @@
 		position: relative;
 		flex-direction: column;
 		align-items: stretch;
+		scroll-margin-top: 1.5rem;
 	}
 
 	.track-card-row {

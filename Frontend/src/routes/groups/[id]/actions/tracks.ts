@@ -1,10 +1,38 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { PUBLIC_API_BASE_URL } from '$env/static/public';
-import { backendFetch, BackendApiError } from '$lib/server/backend';
+import { backendFetch, backendJson, BackendApiError } from '$lib/server/backend';
 import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
+import { canStartJob } from '$lib/omr/jobState';
+import type { LibraryEntryOut } from '$lib/server/backendTypes';
 import type { Actions } from '../$types';
 import { runAction } from './_shared';
+
+type Fetch = typeof fetch;
+
+/** `POST /omr/jobs` with the PDF and the piece it belongs to. The Backend
+ * reads it in the background and saves the result as that piece's working
+ * draft (`run_omr_job`); this returns as soon as the job is queued. Raw
+ * `fetch` for the multipart body, same as `uploadTrack`. */
+async function startOmrJob(token: string | null, fetch: Fetch, pdf: Blob, pieceId: string): Promise<void> {
+	const body = new FormData();
+	body.set('file', pdf, 'score.pdf');
+	body.set('piece_id', pieceId);
+	let res: Response;
+	try {
+		res = await fetch(`${PUBLIC_API_BASE_URL}/omr/jobs`, {
+			method: 'POST',
+			headers: { Authorization: `Bearer ${token}` },
+			body
+		});
+	} catch {
+		throw new BackendApiError(503, m.errors_could_not_reach_server());
+	}
+	if (!res.ok) {
+		const b = (await res.json().catch(() => ({}))) as { detail?: string };
+		throw new BackendApiError(res.status, b.detail ?? m.upload_failed({ status: res.status }));
+	}
+}
 
 export const trackActions = {
 	// Admin-only. One panel, one action, for everything the Tracks tab used
@@ -150,6 +178,93 @@ export const trackActions = {
 		return runAction('restoreTrack', () =>
 			backendFetch(locals.token, `/library/pieces/${pieceId}/restore`, { method: 'POST' }, fetch)
 		);
+	},
+
+	// Admin-only, M1 step 1: "Generate score from PDF" in a track's edit
+	// panel, and "Try again" on a failed run. Reads the live version's PDF
+	// and starts an OMR job on the piece. The Backend would replace a
+	// waiting draft with the new result, so this refuses while a job runs or
+	// a draft waits (checked here, not just by the hidden button, since a
+	// second tab or a double submit can still post).
+	generateTrackFromPdf: async ({ request, locals, fetch }) => {
+		const form = await request.formData();
+		const pieceId = String(form.get('pieceId') ?? '');
+		const versionId = String(form.get('versionId') ?? '');
+		if (!pieceId || !versionId) return fail(400, { error: m.groups_missing_track(), form: 'generateFromPdf' });
+
+		return runAction('generateFromPdf', async () => {
+			const library = await backendJson<LibraryEntryOut[]>(locals.token, '/library/pieces', undefined, fetch);
+			const entry = library.find((e) => e.piece_id === pieceId);
+			if (!entry) throw new BackendApiError(404, m.groups_missing_track());
+			if (!canStartJob(entry)) {
+				throw new BackendApiError(
+					409,
+					entry.pending_generated_version_id ? m.groups_omr_draft_waiting() : m.groups_omr_busy()
+				);
+			}
+
+			let pdfRes: Response;
+			try {
+				pdfRes = await fetch(`${PUBLIC_API_BASE_URL}/library/versions/${versionId}/pdf`, {
+					headers: { Authorization: `Bearer ${locals.token}` }
+				});
+			} catch {
+				throw new BackendApiError(503, m.errors_could_not_reach_server());
+			}
+			if (!pdfRes.ok) throw new BackendApiError(pdfRes.status, m.groups_omr_no_pdf());
+			await startOmrJob(locals.token, fetch, await pdfRes.blob(), pieceId);
+		});
+	},
+
+	// Admin-only, M1 step 1: "New piece from PDF" on the Tracks tab. Creates
+	// a PDF-only piece, publishes it like `uploadTrack` so it shows on the
+	// tab right away, then starts an OMR job on it. The job's draft carries
+	// the same PDF forward.
+	newPieceFromPdf: async ({ request, locals, fetch, params }) => {
+		const form = await request.formData();
+		const title = String(form.get('title') ?? '').trim();
+		const pdfFile = form.get('pdf_file');
+		if (!title) return fail(400, { error: m.groups_upload_name_required(), form: 'newPieceFromPdf' });
+		if (!(pdfFile instanceof File) || pdfFile.size === 0) {
+			return fail(400, { error: m.groups_omr_pdf_required(), form: 'newPieceFromPdf' });
+		}
+
+		const uploadBody = new FormData();
+		uploadBody.set('title', title);
+		uploadBody.set('owner_type', 'group');
+		uploadBody.set('group_id', params.id);
+		const composer = String(form.get('composer') ?? '').trim();
+		if (composer) uploadBody.set('composer', composer);
+		uploadBody.set('pdf_file', pdfFile);
+
+		return runAction('newPieceFromPdf', async () => {
+			let uploadRes: Response;
+			try {
+				uploadRes = await fetch(`${PUBLIC_API_BASE_URL}/library/pieces`, {
+					method: 'POST',
+					headers: { Authorization: `Bearer ${locals.token}` },
+					body: uploadBody
+				});
+			} catch {
+				throw new BackendApiError(503, m.errors_could_not_reach_server());
+			}
+			if (!uploadRes.ok) {
+				const body = (await uploadRes.json().catch(() => ({}))) as { detail?: string };
+				throw new BackendApiError(uploadRes.status, body.detail ?? m.upload_failed({ status: uploadRes.status }));
+			}
+			const uploaded = (await uploadRes.json()) as { piece: { id: string }; version: { id: string } };
+			const versionId = uploaded.version.id;
+
+			await backendFetch(locals.token, `/library/versions/${versionId}/submit`, { method: 'POST' }, fetch);
+			await backendFetch(locals.token, `/library/versions/${versionId}/approve`, { method: 'POST' }, fetch);
+			await backendFetch(
+				locals.token,
+				`/library/pieces/${uploaded.piece.id}/versions/${versionId}/distribute`,
+				{ method: 'POST' },
+				fetch
+			);
+			await startOmrJob(locals.token, fetch, pdfFile, uploaded.piece.id);
+		});
 	},
 
 	// F5, admin-only: uploads a real track (music file, PDF, or both) and
