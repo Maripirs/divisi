@@ -23,6 +23,7 @@ from app.core.config import get_settings
 from app.db.models import DraftKind, OmrJob, OmrJobStatus, OwnerType, Piece, User, VersionSource
 from app.db.session import get_db
 from app.jobs.omr_jobs import _job_output_dir, run_omr_job
+from app.omr.cleanup import clean_score, report_path
 from app.omr.paged import _PAGE_XML_NAME, _page_len, rerun_page
 from app.omr.audiveris import OmrRunAborted
 from app.omr.pipeline import OmrEngineUnavailable
@@ -63,6 +64,11 @@ def _job_out(job: OmrJob) -> OmrJobOut:
         paged=job.paged,
         needs_review=job.needs_review,
         report_url=f"/omr/jobs/{job.id}/paged-report" if job.paged_report_path else None,
+        cleanup_report_url=(
+            f"/omr/jobs/{job.id}/cleanup-report"
+            if job.status == OmrJobStatus.done and report_path(_job_output_dir(job.id)).is_file()
+            else None
+        ),
         pages_done=job.pages_done,
         pages_total=job.pages_total,
         created_at=job.created_at,
@@ -295,6 +301,22 @@ def get_paged_report(
     return report
 
 
+@router.get("/jobs/{job_id}/cleanup-report")
+def get_cleanup_report(
+    job_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """What part linking and clef snapping changed on the job's final
+    score, with the systems placed with low confidence listed first for
+    the Review step. 404 until the job has finished its cleanup."""
+    job = _get_own_job_or_404(job_id, current_user, db)
+    path = report_path(_job_output_dir(job.id))
+    if not path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job has no cleanup report")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 @router.get("/jobs/{job_id}/segments/{index}/{kind}")
 def get_segment_file(
     job_id: str,
@@ -370,7 +392,13 @@ def rerun_job_page(
             detail="This page's source is no longer on disk — re-run the whole generation",
         ) from exc
 
-    job.needs_review = report.needs_review
+    # The rebuilt merge is raw Audiveris output again: clean it the same
+    # way the job did, so the result and its cleanup report stay in step.
+    needs_review = report.needs_review
+    score, midi = _job_output_dir(job_id) / "score.musicxml", _job_output_dir(job_id) / "score.mid"
+    if score.is_file() and midi.is_file():
+        needs_review = clean_score(score, midi, score.parent).needs_review or needs_review
+    job.needs_review = needs_review
     db.commit()
 
     measure_count = 0

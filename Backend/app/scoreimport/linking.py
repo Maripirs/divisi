@@ -149,11 +149,24 @@ class LinkedPart:
 
 
 @dataclass(frozen=True)
+class UncertainSystem:
+    """A system whose staves could be mapped onto the voices another way
+    at almost the same cost, so a person should check it."""
+
+    system: int
+    first_measure: str
+    last_measure: str
+    staves: int
+    lanes: int
+
+
+@dataclass(frozen=True)
 class LinkReport:
     """What `link_parts` merged, for the Review page and for logs."""
 
     parts: tuple[LinkedPart, ...]
     notes: tuple[str, ...]
+    uncertain: tuple[UncertainSystem, ...] = ()
 
     @property
     def changed(self) -> bool:
@@ -437,6 +450,7 @@ def link_parts(root: ET.Element) -> tuple[ET.Element, LinkReport]:
                 label_hint.setdefault(names[0], Counter())[lane.index] += 1
 
     notes: list[str] = []
+    uncertain: list[UncertainSystem] = []
     assignment: list[list[tuple[int, int]]] = []
     for system, segments in zip(systems, staves):
         if len(segments) == width:
@@ -454,6 +468,8 @@ def link_parts(root: ET.Element) -> tuple[ET.Element, LinkReport]:
         best_cost, best = scored[0]
         assignment.append(best)
         if len(scored) > 1 and scored[1][0] - best_cost < 0.75:
+            uncertain.append(UncertainSystem(system.index, _label(system.measures[0]),
+                                             _label(system.measures[-1]), len(segments), width))
             notes.append(f"System {system.index + 1} (measures {_label(system.measures[0])}-"
                          f"{_label(system.measures[-1])}): "
                          f"{len(segments)} of {width} staves placed with low confidence")
@@ -566,7 +582,7 @@ def link_parts(root: ET.Element) -> tuple[ET.Element, LinkReport]:
         part.set("id", new_id)
         part_list.append(row)
         root.append(part)
-    return root, LinkReport(tuple(reports), tuple(notes))
+    return root, LinkReport(tuple(reports), tuple(notes), tuple(uncertain))
 
 
 def _clef_from_start(measures: list[ET.Element]) -> None:

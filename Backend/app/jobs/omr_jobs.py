@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from app.core.config import get_settings
 from app.db import session as db_session
 from app.db.models import DraftKind, OmrJob, OmrJobStatus, PieceVersion, VersionSource, VersionStatus
+from app.omr.cleanup import clean_score
 from app.omr.paged import run_omr_paged
 from app.omr.pipeline import OmrEngineUnavailable, run_omr
 from app.services.pieces import add_version, get_piece_or_404, working_draft
@@ -138,6 +139,11 @@ def run_omr_job(job_id: str) -> None:
             db.commit()
             return
 
+        # Link each voice into one part and snap its clef on the final score
+        # only (the per-page partial merges stay raw). Never raises; on a
+        # failure the raw score stays the result and the report says so.
+        cleanup = clean_score(musicxml_path, midi_path, output_dir)
+
         job.status = OmrJobStatus.done
         job.result_musicxml_path = str(musicxml_path.relative_to(storage_dir))
         job.result_midi_path = str(midi_path.relative_to(storage_dir))
@@ -147,6 +153,8 @@ def run_omr_job(job_id: str) -> None:
             job.paged_report_path = str(
                 (output_dir / "paged-report.json").relative_to(storage_dir)
             )
+        if cleanup.needs_review:
+            job.needs_review = True
         db.commit()
 
         # Job started against an existing track ("Generate music from PDF"

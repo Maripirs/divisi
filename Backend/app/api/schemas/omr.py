@@ -27,6 +27,9 @@ class OmrJobOut(BaseModel):
     paged: bool = False
     needs_review: bool | None = None
     report_url: str | None = None
+    # Set once the finished score has been through part linking and clef
+    # snapping; points at `GET /omr/jobs/{id}/cleanup-report`.
+    cleanup_report_url: str | None = None
     # B17: best-effort per-page progress for a paged run in flight.
     pages_done: int | None = None
     pages_total: int | None = None
