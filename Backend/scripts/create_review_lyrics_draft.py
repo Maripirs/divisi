@@ -13,9 +13,10 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 from app.core.config import get_settings
-from app.db.models import GroupMembership, GroupRole, Piece, User, VersionSource, VersionStatus
+from app.db.models import DraftKind, GroupMembership, GroupRole, Piece, User, VersionSource, VersionStatus
 from app.db.session import SessionLocal
 from app.services.pieces import add_version, live_version, working_draft
 from app.storage.files import delete_file, load_file, save_file
@@ -36,6 +37,10 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, replace_draft: bo
         raise ValueError("Candidate differs from its verified alignment report")
     if report["source_pdf_sha256"] != manifest["source_pdf_sha256"]:
         raise ValueError("Candidate report refers to another PDF")
+    lyric_count = sum(bool((lyric.findtext("text") or "").strip())
+                      for lyric in ET.fromstring(candidate).iter("lyric"))
+    if lyric_count == 0:
+        raise ValueError("Lyric draft has no sung text")
 
     with SessionLocal() as db:
         piece = db.get(Piece, manifest["piece_id"])
@@ -69,6 +74,10 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, replace_draft: bo
         draft = working_draft(piece.id, db)
         if draft is not None:
             if draft.file_path and _digest(load_file(draft.file_path)) == _digest(candidate):
+                if not draft.has_lyrics or draft.draft_kind != DraftKind.lyrics_generation:
+                    draft.has_lyrics = True
+                    draft.draft_kind = DraftKind.lyrics_generation
+                    db.commit()
                 return draft.id
             if not replace_draft:
                 raise ValueError(f"Piece has a different working draft: {draft.id}")
@@ -92,6 +101,8 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, replace_draft: bo
                 pdf_file_name=live.pdf_file_name,
                 source=VersionSource.modification,
                 db=db,
+                has_lyrics=True,
+                draft_kind=DraftKind.lyrics_generation,
             )
         except Exception:
             delete_file(stored_path)

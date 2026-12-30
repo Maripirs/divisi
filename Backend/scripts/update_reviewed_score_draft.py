@@ -18,6 +18,8 @@ from app.core.config import get_settings
 from app.db.session import engine
 from app.storage.files import delete_file, load_file, save_file
 
+BACKEND = Path(__file__).resolve().parents[1]
+
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -33,7 +35,10 @@ def update(manifest_path: Path, candidate_path: Path, *, check_only: bool = Fals
         raise ValueError("Candidate differs from its verification report")
     if report["source_pdf_sha256"] != manifest["source_pdf_sha256"]:
         raise ValueError("Candidate refers to another PDF")
-    if digest((manifest_path.parent / Path(manifest["source_musicxml"]).name).read_bytes()) != manifest["source_musicxml_sha256"]:
+    source_path = BACKEND / manifest["source_musicxml"]
+    if not source_path.exists():
+        source_path = manifest_path.parent / Path(manifest["source_musicxml"]).name
+    if digest(source_path.read_bytes()) != manifest["source_musicxml_sha256"]:
         raise ValueError("Corrected source file changed")
 
     stored_path = None
@@ -87,7 +92,8 @@ def update(manifest_path: Path, candidate_path: Path, *, check_only: bool = Fals
             stored_path = save_file(candidate, suffix=".musicxml")
             connection.execute(
                 text("UPDATE piece_versions SET file_path=:path,file_name=:name WHERE id=:id"),
-                {"path": stored_path, "name": "ezekiel-lyrics-and-measures.musicxml", "id": draft["id"]},
+                {"path": stored_path, "name": manifest.get("draft_file_name", "ezekiel-lyrics-and-measures.musicxml"),
+                 "id": draft["id"]},
             )
     except Exception:
         if stored_path:

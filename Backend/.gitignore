@@ -11,3 +11,7 @@ fixtures/SFCC/
 # Scratch output from the lyrics-alignment scripts (lane/manifest/report
 # JSON, draft MusicXML) — working data, not something the app reads.
 lyric_runs/
+
+# Frozen OMR transcriptions of third-party editions, kept beside their review
+# manifests as script inputs; same reasoning as fixtures/SFCC/.
+scripts/reviews/*.mxl
