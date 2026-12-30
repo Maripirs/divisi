@@ -54,17 +54,35 @@ frozen OMR files). The reusable steps are tested modules: `Backend/app/scoreimpo
 and `app/lyrics/reviewed.py` plus `parse_syllables` in `app/lyrics/text.py`.
 The generic `Backend/scripts/` are thin CLIs over them.
 
-On `main` the backend OMR stack already exists: `Backend/app/omr/`
-(`audiveris.py`, `oemer.py`, `paged.py`, `pipeline.py`, `_subprocess.py`),
-`app/jobs/omr_jobs.py`, `app/api/routes/omr.py` (`/omr/jobs`, import, paged
-report, page rerun) and the `omr_jobs` migrations. No frontend calls it. The
-`omr-editor` branch (9 ahead, 281 behind) adds the oemer removal and an
-object-storage source-path fix for jobs (74e408a), paged finalize after every
-page (6f7db89), frontend job store and proxy routes (`omrJobs.svelte.ts`,
-`OmrJobAlerts.svelte`, `routes/omr/jobs/`), and an OSMD editor `main` can no
-longer use. Board feedback: the failure modes (unclean scans, British rests,
-tenor bass/tenor clef, page-to-page divisi splits) are PlayScore's too; the
-in-app correction editor is the differentiator.
+Backend OMR on `main`: `Backend/app/omr/` (`audiveris.py`, `worker.py`,
+`paged.py`, `pipeline.py`), `app/jobs/omr_jobs.py`, `app/api/routes/omr.py`
+(`/omr/jobs`, `GET /omr/jobs/{id}` with `status`, `pages_done`, `pages_total`,
+`needs_review`, `musicxml_url`, `report_url`, `error_message`; import, paged
+report, page rerun). A job started against a piece writes its working draft.
+`omr-worker/` is the Cloud Run Audiveris service. The `omr-editor` branch
+still has the frontend job store and proxy routes to port
+(`omrJobs.svelte.ts`, `OmrJobAlerts.svelte`, `routes/omr/jobs/`, the
+`generateTrackFromPdf` action in `groups/[id]/actions/tracks.ts`); its OSMD
+editor stays behind. Board feedback: the failure modes (unclean scans,
+British rests, tenor bass/tenor clef, page-to-page divisi splits) are
+PlayScore's too; the in-app correction editor is the differentiator.
+
+Baseline (2026-12-29, Thor and Lily Monroe vs reviewed scores, after linking
+and clef snap): sung notes 85 to 97% right on pitch and onset, piano 83 to
+98%, lyrics 55 to 85%. Audiveris stays the engine; we own the structure layer
+and lyrics.
+
+**The flow (decided 2026-12-29), every step from request to publish:**
+1. Request, two entry points, admin only: "Generate score from PDF" on an
+   existing track that has a PDF (track edit panel), and "New piece from PDF"
+   on the Tracks tab (creates the piece, attaches the PDF, starts the job).
+2. Run: worker page by page, then `link_parts` and `snap_clefs`, then save as
+   the piece's working draft with the OMR draft kind and the link/clef report.
+3. Wait: the track card shows "Reading page N of M" (poll `GET /omr/jobs/{id}`),
+   an alert when done or failed (with retry), a draft that blocks a second job.
+4. Review: "Review" opens Review & edit with the PDF beside the score; systems
+   the linker flagged low confidence are listed first; a Discard draft action.
+5. Approve: the existing Approve publishes the draft as the live version.
 
 **Acceptance criteria:**
 - [ ] An admin uploads a multi-page scanned PDF and lands in Review & edit on a working draft, no script run
@@ -82,7 +100,12 @@ in-app correction editor is the differentiator.
 - [x] Clef snap: fix voice clefs to the piece's SATB layout (Thor's tenor read as treble on some systems, treble 8vb on others). `app/scoreimport/clefs.py` (`snap_clefs`): under a missed 8vb Audiveris writes pitch an octave above sounding, so those systems also move down an octave when that fits the part's range; mid-system clef changes are kept
 - [ ] Lyric OCR off macOS: raw Audiveris lyrics land at 55 to 85% of the printed syllables; `vision_ocr` is macOS only, so pick Tesseract in the worker or a cloud OCR
 - [x] Job progress per page: Audiveris takes 45 to 55 s a page on a laptop (15 min for 16 pages). Backend done: `GET /omr/jobs/{id}` has `pages_done` / `pages_total` (0 of N from the start of a paged run), and the paged report and partial merge are readable mid-run; the frontend readout is the Frontend task below
-- [ ] Frontend: PDF upload, job progress (port `omrJobs.svelte.ts`), then open Review & edit on the draft
+- [ ] Job pipeline: call `link_parts` + `snap_clefs` after the paged merge, store their reports with the job, OMR draft kind on the working draft
+- [ ] Per-piece OCR language: pass `?lang=` to the worker (Latin, German, etc.; today always `eng`)
+- [ ] Frontend step 1: "Generate score from PDF" on a track, "New piece from PDF" on the Tracks tab (port `generateTrackFromPdf` and the proxy routes)
+- [ ] Frontend step 3: job progress on the track card (port `omrJobs.svelte.ts`, `OmrJobAlerts.svelte`), done/failed alert, retry
+- [ ] Frontend step 4: Review & edit opens on the OMR draft, low-confidence systems listed, Discard draft
+- [ ] e2e: the whole flow with the worker mocked (local only)
 - [ ] After salvage, delete the `omr-editor` branch
 
 **Tasks (Human):**
