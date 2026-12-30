@@ -139,12 +139,21 @@ export const load: PageServerLoad = async ({ params, locals, url, fetch }) => {
 		throw error(503, m.errors_could_not_reach_server());
 	}
 
+	// An OMR draft ("Generate score from PDF") gets its job's cleanup report
+	// beside it: the page fetches it through `/api/omr/jobs/{id}/cleanup-report`
+	// once it has drawn. A draft blocks a second job, so the piece's newest
+	// job is the one that wrote this draft.
+	const omrJob = entry.latest_omr_job;
+	const omrJobId = draftId && entry.pending_draft_kind === 'omr' && omrJob?.status === 'done' ? omrJob.id : null;
+
 	return {
 		pieceId: params.id,
 		pieceTitle: entry.title,
 		groupId: entry.owner_id,
 		groupNickname,
 		draftId,
+		isOmrDraft: Boolean(draftId) && entry.pending_draft_kind === 'omr',
+		omrJobId,
 		// `entry.has_pdf` reflects whichever version is actually being shown
 		// (the pending draft, if any -- see `versionId` above), so this is
 		// exactly whether `pdfUrl` below resolves to real bytes. `+page.svelte`
@@ -245,8 +254,18 @@ export const actions: Actions = {
 			if (err instanceof BackendApiError) return fail(err.status, { error: err.message });
 			throw err;
 		}
-		// Back to this same page, not the Tracks tab -- discarding just
-		// clears the pending draft, so the piece's live version (still
+		// An OMR draft goes back to the Tracks tab: its live version is often
+		// the PDF alone ("New piece from PDF"), which this page can't show,
+		// and the Tracks tab is where the next "Generate score from PDF"
+		// starts. The form carries the group so the clean URL needs no lookup.
+		if (form.get('backToTracks') === '1') {
+			const rawNickname = String(form.get('groupNickname') ?? '');
+			const nickname = isNicknameShaped(rawNickname) ? rawNickname : null;
+			const groupId = String(form.get('groupId') ?? '');
+			throw redirect(303, lh(groupTabHref({ id: groupId, nickname }, 'tracks', '?view=admin')));
+		}
+		// Otherwise back to this same page, not the Tracks tab -- discarding
+		// just clears the pending draft, so the piece's live version (still
 		// untouched) is exactly what this page shows next, ready for
 		// another AI edit if that's what's next.
 		throw redirect(303, lh(`/piece/${params.id}/review`));

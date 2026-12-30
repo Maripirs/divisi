@@ -10,6 +10,8 @@ export type VersionStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
 export type VersionSource = 'original' | 'modification';
 export type OwnerType = 'user' | 'group';
 export type OmrJobStatus = 'pending' | 'running' | 'done' | 'failed';
+/** Which generator made a working draft. Mirrors `app.db.models.DraftKind`. */
+export type DraftKind = 'lyrics_generation' | 'ai_edit' | 'omr';
 
 export interface GroupOut {
 	id: string;
@@ -462,6 +464,10 @@ export interface LibraryEntryOut {
 	 * Null when nothing's pending. See `working_draft`/
 	 * `pending_generated_version_id` in `Backend/app/services/pieces.py`. */
 	pending_generated_version_id: string | null;
+	/** What produced that waiting draft (`DraftKind`): `omr` for "Generate
+	 * score from PDF", null for a hand-made one or when nothing is pending.
+	 * Optional: a Backend older than the field leaves it out. */
+	pending_draft_kind?: DraftKind | null;
 	/** The newest OMR job ("Generate score from PDF") on this track, or
 	 * null if none ever ran. Mirrors `LibraryEntryOmrJobOut`: `pages_done`
 	 * / `pages_total` are set from the start of a paged run. */

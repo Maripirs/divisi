@@ -582,7 +582,7 @@
 									</button>
 								</form>
 							</div>
-						{:else if omrJob?.status === 'done' && track.pending_generated_version_id && !track.lyrics_pending_review}
+						{:else if omrJob?.status === 'done' && track.pending_draft_kind === 'omr'}
 							<p class="card-meta omr-status">
 								<a class="text-link" href={lh(`/piece/${track.piece_id}/review`)}>{m.groups_omr_draft_ready()}</a>
 							</p>

@@ -45,6 +45,7 @@
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
 	import { groupTabHref } from '$lib/cleanUrls';
+	import { parseCleanupReport, type CleanupSummary, type LowConfidenceSystem } from '$lib/omr/cleanupReport';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -871,6 +872,55 @@
 		});
 	});
 
+	// --- OMR draft: systems to check first ---
+	//
+	// A draft from "Generate score from PDF" lists the systems part linking
+	// placed with low confidence (the job's cleanup report). Tapping one
+	// opens the editor in Bars mode on that system's bars, which scrolls the
+	// score to them and turns the PDF to their page. The report numbers bars
+	// as the scan was read, so after bar inserts or deletes it can be off by
+	// the bars added or removed before it.
+
+	let omrReport = $state<CleanupSummary | null>(null);
+
+	$effect(() => {
+		const jobId = data.omrJobId;
+		omrReport = null;
+		if (!jobId) return;
+		let stale = false;
+		fetch(`/api/omr/jobs/${encodeURIComponent(jobId)}/cleanup-report`)
+			.then((res) => (res.ok ? res.json() : null))
+			.then((body) => {
+				if (!stale) omrReport = parseCleanupReport(body);
+			})
+			.catch(() => {
+				// No report (another admin's job, an old job): the list just
+				// stays away, the draft is reviewable as is.
+			});
+		return () => {
+			stale = true;
+		};
+	});
+
+	function systemLabel(s: LowConfidenceSystem): string {
+		return s.firstLabel === s.lastLabel
+			? m.review_omr_system_one({ system: s.system, first: s.firstLabel })
+			: m.review_omr_system({ system: s.system, first: s.firstLabel, last: s.lastLabel });
+	}
+
+	function showSystem(s: LowConfidenceSystem): void {
+		if (s.firstBar === null) return;
+		if (!editing) {
+			if (!buildEditable()) return;
+			editing = true;
+			rematch();
+		}
+		setEditMode('bars');
+		const score = editable;
+		if (!score) return;
+		barSelection = barSelectionFor(barIndex(s.firstBar), barIndex(s.lastBar ?? s.firstBar), score.measureCount());
+	}
+
 	/** Desktop shortcuts, only in edit mode and never while typing in a
 	 * field (the AI-edit form, the part pickers). */
 	function handleKeydown(event: KeyboardEvent): void {
@@ -1031,7 +1081,30 @@
 	{#if data.draftId}
 		<div class="draft-bar">
 			{#if form?.error}<p class="error">{form.error}</p>{/if}
-			<p class="hint">{m.review_hint_with_draft()}</p>
+			{#if data.isOmrDraft}
+				<p class="hint">{m.review_omr_hint()}</p>
+				{#if omrReport && !omrReport.ok}
+					<p class="hint omr-warning">{m.review_omr_cleanup_failed()}</p>
+				{:else if omrReport && omrReport.systems.length > 0}
+					<div class="omr-check">
+						<p class="omr-check-title">{m.review_omr_check_title()}</p>
+						<p class="hint">{m.review_omr_check_hint()}</p>
+						<ul class="omr-systems">
+							{#each omrReport.systems as s (s.system)}
+								<li>
+									<button type="button" class="btn btn-outline btn-compact" onclick={() => showSystem(s)} disabled={s.firstBar === null || editorUnavailable}>
+										{systemLabel(s)}
+									</button>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{:else if omrReport}
+					<p class="hint">{m.review_omr_all_confident()}</p>
+				{/if}
+			{:else}
+				<p class="hint">{m.review_hint_with_draft()}</p>
+			{/if}
 			{#if parsed?.ambiguousParts?.length}
 				<ConfirmPartsPanel
 					ambiguousParts={parsed.ambiguousParts}
@@ -1069,9 +1142,14 @@
 						</button>
 					{/snippet}
 					{#snippet confirm(cancel)}
-						<p class="confirm-note">{m.review_draft_discard_confirm()}</p>
+						<p class="confirm-note">{data.isOmrDraft ? m.review_omr_discard_confirm() : m.review_draft_discard_confirm()}</p>
 						<form method="POST" action="?/discard" use:enhance={submitLeaving((v) => (discarding = v))}>
 							<input type="hidden" name="draftId" value={data.draftId} />
+							{#if data.isOmrDraft}
+								<input type="hidden" name="backToTracks" value="1" />
+								<input type="hidden" name="groupId" value={data.groupId} />
+								<input type="hidden" name="groupNickname" value={data.groupNickname ?? ''} />
+							{/if}
 							<button type="submit" class="text-link text-link--danger" disabled={discarding}>
 								{m.review_draft_discard()}
 							</button>
@@ -1766,6 +1844,32 @@
 		margin: 0;
 		font-size: 0.8125rem;
 		color: var(--text-muted);
+	}
+
+	/* OMR draft: the low-confidence systems, as a wrapping row of buttons. */
+	.omr-check {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+
+	.omr-check-title {
+		margin: 0;
+		font-size: 0.875rem;
+		font-weight: 600;
+	}
+
+	.omr-systems {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.omr-warning {
+		color: var(--text);
 	}
 
 	.confirm-note {
