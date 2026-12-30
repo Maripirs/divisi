@@ -32,8 +32,6 @@ export default defineConfig({
 	expect: { timeout: 10_000 },
 	fullyParallel: false,
 	workers: 1,
-	// `_diagnose` / `_profile` are opt-in investigation tools, not assertions.
-	grepInvert: process.env.E2E_TOOLS ? undefined : /@tools/,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
 	reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : [['list']],

@@ -3,19 +3,9 @@ import type { Cookies } from '@sveltejs/kit';
 import {
 	DEMO_PREVIEW_COOKIE,
 	clearDemoPreviewCookie,
-	normalizeJoinCodeForPreview,
 	readDemoPreviewCookie,
 	setDemoPreviewCookie
 } from './demoPreviewSession';
-
-describe('normalizeJoinCodeForPreview', () => {
-	it('uppercases and trims', () => {
-		expect(normalizeJoinCodeForPreview(' demosatb ')).toBe('DEMOSATB');
-	});
-	it('is a no-op for an already-normalized code', () => {
-		expect(normalizeJoinCodeForPreview('DEMOSATB')).toBe('DEMOSATB');
-	});
-});
 
 /** A minimal `Cookies` stand-in so the set/read/clear helpers are
  * exercised directly, mirroring how `SvelteKit`'s real `cookies` object

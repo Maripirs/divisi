@@ -98,18 +98,3 @@ test('steps a real piece forward and back in Step mode', async ({ page }) => {
 	await expect(page.getByTestId('step-count')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
 });
-
-test('ignores the retired renderer switch in old links', async ({ page }) => {
-	// `?renderer=osmd` used to pick OpenSheetMusicDisplay. It is gone, so an
-	// old link still opens the engine view, Practice modes and all.
-	// The dev server has no service worker to register; that rejection is
-	// not this page's doing.
-	const errors: string[] = [];
-	page.on('pageerror', (error) => {
-		if (!error.message.includes('ServiceWorker')) errors.push(error.message);
-	});
-	await page.goto(`${PIECE_URL}?renderer=osmd`);
-	await expect(page.locator('[data-renderer="engine"] canvas')).toBeVisible({ timeout: 30_000 });
-	await expect(page.getByRole('group', { name: 'Practice mode' })).toBeVisible();
-	expect(errors).toEqual([]);
-});

@@ -41,7 +41,6 @@
 
 import { frequencyToMidi } from '$lib/audio/pitch/notes';
 import { centsFrom, DEFAULT_PITCH_SESSION_SETTINGS, type PitchFrame } from './pitchSession';
-import type { PracticeStep } from './stepSequence';
 
 /** One note to score, on the same ms clock as the frames (after S2 maps both
  * to the run's timeline). An empty `midiPitches` is a rest: never scored. */
@@ -118,32 +117,6 @@ export interface NoteScore<Id = string> {
 	readonly targetMidi: number | null;
 	/** Frames in the judge window. */
 	readonly frameCount: number;
-}
-
-/**
- * The pitched steps of a part as timed notes. `toMs` is either a fixed ms
- * per whole note (a constant tempo from the score start) or a function from
- * whole notes to ms (for tempo changes, a seek offset, or a time map S2
- * already has). A step ends at its onset plus `durationWholes`. Rest steps
- * are dropped.
- */
-export function timedNotesFromSteps<S extends PracticeStep>(
-	steps: readonly S[],
-	toMs: number | ((wholes: number) => number)
-): TimedNote<S['noteIds'][number]>[] {
-	const at = typeof toMs === 'number' ? (wholes: number) => wholes * toMs : toMs;
-	const notes: TimedNote<S['noteIds'][number]>[] = [];
-	for (const step of steps) {
-		if (step.midiPitches.length === 0) continue;
-		const startMs = at(step.wholes);
-		notes.push({
-			noteIds: step.noteIds,
-			startMs,
-			durationMs: at(step.wholes + step.durationWholes) - startMs,
-			midiPitches: step.midiPitches
-		});
-	}
-	return notes;
 }
 
 /**

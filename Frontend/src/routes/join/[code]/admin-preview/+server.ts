@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { PUBLIC_API_BASE_URL } from '$env/static/public';
 import { setSessionCookie } from '$lib/server/session';
-import { normalizeJoinCodeForPreview, setDemoPreviewCookie } from '$lib/server/demoPreviewSession';
+import { normalizeJoinCode } from '$lib/joinCode';
+import { setDemoPreviewCookie } from '$lib/server/demoPreviewSession';
 import type { RequestHandler } from './$types';
 
 /** F24 / Backend B20: starts a read-only "Preview Admin" session for the
@@ -23,7 +24,7 @@ import type { RequestHandler } from './$types';
  * with a small JSON verdict so the caller reads a discriminant rather than
  * catching. */
 export const POST: RequestHandler = async ({ params, cookies, fetch }) => {
-	const code = normalizeJoinCodeForPreview(params.code);
+	const code = normalizeJoinCode(params.code);
 
 	let res: Response;
 	try {

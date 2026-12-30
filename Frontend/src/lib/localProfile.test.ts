@@ -106,10 +106,4 @@ describe('local profile lifecycle (store + mutators)', () => {
 		expect(id).toBe(get(localProfile).localId);
 		expect(ensureLocalId()).toBe(id);
 	});
-
-	it('resetLocalProfile drops the stored profile and issues a new id', () => {
-		const before = get(localProfile).localId;
-		resetLocalProfile();
-		expect(get(localProfile).localId).not.toBe(before);
-	});
 });

@@ -303,20 +303,6 @@ export class SingAlongController<Id = string> {
 		this.#emit();
 	}
 
-	/** Forgets the last run's verdicts (back to 'idle'), e.g. when the score
-	 * they were for is replaced. Ends a run in progress first. */
-	clearVerdicts(): void {
-		if (this.running) this.end('interrupted');
-		this.#verdicts = new Map();
-		this.#scores = [];
-		this.#tally = EMPTY_TALLY;
-		this.#total = 0;
-		this.#endReason = null;
-		this.#latencyMs = null;
-		this.#status = 'idle';
-		this.#emit();
-	}
-
 	/** The singer's Stop: ends the run and pauses playback. */
 	stop(): void {
 		if (!this.running) return;

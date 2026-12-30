@@ -298,17 +298,6 @@ describe('SingAlongController', () => {
 		expect(t.controller.state.endReason).toBeNull();
 	});
 
-	it('clearVerdicts forgets the last run', async () => {
-		const t = setup();
-		await t.controller.start();
-		t.run(600);
-		t.controller.stop();
-		t.controller.clearVerdicts();
-		expect(t.controller.state.status).toBe('idle');
-		expect(t.controller.state.verdicts.size).toBe(0);
-		expect(t.controller.state.endReason).toBeNull();
-	});
-
 	it('scores only the notes from where playback starts', async () => {
 		const t = setup();
 		const steps = quarters(PITCHES);

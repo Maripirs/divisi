@@ -48,31 +48,6 @@ notation-engine engraving, and a real Backend round-trip.
   to pick one); it writes a draft and discards it, so local only.
   `E2E_SHOTS_DIR` saves desktop and phone screenshots.
 
-- `_diagnose.spec.ts` / `_profile.spec.ts` — opt-in investigation tools,
-  tagged `@tools` and excluded from the default run. `_diagnose` reports
-  rAF/`setInterval` cadence and long-task timing during playback;
-  `_profile` captures a CDP CPU profile (written to
-  `test-results/editor-playback.cpuprofile`) and prints top self-time.
-
-  ```sh
-  E2E_TOOLS=1 E2E_PIECE_ID=<id> npx playwright test _diagnose
-  E2E_TOOLS=1 E2E_PIECE_ID=<id> npx playwright test _profile
-  ```
-
-## How the browser test reads internal state
-
-It does **not** try to "hear" the audio. The audio position (`positionMs`)
-and the rendered playhead's musical position are both plain numbers:
-
-- `src/routes/piece/[id]/edit/+page.svelte` installs
-  `window.__divisiEditorProbe()` — only under `vite dev` (`import.meta.env.DEV`)
-  or when the page is opened with `?e2e`. It returns `{ positionMs, isPlaying,
-  msPerWholeNote, playheadOnset, ... }`.
-- `EditorScoreView.svelte` exposes `playheadOnset()` and tags its two cursor
-  elements `data-role="playhead"` / `data-role="selection"`.
-
-`helpers/playback.ts` polls those during playback and asserts on the series.
-
 ## Running
 
 ```sh

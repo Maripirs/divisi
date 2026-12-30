@@ -17,7 +17,7 @@
  * `<note><accidental>`), key/clef changes (rewrite
  * `<attributes><key>`/`<clef>`, one measure or a whole bar range via
  * `setClefRange`), and measure-level edits
- * (`insertMeasures`/`deleteMeasures`/`spliceMeasuresFromXml`, the structural
+ * (`insertMeasures`/`deleteMeasures`, the structural
  * add/remove of `<measure>`s). All are in-place DOM mutations on the same
  * `doc` with a `reindex()` afterward, no second model.
  *
@@ -354,53 +354,6 @@ export class EditableScore {
 		return this.notes[index];
 	}
 
-	/** Best match for a click reported as an onset: the pitched note in the
-	 * same part and staff whose onset is closest to `onsetWholeNotes`,
-	 * breaking ties by octave nearness (a chord puts several notes at one
-	 * onset). Renderers number staves globally, so the caller passes the
-	 * staff index *within the part* and the resolved part id. */
-	findByOnset(
-		onsetWholeNotes: number,
-		target: { partId?: string; staff?: number; octave?: number }
-	): EditableNote | undefined {
-		let best: EditableNote | undefined;
-		let bestScore = Number.POSITIVE_INFINITY;
-		for (const note of this.notes) {
-			if (note.isRest || !note.pitch) continue;
-			if (target.partId && note.partId !== target.partId) continue;
-			if (target.staff != null && note.staff !== target.staff) continue;
-			const onsetGap = Math.abs(note.onsetWholeNotes - onsetWholeNotes);
-			const octaveGap = target.octave != null ? Math.abs(note.pitch.octave - target.octave) / 16 : 0;
-			const score = onsetGap + octaveGap;
-			if (score < bestScore) {
-				bestScore = score;
-				best = note;
-			}
-		}
-		return best;
-	}
-
-	/** Onset (in whole notes, the same unit as `onsetWholeNotes`) where a given 1-based measure
-	 * number begins. Used by F15 to anchor a seam marker at the merged
-	 * measure the Backend's paged report calls a boundary: B16 renumbers
-	 * the provisional merge's measures 1..N gap-free and every part shares
-	 * the count, so `measureIndex === measureNumber - 1` lines up across
-	 * parts. Returns null if the score has no measure that high. */
-	measureOnset(measureNumber: number): number | null {
-		const target = measureNumber - 1;
-		if (target < 0) return null;
-		let atTarget = Number.POSITIVE_INFINITY;
-		let afterTarget = Number.POSITIVE_INFINITY;
-		for (const note of this.notes) {
-			if (note.measureIndex === target) atTarget = Math.min(atTarget, note.onsetWholeNotes);
-			else if (note.measureIndex > target)
-				afterTarget = Math.min(afterTarget, note.onsetWholeNotes);
-		}
-		if (Number.isFinite(atTarget)) return atTarget;
-		if (Number.isFinite(afterTarget)) return afterTarget;
-		return null;
-	}
-
 	/** Move a note by `semitones` (+/- 1 in the editor UI): rewrite
 	 * `<step>`/`<alter>`/`<octave>` and sync the drawn `<accidental>`. */
 	transpose(index: number, semitones: number): void {
@@ -561,57 +514,6 @@ export class EditableScore {
 			if (before) this.dropDanglingTies(before, 'start');
 			if (after) this.dropDanglingTies(after, 'stop');
 		}
-		this.renumberMeasures();
-		this.reindex();
-		return true;
-	}
-
-	/** Splice a re-transcribed OMR page's measures into the working model at
-	 * a seam (F16's "Re-run this page"). `xml` is that page's own MusicXML;
-	 * its parts are matched to this score's by position (same rule the
-	 * Backend's paged merge uses). Each existing part gets the matching
-	 * incoming part's `<measure>`s inserted after `afterMeasureIndex`;
-	 * parts with no counterpart in the incoming page get the same number of
-	 * empty bars so every part stays the same length. `<measure number>` is
-	 * re-sequenced afterward.
-	 *
-	 * Returns `false` without mutating on unparseable `xml`, an `xml` with
-	 * no measures, or an `afterMeasureIndex` outside `[-1, maxMeasures - 1]`. */
-	spliceMeasuresFromXml(afterMeasureIndex: number, xml: string): boolean {
-		if (!Number.isInteger(afterMeasureIndex)) return false;
-		const incoming = new DOMParser().parseFromString(xml, 'application/xml');
-		if (incoming.querySelector('parsererror')) return false;
-		const incomingParts = Array.from(incoming.querySelectorAll('score-partwise > part'));
-		const incomingMeasures = incomingParts.map((p) =>
-			Array.from(p.querySelectorAll(':scope > measure'))
-		);
-		const spanLength = Math.max(0, ...incomingMeasures.map((m) => m.length));
-		if (spanLength === 0) return false;
-
-		const parts = Array.from(this.doc.querySelectorAll('score-partwise > part'));
-		if (parts.length === 0) return false;
-		const maxMeasures = Math.max(
-			...parts.map((p) => p.querySelectorAll(':scope > measure').length)
-		);
-		if (afterMeasureIndex < -1 || afterMeasureIndex > maxMeasures - 1) return false;
-
-		parts.forEach((part, partIndex) => {
-			const measures = Array.from(part.querySelectorAll(':scope > measure'));
-			const refIndex = Math.min(afterMeasureIndex, measures.length - 1);
-			const meter = this.prevailingMeterAt(part, refIndex);
-			const staffCount = this.stavesCount(part);
-			const source = incomingMeasures[partIndex] ?? [];
-			let anchor: Element | null = refIndex >= 0 ? measures[refIndex] : null;
-			for (let i = 0; i < spanLength; i++) {
-				const src = source[i];
-				const measure = src
-					? (this.doc.importNode(src, true) as Element)
-					: this.buildEmptyMeasure(meter, staffCount);
-				if (anchor) anchor.after(measure);
-				else part.insertBefore(measure, measures[0] ?? null);
-				anchor = measure;
-			}
-		});
 		this.renumberMeasures();
 		this.reindex();
 		return true;
@@ -826,45 +728,11 @@ export class EditableScore {
 		return true;
 	}
 
-	/** Set the clef for the selected note's part **and staff only** (unlike a
-	 * key, a clef is a per-staff choice). `spec` is a `<sign>` + `<line>` pair,
-	 * plus an optional octave change; the review page's presets are Treble G/2,
-	 * Treble 8vb G/2/-1, Bass F/4 and Alto C/3.
-	 *
-	 * In the selected note's own measure, a find-or-created `<attributes>` gets
-	 * a find-or-created `<clef>` for this staff: the `number` attribute is used
-	 * (and matched on) only when the part has more than one staff, so a
-	 * single-staff part keeps its unnumbered `<clef>`. `<sign>` and `<line>`
-	 * are set in DTD order (`sign, line, clef-octave-change`), with a
-	 * `<clef-octave-change>` written for a nonzero `octaveChange` and removed
-	 * otherwise. Pitches are left alone, so the notes keep their sound and
-	 * move on the staff.
-	 * Measure 0 edits the initial clef; a later measure inserts a clef change
-	 * from that bar onward.
-	 *
-	 * Returns `false` without mutating on a no-op (that staff's clef in effect
-	 * is already this clef).
-	 */
-	setClef(index: number, spec: ClefSpec): boolean {
-		const note = this.notes[index];
-		const noteEl = this.elFor.get(index);
-		if (!note || !noteEl) return false;
-		const measure = noteEl.closest('measure');
-		const part = noteEl.closest('part');
-		if (!measure || !part) return false;
-
-		if (sameClef(this.clefAt(index), spec)) return false;
-
-		this.applyClefToMeasure(measure, part, note.staff, spec);
-		this.reindex();
-		return true;
-	}
-
 	/** Set the clef for one `part` + `staff` across the inclusive 0-based measure
 	 * range `startMeasureIndex..endMeasureIndex` (the review page's clef tool,
-	 * over a picked bar range or the whole part). Like `setClef` this touches a
-	 * single part + staff: a clef is a per-staff choice. Pitches are left
-	 * alone, as in `setClef`.
+	 * over a picked bar range or the whole part). This touches a single
+	 * part + staff: unlike a key, a clef is a per-staff choice. Pitches are
+	 * left alone, so the notes keep their sound and move on the staff.
 	 *
 	 * The clef is written at the range start; any *other* explicit `<clef>` for
 	 * this staff inside the range (a mid-bar change in the start bar included)
@@ -966,7 +834,7 @@ export class EditableScore {
 		return found;
 	}
 
-	/** The shared body of `setClef` / `setClefRange`: find-or-create the
+	/** The clef write behind `setClefRange`: find-or-create the
 	 * `<attributes>` and the `<clef>` for `staff` in `measure`, then write
 	 * `<sign>`/`<line>` in DTD order, then the `<clef-octave-change>` (written
 	 * when nonzero, dropped otherwise). */
@@ -1018,7 +886,7 @@ export class EditableScore {
 	 * scan as `keyAt`, matching the `<clef>` `number` to the note's staff when
 	 * the part has more than one staff (an unnumbered clef then belongs to
 	 * staff 1). `null` when no clef is found. Feeds the toolbar's clef
-	 * active-state and the `setClef` no-op guard. */
+	 * active-state. */
 	clefAt(index: number): ClefSpec | null {
 		const note = this.notes[index];
 		if (!note) return null;
@@ -1370,7 +1238,7 @@ export class EditableScore {
 	/** Find a `<measure>`'s `<attributes>`, or create one at the start of the
 	 * measure (after a leading `<print>` and/or `<barline location="left">` if
 	 * present, otherwise before the first child) and return it. Shared by
-	 * `setKey` and `setClef`; a measure that already has `<attributes>` (the
+	 * `setKey` and `setClefRange`; a measure that already has `<attributes>` (the
 	 * usual case for measure 0, with its divisions/key/time/clef) is mutated in
 	 * place: no second `<attributes>` is ever added. */
 	private findOrCreateAttributes(measure: Element): Element {
@@ -1423,7 +1291,7 @@ export class EditableScore {
 
 	/** How many staves `part` declares: the first `<attributes><staves>` value
 	 * found scanning its measures top-down, or 1 when none is declared. Decides
-	 * whether `setClef`/`clefAt` use and match the `<clef>` `number` attribute. */
+	 * whether `setClefRange`/`clefAt` use and match the `<clef>` `number` attribute. */
 	private stavesCount(part: Element): number {
 		for (const measure of Array.from(part.querySelectorAll(':scope > measure'))) {
 			for (const attr of Array.from(measure.querySelectorAll(':scope > attributes'))) {

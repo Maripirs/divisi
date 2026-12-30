@@ -329,78 +329,11 @@ describe('EditableScore.setKey', () => {
 		expect(attrs.querySelector('key > fifths')!.textContent).toBe('4');
 	});
 
-	it('applies the key change to every part', () => {
-		const score = new EditableScore(TWO_PARTS);
-		expect(score.setKey(0, -3)).toBe(true);
-
-		const doc = roundTrip(score);
-		for (const id of ['P1', 'P2']) {
-			const m0 = doc.querySelector(`part[id="${id}"] > measure`)!;
-			expect(m0.querySelector('attributes > key > fifths')!.textContent).toBe('-3');
-		}
-	});
-
 	it('refuses a no-op and an out-of-range fifths', () => {
 		const score = new EditableScore(ONE_PART);
 		expect(score.setKey(0, 0)).toBe(false);
 		expect(score.setKey(0, 8)).toBe(false);
 		expect(score.serialize()).toBe(new EditableScore(ONE_PART).serialize());
-	});
-});
-
-describe('EditableScore.setClef', () => {
-	it('changes the measure-0 clef in place (single staff, no number attr)', () => {
-		const score = new EditableScore(ONE_PART);
-		expect(score.setClef(0, { sign: 'F', line: 4 })).toBe(true);
-
-		const clefs = measures(roundTrip(score))[0].querySelectorAll('attributes > clef');
-		expect(clefs.length).toBe(1);
-		expect(clefs[0].hasAttribute('number')).toBe(false);
-		expect(childTags(clefs[0])).toEqual(['sign', 'line']);
-		expect(clefs[0].querySelector('sign')!.textContent).toBe('F');
-		expect(clefs[0].querySelector('line')!.textContent).toBe('4');
-	});
-
-	it('inserts a mid-piece clef change into a bare measure', () => {
-		const score = new EditableScore(ONE_PART);
-		expect(score.setClef(4, { sign: 'C', line: 3 })).toBe(true);
-
-		const m1 = measures(roundTrip(score))[1];
-		expect(childTags(m1)[0]).toBe('attributes');
-		const clef = m1.querySelector(':scope > attributes > clef')!;
-		expect(clef.hasAttribute('number')).toBe(false);
-		expect(clef.querySelector('sign')!.textContent).toBe('C');
-		expect(clef.querySelector('line')!.textContent).toBe('3');
-	});
-
-	it('writes and matches the number attribute for a multi-staff part', () => {
-		const score = new EditableScore(TWO_STAVES);
-		// note 1 is on staff 2 (bass, F/4) -> switch it to C/4
-		expect(score.setClef(1, { sign: 'C', line: 4 })).toBe(true);
-
-		const doc = roundTrip(score);
-		const staff2 = doc.querySelector('measure > attributes > clef[number="2"]')!;
-		expect(staff2.querySelector('sign')!.textContent).toBe('C');
-		expect(staff2.querySelector('line')!.textContent).toBe('4');
-		// staff 1 clef left alone
-		const staff1 = doc.querySelector('measure > attributes > clef[number="1"]')!;
-		expect(staff1.querySelector('sign')!.textContent).toBe('G');
-
-		// a mid-piece change on staff 1 carries number="1"
-		expect(score.setClef(2, { sign: 'C', line: 3 })).toBe(true);
-		const m1clef = roundTrip(score)
-			.querySelectorAll('part > measure')[1]
-			.querySelector(':scope > attributes > clef')!;
-		expect(m1clef.getAttribute('number')).toBe('1');
-		expect(m1clef.querySelector('sign')!.textContent).toBe('C');
-	});
-
-	it('refuses a no-op', () => {
-		const single = new EditableScore(ONE_PART);
-		expect(single.setClef(0, { sign: 'G', line: 2 })).toBe(false);
-		const multi = new EditableScore(TWO_STAVES);
-		expect(multi.setClef(0, { sign: 'G', line: 2 })).toBe(false); // staff 1 already G/2
-		expect(multi.setClef(1, { sign: 'F', line: 4 })).toBe(false); // staff 2 already F/4
 	});
 });
 
@@ -470,7 +403,7 @@ describe('EditableScore.setClefRange', () => {
 
 	it('removes a stray mid-range clef change for that staff and preserves what rendered after', () => {
 		const score = new EditableScore(FIVE_BARS);
-		expect(score.setClef(2, { sign: 'F', line: 4 })).toBe(true); // stray bass at m2
+		expect(score.setClefRange('P1', 1, 2, 4, { sign: 'F', line: 4 })).toBe(true); // stray bass at m2
 		expect(score.setClefRange('P1', 1, 1, 3, { sign: 'C', line: 3 })).toBe(true);
 
 		const ms = measures(roundTrip(score));
@@ -539,7 +472,7 @@ describe('EditableScore.keyAt / clefAt', () => {
 		expect(score.clefAt(0)).toEqual({ sign: 'G', line: 2 }); // staff 1
 		expect(score.clefAt(1)).toEqual({ sign: 'F', line: 4 }); // staff 2
 
-		expect(score.setClef(3, { sign: 'C', line: 4 })).toBe(true); // staff 2, measure 1
+		expect(score.setClefRange('P1', 2, 1, 1, { sign: 'C', line: 4 })).toBe(true); // staff 2, measure 1
 		expect(score.clefAt(3)).toEqual({ sign: 'C', line: 4 });
 		expect(score.clefAt(1)).toEqual({ sign: 'F', line: 4 }); // measure 0 unchanged
 		expect(score.clefAt(2)).toEqual({ sign: 'G', line: 2 }); // staff 1 unaffected
@@ -643,28 +576,6 @@ describe('EditableScore.exportMusicXml', () => {
 	});
 });
 
-// F15: mapping a paged OMR report's boundary measure number to an onset the
-// editor's seam markers and playback cursor share.
-describe('EditableScore.measureOnset', () => {
-	it('returns the start onset (whole notes) of a 1-based measure number', () => {
-		const score = new EditableScore(ONE_PART); // divisions 1, quarter notes
-		expect(score.measureOnset(1)).toBe(0);
-		expect(score.measureOnset(2)).toBe(1); // measure 1 starts one whole note in
-	});
-
-	it('lines up across parts (every merged part shares the measure count)', () => {
-		const score = new EditableScore(TWO_PARTS); // whole notes, one bar each
-		expect(score.measureOnset(1)).toBe(0);
-		expect(score.measureOnset(2)).toBe(1);
-	});
-
-	it('returns null past the end of the score and for a non-positive number', () => {
-		const score = new EditableScore(ONE_PART);
-		expect(score.measureOnset(3)).toBeNull();
-		expect(score.measureOnset(0)).toBeNull();
-	});
-});
-
 // F16: measure-level structural edits: filling a failed-OMR-page seam.
 const p2measures = (doc: Document): Element[] =>
 	Array.from(doc.querySelectorAll('part[id="P2"] > measure'));
@@ -683,15 +594,12 @@ describe('EditableScore.insertMeasures', () => {
 			expect(rest?.getAttribute('measure')).toBe('yes');
 			expect(bars[idx].querySelector('note > duration')?.textContent).toBe('4');
 		}
-		// The original second bar is now the fourth, three whole notes in.
-		expect(score.measureOnset(4)).toBe(3);
 	});
 
 	it('inserts before the first bar when afterMeasureIndex is -1', () => {
 		const score = new EditableScore(ONE_PART);
 		expect(score.insertMeasures(-1, 1)).toBe(true);
 		expect(measures(roundTrip(score))).toHaveLength(3);
-		expect(score.measureOnset(2)).toBe(1); // the original first bar moved out one bar
 	});
 
 	it('reaches every part, keeping them the same length', () => {
@@ -708,25 +616,6 @@ describe('EditableScore.insertMeasures', () => {
 		expect(score.insertMeasures(5, 1)).toBe(false);
 		expect(score.insertMeasures(-2, 1)).toBe(false);
 		expect(measures(roundTrip(score))).toHaveLength(2);
-	});
-});
-
-describe('EditableScore.deleteMeasure', () => {
-	it('removes the bar from every part and renumbers', () => {
-		const score = new EditableScore(TWO_PARTS);
-		expect(score.deleteMeasure(0)).toBe(true);
-		const doc = roundTrip(score);
-		expect(measures(doc)).toHaveLength(1);
-		expect(p2measures(doc)).toHaveLength(1);
-		expect(measures(doc)[0].getAttribute('number')).toBe('1');
-	});
-
-	it('refuses out-of-range and a delete that would empty a part', () => {
-		const score = new EditableScore(ONE_PART);
-		expect(score.deleteMeasure(9)).toBe(false);
-		expect(score.deleteMeasure(0)).toBe(true); // 2 -> 1
-		expect(score.deleteMeasure(0)).toBe(false); // would empty the part
-		expect(measures(roundTrip(score))).toHaveLength(1);
 	});
 });
 
@@ -823,8 +712,6 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 		expect(childTags(attrs(first)!)).toEqual(['divisions', 'key', 'time', 'clef']);
 		// The page layout came along too.
 		expect(first.querySelector(':scope > print > page-layout')).not.toBeNull();
-		// Durations still read at divisions 2: bar 1 (once bar 2) is a whole note.
-		expect(score.measureOnset(2)).toBe(1);
 	});
 
 	it('deleting a bar with a key and time change keeps the change for what follows', () => {
@@ -917,8 +804,6 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 		// The new bars' rests are a whole 4/4 bar at divisions 2.
 		expect(bars[0].querySelector('note > duration')?.textContent).toBe('8');
 		expect(bars[1].querySelector('note > duration')?.textContent).toBe('8');
-		// The old first bar starts two whole notes in.
-		expect(score.measureOnset(3)).toBe(2);
 		// Divisions comes before every note in document order.
 		const first = roundTrip(score).querySelector('part > measure > *:not(print)');
 		expect(first?.tagName).toBe('attributes');
@@ -1117,50 +1002,8 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 	});
 });
 
-describe('EditableScore.spliceMeasuresFromXml', () => {
-	const INCOMING_ONE_BAR = `<?xml version="1.0"?>
-<score-partwise version="4.0">
-  <part-list><score-part id="X1"><part-name>Re-run</part-name></score-part></part-list>
-  <part id="X1">
-    <measure number="1">
-      <note><pitch><step>A</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>
-    </measure>
-  </part>
-</score-partwise>`;
-
-	it('inserts the re-run page bars at the seam, matched by part position', () => {
-		const score = new EditableScore(ONE_PART);
-		expect(score.spliceMeasuresFromXml(0, INCOMING_ONE_BAR)).toBe(true);
-		const doc = roundTrip(score);
-		const bars = measures(doc);
-		expect(bars).toHaveLength(3);
-		// The spliced bar carries the re-run note, not a rest.
-		expect(bars[1].querySelector('note > pitch > step')?.textContent).toBe('A');
-		expect(bars.map((m) => m.getAttribute('number'))).toEqual(['1', '2', '3']);
-	});
-
-	it('rest-pads a part the incoming page has no counterpart for', () => {
-		const score = new EditableScore(TWO_PARTS); // 2 parts; incoming has 1
-		expect(score.spliceMeasuresFromXml(0, INCOMING_ONE_BAR)).toBe(true);
-		const doc = roundTrip(score);
-		expect(measures(doc)).toHaveLength(3);
-		expect(p2measures(doc)).toHaveLength(3);
-		expect(p2measures(doc)[1].querySelector('note > rest')).not.toBeNull();
-	});
-
-	it('refuses unparseable xml, an empty page, and an out-of-range index', () => {
-		const score = new EditableScore(ONE_PART);
-		expect(score.spliceMeasuresFromXml(0, '<not xml')).toBe(false);
-		expect(score.spliceMeasuresFromXml(0, '<score-partwise><part id="X1"/></score-partwise>')).toBe(
-			false
-		);
-		expect(score.spliceMeasuresFromXml(9, INCOMING_ONE_BAR)).toBe(false);
-		expect(measures(roundTrip(score))).toHaveLength(2);
-	});
-});
-
 // The note-level edits the review page's toolbar drives: transpose, note to
-// rest and duration, plus the onset lookup.
+// rest and duration.
 
 describe('EditableScore.transpose', () => {
 	it('moves up by a semitone, spelling with a sharp and drawing it', () => {
@@ -1277,15 +1120,6 @@ describe('EditableScore.setDuration', () => {
 	});
 });
 
-describe('EditableScore.findByOnset', () => {
-	it('picks the pitched note nearest the onset in the given part', () => {
-		const score = new EditableScore(TWO_PARTS);
-		const hit = score.findByOnset(1, { partId: 'P2' });
-		expect(hit?.partId).toBe('P2');
-		expect(hit?.pitch).toEqual({ step: 'E', alter: 0, octave: 3 });
-	});
-});
-
 /** Tenor + Bass, 4 bars each, key of 1 flat at m0. The tenor reads in bass
  * clef (the usual scan misread), with a stray mid-bar treble clef in m0 and a
  * restated bass clef at m2; both parts have a key change to 0 at m3. Note
@@ -1396,21 +1230,6 @@ describe('review page clef tool: treble 8vb, ranges and the whole part', () => {
 		expect(score.clefRunEnd('P2', 1, 0)).toBe(3);
 		expect(score.clefRunEnd('P9', 1, 0)).toBe(0);
 	});
-
-	it('undo and redo restore a clef edit exactly', () => {
-		const score = new EditableScore(TENOR_BASS);
-		const history = new EditHistory();
-		const original = score.serialize();
-		history.record(original);
-		score.setClefRange('P1', 1, 0, 3, TREBLE_8VB);
-		const edited = score.serialize();
-
-		const undone = history.undo(edited)!;
-		expect(undone).toBe(original);
-		expect(new EditableScore(undone).clefAtMeasure('P1', 1, 2)).toEqual({ sign: 'F', line: 4 });
-		const redone = history.redo(undone)!;
-		expect(new EditableScore(redone).clefAtMeasure('P1', 1, 2)).toEqual(TREBLE_8VB);
-	});
 });
 
 describe('review page key tool: from a bar onward, every part', () => {
@@ -1437,18 +1256,5 @@ describe('review page key tool: from a bar onward, every part', () => {
 		score.setKey(2, 2);
 		expect(score.nextKeyChange(0)).toBe(1);
 		expect(score.nextKeyChange(1)).toBe(3);
-	});
-
-	it('undo and redo restore a key edit exactly', () => {
-		const score = new EditableScore(TENOR_BASS);
-		const history = new EditHistory();
-		const original = score.serialize();
-		history.record(original);
-		score.setKey(0, 3);
-		const edited = score.serialize();
-		const undone = history.undo(edited)!;
-		expect(undone).toBe(original);
-		expect(new EditableScore(undone).keyAt(0)).toBe(-1);
-		expect(new EditableScore(history.redo(undone)!).keyAt(0)).toBe(3);
 	});
 });

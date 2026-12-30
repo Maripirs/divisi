@@ -125,20 +125,6 @@ export function presetVisualStates(
 	) as Record<MixPart, VisualState>;
 }
 
-export function matchingDisplayMode(
-	parts: Parts,
-	states: Record<MixPart, VisualState>,
-	focusPart: VoicePart,
-	subPart: MixPart | null
-): DisplayMode {
-	const presetModes: DisplayMode[] = ['flat', 'highlighted', 'solo'];
-	return (
-		presetModes.find((mode) =>
-			sameVisualStates(parts, states, presetVisualStates(parts, mode, focusPart, subPart))
-		) ?? 'custom'
-	);
-}
-
 export function sameVisualStates(
 	parts: Parts,
 	a: Record<MixPart, VisualState>,

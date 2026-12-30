@@ -1,5 +1,4 @@
 import type { Cookies } from '@sveltejs/kit';
-import { normalizeJoinCode } from '$lib/joinCode';
 
 /** F24 / Backend B20: the demo "Preview Admin" marker cookie.
  *
@@ -41,12 +40,4 @@ export function clearDemoPreviewCookie(cookies: Cookies): void {
 
 export function readDemoPreviewCookie(cookies: Cookies): string | null {
 	return cookies.get(DEMO_PREVIEW_COOKIE) ?? null;
-}
-
-/** Normalizes a join code the same way every guest route already does
- * (`normalizeJoinCode` in `join/[code]/+page.ts` and its sub-routes), so the marker cookie's value always matches what
- * `/join/[code]` expects on the way back out of a preview. Pure so it is
- * directly unit-testable without a `Cookies` mock. */
-export function normalizeJoinCodeForPreview(code: string): string {
-	return normalizeJoinCode(code);
 }

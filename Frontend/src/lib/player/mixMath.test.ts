@@ -5,7 +5,6 @@ import {
 	expandBaseRecord,
 	isFocusPart,
 	materializePartRecord,
-	matchingDisplayMode,
 	matchingMixMode,
 	mixerRows,
 	presetBalances,
@@ -181,18 +180,6 @@ describe('matchingMixMode', () => {
 		const balances = presetBalances(flatParts, 'everyone', 'tenor', null);
 		balances.bass = 0.42;
 		expect(matchingMixMode(flatParts, balances, 'tenor', null)).toBe('custom');
-	});
-});
-
-describe('matchingDisplayMode', () => {
-	it('recognises a preset it produced', () => {
-		const states = presetVisualStates(flatParts, 'highlighted', 'soprano', null);
-		expect(matchingDisplayMode(flatParts, states, 'soprano', null)).toBe('highlighted');
-	});
-	it('falls back to custom once a state is nudged', () => {
-		const states = presetVisualStates(flatParts, 'flat', 'soprano', null);
-		states.bass = 'off';
-		expect(matchingDisplayMode(flatParts, states, 'soprano', null)).toBe('custom');
 	});
 });
 

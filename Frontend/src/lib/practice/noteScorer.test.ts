@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { midiToFrequency } from '$lib/audio/pitch/notes';
 import type { PitchFrame } from './pitchSession';
-import type { PracticeStep } from './stepSequence';
-import { NoteScorer, scoreNotes, timedNotesFromSteps, type NoteScore, type TimedNote } from './noteScorer';
+import { NoteScorer, scoreNotes, type NoteScore, type TimedNote } from './noteScorer';
 
 const C4 = 60;
 const D4 = 62;
@@ -188,30 +187,6 @@ describe('scoreNotes: what is judged', () => {
 		expect(r.verdict).toBe('green');
 		const r2 = scoreOne(note(0, 1000, C4), (t) => sung(t, C4 - 0.4), { amberCents: 35 });
 		expect(r2.verdict).toBe('red');
-	});
-});
-
-describe('timedNotesFromSteps', () => {
-	const step = (wholes: number, durationWholes: number, ...midiPitches: number[]): PracticeStep => ({
-		wholes,
-		durationWholes,
-		noteIds: [`s${wholes}`],
-		midiPitches
-	});
-
-	it('converts with a fixed ms per whole and drops rests', () => {
-		// 120 bpm in quarters: a whole note is 2000 ms.
-		const notes = timedNotesFromSteps([step(0, 0.25, C4), step(0.25, 0.25), step(0.5, 0.5, D4, G4)], 2000);
-		expect(notes).toEqual([
-			{ noteIds: ['s0'], startMs: 0, durationMs: 500, midiPitches: [C4] },
-			{ noteIds: ['s0.5'], startMs: 1000, durationMs: 1000, midiPitches: [D4, G4] }
-		]);
-	});
-
-	it('accepts a time map for tempo changes or offsets', () => {
-		const notes = timedNotesFromSteps([step(1, 1, C4)], (w) => 500 + w * 1000 + (w > 1 ? (w - 1) * 1000 : 0));
-		expect(notes[0].startMs).toBe(1500);
-		expect(notes[0].durationMs).toBe(2000);
 	});
 });
 
