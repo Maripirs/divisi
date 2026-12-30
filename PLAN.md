@@ -10,7 +10,17 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 
 ## Handoff
 
-- Prod frontend runs `07ff2cc` (deployed 2026-12-29); backend is `f7b222a`.
+- Prod frontend runs `07ff2cc` (deployed 2026-12-29); backend is `77f9ac6`
+  (deployed 2026-12-30, all the M1 backend work so far). No frontend uses
+  the OMR job routes yet.
+- M1 state: the OMR job cleans every result (`app/omr/cleanup.py`: link
+  parts, snap clefs, `GET /omr/jobs/{id}/cleanup-report`). The Cloud Run
+  worker is built and tested locally but not deployed: it waits on the
+  Google Cloud project (Human task). Rebuild the `divisi-omr-worker` image
+  before using it, since lyric OCR now defaults to all six shipped languages.
+  Next for Claude: frontend steps 1, 3 and 4 (port from `omr-editor`).
+- Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
+  (gitignored) against the local worker. Rerun it when trying a cloud OCR.
 - Mac "out of tune" is fixed: the `<audio>` bridge drifted once Sing opened
   the mic, so computers now play direct (Settings > Advanced > Audio route:
   Auto). Sing's Visual delay defaults to 0 ms direct, -300 ms bridge; the
@@ -98,7 +108,7 @@ and lyrics.
 - [~] Audiveris on Google Cloud Run (decided 2026-12-29; Render free has 512 MB RAM): image and HTTP worker done in `omr-worker/` (local Docker verified); backend client done (`app/omr/worker.py`, `OMR_WORKER_URL` / `OMR_WORKER_TOKEN`, page by page, worker HTTP mocked in `tests/test_omr_worker.py`); left: deploy the worker, set both env vars on Render, run a real scan
 - [x] Part linking across pages: raw Audiveris names parts from each system's label, so one voice splits into several parts (Thor 9 parts for 7, Lily Monroe 14 for 4, The Fountain pairs wrong). Merge by staff position in the system and clef, not label. `app/scoreimport/linking.py` (`link_parts`): every system's printed staves (`staff-details print-object`) map onto the fullest system's lanes; condensed SA/TB staves split onto their voices. Thor 5 parts, Lily Monroe 4, The Fountain 4 (SA/TB systems split), every system on the right voice. Not wired into the OMR job yet
 - [x] Clef snap: fix voice clefs to the piece's SATB layout (Thor's tenor read as treble on some systems, treble 8vb on others). `app/scoreimport/clefs.py` (`snap_clefs`): under a missed 8vb Audiveris writes pitch an octave above sounding, so those systems also move down an octave when that fits the part's range; mid-system clef changes are kept
-- [ ] Lyric OCR off macOS: raw Audiveris lyrics land at 55 to 85% of the printed syllables; `vision_ocr` is macOS only, so pick Tesseract in the worker or a cloud OCR
+- [ ] Lyric OCR off macOS: raw Audiveris lyrics land at 55 to 85% of the printed syllables; `vision_ocr` is macOS only, so pick Tesseract in the worker or a cloud OCR. Tesseract in the worker with six languages: Lacrimosa 80%, Lily Monroe pp 1-4 70% (page 4 lost a whole system's lyrics, a detection miss); staff text ("cresc", "mp") still leaks into lyrics. Cloud option: Google Vision, first 1000 pages a month free
 - [x] Job progress per page: Audiveris takes 45 to 55 s a page on a laptop (15 min for 16 pages). Backend done: `GET /omr/jobs/{id}` has `pages_done` / `pages_total` (0 of N from the start of a paged run), and the paged report and partial merge are readable mid-run; the frontend readout is the Frontend task below
 - [x] Job pipeline: call `link_parts` + `snap_clefs` after the paged merge, store their reports with the job, OMR draft kind on the working draft. `app/omr/cleanup.py` (`clean_score`) runs on the final score of every job (paged or single run, local or worker) and on a page re-run, rewrites `score.musicxml` and `score.mid` from the cleaned score, keeps `score.raw.musicxml`, and writes `cleanup-report.json`, served at `GET /omr/jobs/{id}/cleanup-report` (`cleanup_report_url` on the job). Low-confidence systems (`LinkReport.uncertain`) or a cleanup error set `needs_review`; a failure keeps the raw score as the draft. The draft was already `DraftKind.omr`
 - [x] OCR language: the worker loads every shipped language by default (`eng+lat+deu+fra+spa+ita`), so no per-piece `?lang=` is needed. On 9 pages, Latin lyrics 73% to 80% of syllables, English 67% to 70%, about 3 s more a page; the `script/Latin` model reads nothing under Audiveris's legacy engine
