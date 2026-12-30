@@ -758,10 +758,11 @@ class OmrJob(Base):
     needs_review: Mapped[bool | None] = mapped_column(nullable=True)
     paged_report_path: Mapped[str | None] = mapped_column(String, nullable=True)
     # B17: best-effort per-page progress for the Tracks-tab "page X of Y"
-    # readout while a paged job runs. `run_omr_paged`'s `on_page_done`
-    # callback bumps `pages_done` (and sets `pages_total` on the first
-    # page) and commits after each page. Both null for a single-run job or
-    # one that hasn't reached the paged loop yet.
+    # readout while a paged job runs. `run_omr_job` sets `pages_done = 0`
+    # and `pages_total` as it starts the paged loop, then `run_omr_paged`'s
+    # `on_page_done` callback bumps `pages_done` and commits after each
+    # page. Both null for a single-run job or one that hasn't reached the
+    # paged loop yet.
     pages_done: Mapped[int | None] = mapped_column(nullable=True)
     pages_total: Mapped[int | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

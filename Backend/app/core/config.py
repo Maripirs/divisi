@@ -92,7 +92,8 @@ class Settings(BaseSettings):
     # re-merged (see app/omr/paged.py) so one bad page doesn't sink the
     # whole book export, which is Audiveris's all-or-nothing default.
     # A single-page input, or the case where Audiveris isn't installed,
-    # falls back to the B8 single-run pipeline.
+    # falls back to the B8 single-run pipeline. Ignored (always paged)
+    # when `omr_worker_url` is set.
     omr_paged_multipage: bool = True
     # Audiveris's own per-step timeout (its `sheetStepTimeOut` constant)
     # defaults to 120s, which real (non-trivial) scores routinely exceed —
@@ -102,6 +103,22 @@ class Settings(BaseSettings):
     # content in general, so this is passed through on every run rather
     # than left at Audiveris's default.
     audiveris_step_timeout_seconds: int = 1800
+    # M1: run Audiveris on the Cloud Run worker (`omr-worker/`) instead of
+    # a local binary. Render's free tier is too small for Audiveris, so in
+    # prod set OMR_WORKER_URL (the service's base URL) and
+    # OMR_WORKER_TOKEN (its WORKER_TOKEN). Unset, the local `audiveris`
+    # binary is used as before. With the worker, a multi-page PDF is
+    # always sent page by page (see app/omr/worker.py).
+    omr_worker_url: str | None = None
+    omr_worker_token: str | None = None
+    # One page can take minutes; the worker itself gives up at 3300 s and
+    # Cloud Run at 3600 s, so wait a little past that for its JSON 504.
+    omr_worker_timeout_seconds: float = 3660
+    # Cloud Run's HTTP/1 request body cap is 32 MiB; the worker refuses
+    # anything over its MAX_UPLOAD_MB (30). Checked before uploading.
+    omr_worker_max_upload_mb: float = 30
+    # Pause before the single retry after a 503 (busy) or connection error.
+    omr_worker_retry_delay_seconds: float = 15
 
     # Where a password-reset link points — the deployed Frontend origin in
     # production (set via Render env var), the local dev server otherwise.

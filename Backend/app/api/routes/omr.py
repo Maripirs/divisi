@@ -24,6 +24,7 @@ from app.db.models import DraftKind, OmrJob, OmrJobStatus, OwnerType, Piece, Use
 from app.db.session import get_db
 from app.jobs.omr_jobs import _job_output_dir, run_omr_job
 from app.omr.paged import _PAGE_XML_NAME, _page_len, rerun_page
+from app.omr.audiveris import OmrRunAborted
 from app.omr.pipeline import OmrEngineUnavailable
 from app.services.pieces import (
     add_version,
@@ -357,6 +358,11 @@ def rerun_job_page(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The OMR engine is not available on this server",
+        ) from exc
+    except OmrRunAborted as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The OMR worker could not be reached or refused the request",
         ) from exc
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(

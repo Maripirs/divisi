@@ -69,8 +69,11 @@ def run_omr_job(job_id: str) -> None:
         # A multi-page PDF is transcribed page-by-page and re-merged so one
         # bad page doesn't sink the whole book export (Audiveris's
         # all-or-nothing default). A single page, or an Audiveris that
-        # isn't installed, falls back to the B8 single-run pipeline.
-        use_paged = settings.omr_paged_multipage and _page_count(source_path) > 1
+        # isn't installed, falls back to the B8 single-run pipeline. With
+        # the remote worker it is always paged: one page per request keeps
+        # each upload under the worker's size cap.
+        page_count = _page_count(source_path)
+        use_paged = (settings.omr_paged_multipage or bool(settings.omr_worker_url)) and page_count > 1
 
         def _on_page_done(done: int, total: int) -> None:
             """Best-effort progress for the Tracks-tab "page X of Y"
@@ -97,6 +100,10 @@ def run_omr_job(job_id: str) -> None:
                 # it (and the paths) with the real values from `report`.
                 job.paged = True
                 job.needs_review = True
+                # "Page 0 of N" from the start, so a poll before page 1
+                # finishes (minutes, on a real scan) already knows the total.
+                job.pages_done = 0
+                job.pages_total = page_count
                 job.paged_report_path = str(
                     (output_dir / "paged-report.json").relative_to(storage_dir)
                 )
@@ -118,6 +125,8 @@ def run_omr_job(job_id: str) -> None:
                     # `run_omr` return.
                     job.paged = False
                     job.paged_report_path = None
+                    job.pages_done = None
+                    job.pages_total = None
                     musicxml_path, midi_path = run_omr(source_path, output_dir)
                     report = None
             else:

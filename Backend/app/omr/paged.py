@@ -46,7 +46,7 @@ from pathlib import Path
 import pymupdf
 from music21 import converter, note, stream
 
-from app.omr.audiveris import OmrEngineError, OmrEngineUnavailable
+from app.omr.audiveris import OmrEngineError, OmrEngineUnavailable, OmrRunAborted
 from app.omr.pipeline import _ENGINES, _musicxml_to_midi, _normalize_to_musicxml
 
 __all__ = ["PageResult", "Segment", "PagedReport", "run_omr_paged", "rerun_page"]
@@ -191,11 +191,13 @@ def _run_engine_on_page(page_pdf: Path, page_dir: Path, engine: str) -> Path:
 def _transcribe_page(page: int, page_pdf: Path, page_dir: Path, engine: str) -> PageResult:
     """One page through the engine, as a `PageResult`. `OmrEngineUnavailable`
     propagates (the whole run can't proceed); any other failure is recorded
-    on the result so the rest of the book still produces output."""
+    on the result so the rest of the book still produces output, except
+    `OmrRunAborted` (bad worker token, worker unreachable), which would
+    fail every page alike and so propagates too."""
     page_dir.mkdir(parents=True, exist_ok=True)
     try:
         xml = _run_engine_on_page(page_pdf, page_dir, engine)
-    except OmrEngineUnavailable:
+    except (OmrEngineUnavailable, OmrRunAborted):
         raise
     except OmrEngineError as exc:
         return PageResult(page=page, ok=False, error=str(exc))

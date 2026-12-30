@@ -28,6 +28,13 @@ class OmrEngineError(Exception):
     """The engine ran but failed (bad input, internal error, etc)."""
 
 
+class OmrRunAborted(OmrEngineError):
+    """A failure that would hit every page alike (the remote worker
+    rejected our token, or can't be reached even after a retry). A paged
+    run stops on it instead of recording it per page and trying the rest
+    (see `app/omr/paged.py`)."""
+
+
 def run_audiveris(source_path: Path, output_dir: Path) -> Path:
     """Runs Audiveris in batch mode on `source_path` (PDF or image),
     exporting MusicXML into `output_dir`. Returns the path to the
@@ -35,7 +42,15 @@ def run_audiveris(source_path: Path, output_dir: Path) -> Path:
 
     Audiveris natively treats a multi-page PDF as a single "book" and
     exports one `.mxl` for it (see `pipeline.py`).
+
+    With `omr_worker_url` set, this POSTs `source_path` to the Cloud Run
+    worker instead (`app/omr/worker.py`); same inputs, same return.
     """
+    if get_settings().omr_worker_url:
+        from app.omr.worker import run_audiveris_remote
+
+        return run_audiveris_remote(source_path, output_dir)
+
     bin_name = get_settings().audiveris_bin
     if shutil.which(bin_name) is None:
         raise OmrEngineUnavailable(f"'{bin_name}' executable not found on PATH")
