@@ -58,6 +58,26 @@ Install path verified on macOS (arm64):
    scores — the app already passes `audiveris_step_timeout_seconds` (1800s
    default, see `app/core/config.py`) on every run, no manual flag needed.
 
+**Remote worker (Cloud Run).** Render's free tier (512 MB RAM) can't run
+Audiveris, so in prod the backend sends scans to the worker in
+`omr-worker/` (see its README) instead of a local binary:
+
+| Env var | Default | |
+| --- | --- | --- |
+| `OMR_WORKER_URL` | unset | The worker's base URL, e.g. `https://divisi-omr-worker-xxxx.run.app`. Unset, the local `audiveris` binary is used. |
+| `OMR_WORKER_TOKEN` | unset | Sent as `X-Worker-Token`; must match the worker's `WORKER_TOKEN`. |
+| `OMR_WORKER_TIMEOUT_SECONDS` | `3660` | Per-page read timeout, just past the worker's own 3300 s cap. |
+| `OMR_WORKER_MAX_UPLOAD_MB` | `30` | Checked before sending; matches the worker's cap. |
+| `OMR_WORKER_RETRY_DELAY_SECONDS` | `15` | Pause before the one retry on 503 busy or a connection error. |
+
+With the worker set, a multi-page PDF is always run page by page
+(`app/omr/paged.py` splits it, one request per page), which keeps each
+upload under Cloud Run's 32 MiB request limit and drives the job's
+`pages_done` / `pages_total` progress. A worker error lands in the page's
+`pages/pNN/audiveris.log` and the job's `error_message` with the Audiveris
+log tail; a bad token or an unreachable worker fails the whole job at once.
+See `app/omr/worker.py`.
+
 ## Local dev
 
 ```bash

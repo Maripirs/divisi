@@ -3,8 +3,8 @@
 A small container that turns a scanned score (PDF or a page image) into
 MusicXML with [Audiveris](https://github.com/Audiveris/audiveris) 5.11.0,
 meant for Google Cloud Run. Render's free tier (512 MB RAM) is too small
-for Audiveris, so the Divisi backend will POST scans here instead of
-running Audiveris itself.
+for Audiveris, so the Divisi backend POSTs scans here (when its
+`OMR_WORKER_URL` is set) instead of running Audiveris itself.
 
 It runs Audiveris the same way the backend does
 (`Backend/app/omr/audiveris.py`): `-batch -export` with the per-step
@@ -146,6 +146,15 @@ gcloud run deploy divisi-omr-worker \
   --min-instances 0 \
   --max-instances 2
 ```
+
+Then point the backend at it: on Render, set `OMR_WORKER_URL` to the
+service URL (`gcloud run services describe divisi-omr-worker --region
+$REGION --format='value(status.url)'`) and `OMR_WORKER_TOKEN` to the same
+secret (`gcloud secrets versions access latest --secret omr-worker-token`).
+The backend client is `Backend/app/omr/worker.py`: it always sends a
+multi-page PDF one page at a time (the backend splits it, so `?page` is
+not used), retries once on 503 or a connection error, and fails the job
+on 401. Its other settings are in `Backend/README.md`'s OMR section.
 
 Why these flags:
 
