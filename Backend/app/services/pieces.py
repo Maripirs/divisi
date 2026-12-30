@@ -9,12 +9,14 @@ reimplementing (and risking drifting from) library.py's rules.
 
 from __future__ import annotations
 
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.models import (
     Annotation,
     AnnotationShare,
@@ -432,7 +434,15 @@ def delete_piece(piece: Piece, db: Session) -> None:
     # "Generate music from PDF" jobs tagged with this piece — their derived
     # result may already have been imported as a version (deleted just
     # above) or not yet; either way the job row FK's `pieces.id`, so it
-    # goes before the piece does.
+    # goes before the piece does. Their uploaded scan and output dir go
+    # too (best-effort, like the version files): nothing reads them once
+    # the row is gone.
+    jobs = db.query(OmrJob).filter(OmrJob.piece_id == piece.id).all()
+    storage_dir = Path(get_settings().storage_dir)
+    for job in jobs:
+        delete_file(job.source_file_path)
+        # Same layout as `app/jobs/omr_jobs.py`'s `_job_output_dir`.
+        shutil.rmtree(storage_dir / "omr_jobs" / job.id, ignore_errors=True)
     db.query(OmrJob).filter(OmrJob.piece_id == piece.id).delete(synchronize_session=False)
     db.query(Homework).filter(Homework.piece_id == piece.id).update(
         {Homework.piece_id: None}, synchronize_session=False

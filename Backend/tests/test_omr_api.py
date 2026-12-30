@@ -12,8 +12,10 @@ producing logic in isolation with mocked engine calls.
 
 import io
 import json
+from pathlib import Path
 
-from app.db.models import DraftKind, PieceVersion
+from app.core.config import get_settings
+from app.db.models import DraftKind, OmrJob, PieceVersion
 from app.jobs import omr_jobs
 
 
@@ -512,20 +514,21 @@ def test_list_jobs_reports_group_id_for_a_group_owned_track(client, monkeypatch)
     assert job["group_id"] == group_id
 
 
-def test_deleting_a_track_that_has_an_omr_job_succeeds(client, monkeypatch):
+def test_deleting_a_track_that_has_an_omr_job_succeeds(client, monkeypatch, db_session):
     headers = _register_and_login(client, "gendelete@example.com")
     _fake_run_omr_ok(monkeypatch)
     piece_id, _ = _upload_pdf_track(client, headers, "Deletable Track")
-    client.post(
-        "/omr/jobs",
-        files={"file": ("score.pdf", io.BytesIO(b"%PDF-1.4 fake"), "application/pdf")},
-        data={"piece_id": piece_id},
-        headers=headers,
-    )
+    job_id = _run_piece_job(client, headers, piece_id)
+    storage_dir = Path(get_settings().storage_dir)
+    source = storage_dir / db_session.get(OmrJob, job_id).source_file_path
+    output_dir = storage_dir / "omr_jobs" / job_id
+    assert source.is_file() and output_dir.is_dir()
 
     deleted = client.delete(f"/library/pieces/{piece_id}", headers=headers)
     assert deleted.status_code == 204
     assert all(e["piece_id"] != piece_id for e in client.get("/library/pieces", headers=headers).json())
+    # The job's uploaded scan and output dir go with it.
+    assert not source.exists() and not output_dir.exists()
 
 
 # --- B16: paged (per-page) OMR --------------------------------------------
