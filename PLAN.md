@@ -77,7 +77,11 @@ in-app correction editor is the differentiator.
 - [x] Survey the scripts and list the repeated steps and their inputs
 - [x] Turn the repeated steps into backend modules with tests (Lacrymosa demo or tiny made-up MusicXML, never `Backend/fixtures/SFCC` or lyric_runs)
 - [ ] Bring 74e408a and 6f7db89 (oemer removal, object-storage fix, paged finalize) over by cherry-pick or port, not a merge; the job writes the working draft
-- [ ] Audiveris on Google Cloud Run (decided 2026-12-29; Render free has 512 MB RAM): Docker image, the backend calls it per job and stores the MusicXML
+- [~] Audiveris on Google Cloud Run (decided 2026-12-29; Render free has 512 MB RAM): image and HTTP worker done in `omr-worker/` (local Docker verified); left: the backend calls it per job and stores the MusicXML
+- [ ] Part linking across pages: raw Audiveris names parts from each system's label, so one voice splits into several parts (Thor 9 parts for 7, Lily Monroe 14 for 4, The Fountain pairs wrong). Merge by staff position in the system and clef, not label
+- [ ] Clef snap: fix voice clefs to the piece's SATB layout (Thor's tenor read as treble on some systems, treble 8vb on others)
+- [ ] Lyric OCR off macOS: raw Audiveris lyrics land at 55 to 85% of the printed syllables; `vision_ocr` is macOS only, so pick Tesseract in the worker or a cloud OCR
+- [ ] Job progress per page: Audiveris takes 45 to 55 s a page on a laptop (15 min for 16 pages)
 - [ ] Frontend: PDF upload, job progress (port `omrJobs.svelte.ts`), then open Review & edit on the draft
 - [ ] After salvage, delete the `omr-editor` branch
 
