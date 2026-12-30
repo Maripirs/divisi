@@ -11,14 +11,16 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 ## Handoff
 
 - Prod frontend runs `07ff2cc` (deployed 2026-12-29); backend is `77f9ac6`
-  (deployed 2026-12-30, all the M1 backend work so far). No frontend uses
-  the OMR job routes yet.
+  (deployed 2026-12-30, all the M1 backend work so far). M1 frontend steps
+  1 and 3 are on `main`, not deployed.
 - M1 state: the OMR job cleans every result (`app/omr/cleanup.py`: link
   parts, snap clefs, `GET /omr/jobs/{id}/cleanup-report`). The Cloud Run
   worker is built and tested locally but not deployed: it waits on the
   Google Cloud project (Human task). Rebuild the `divisi-omr-worker` image
   before using it, since lyric OCR now defaults to all six shipped languages.
-  Next for Claude: frontend steps 1, 3 and 4 (port from `omr-editor`).
+  Next for Claude: frontend step 4 (Review & edit opens on the OMR draft,
+  low-confidence systems from `cleanup_report_url` listed first, Discard
+  draft). The done alert and the card already link to `piece/[id]/review`.
 - Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
   (gitignored) against the local worker. Rerun it when trying a cloud OCR.
 - Mac "out of tune" is fixed: the `<audio>` bridge drifted once Sing opened
@@ -69,11 +71,12 @@ Backend OMR on `main`: `Backend/app/omr/` (`audiveris.py`, `worker.py`,
 (`/omr/jobs`, `GET /omr/jobs/{id}` with `status`, `pages_done`, `pages_total`,
 `needs_review`, `musicxml_url`, `report_url`, `error_message`; import, paged
 report, page rerun). A job started against a piece writes its working draft.
-`omr-worker/` is the Cloud Run Audiveris service. The `omr-editor` branch
-still has the frontend job store and proxy routes to port
-(`omrJobs.svelte.ts`, `OmrJobAlerts.svelte`, `routes/omr/jobs/`, the
-`generateTrackFromPdf` action in `groups/[id]/actions/tracks.ts`); its OSMD
-editor stays behind. Board feedback: the failure modes (unclean scans,
+`omr-worker/` is the Cloud Run Audiveris service. Frontend on `main`: the
+job store `lib/stores/omrJobs.svelte.ts` (rules in `lib/omr/jobState.ts`),
+`OmrJobAlerts.svelte` in `AppHeader`, proxies `routes/api/omr/jobs/`, the
+`generateTrackFromPdf` / `newPieceFromPdf` actions. The `omr-editor` branch
+still has the paged-report and page-rerun proxies; its OSMD editor stays
+behind. Board feedback: the failure modes (unclean scans,
 British rests, tenor bass/tenor clef, page-to-page divisi splits) are
 PlayScore's too; the in-app correction editor is the differentiator.
 
@@ -112,8 +115,8 @@ and lyrics.
 - [x] Job progress per page: Audiveris takes 45 to 55 s a page on a laptop (15 min for 16 pages). Backend done: `GET /omr/jobs/{id}` has `pages_done` / `pages_total` (0 of N from the start of a paged run), and the paged report and partial merge are readable mid-run; the frontend readout is the Frontend task below
 - [x] Job pipeline: call `link_parts` + `snap_clefs` after the paged merge, store their reports with the job, OMR draft kind on the working draft. `app/omr/cleanup.py` (`clean_score`) runs on the final score of every job (paged or single run, local or worker) and on a page re-run, rewrites `score.musicxml` and `score.mid` from the cleaned score, keeps `score.raw.musicxml`, and writes `cleanup-report.json`, served at `GET /omr/jobs/{id}/cleanup-report` (`cleanup_report_url` on the job). Low-confidence systems (`LinkReport.uncertain`) or a cleanup error set `needs_review`; a failure keeps the raw score as the draft. The draft was already `DraftKind.omr`
 - [x] OCR language: the worker loads every shipped language by default (`eng+lat+deu+fra+spa+ita`), so no per-piece `?lang=` is needed. On 9 pages, Latin lyrics 73% to 80% of syllables, English 67% to 70%, about 3 s more a page; the `script/Latin` model reads nothing under Audiveris's legacy engine
-- [ ] Frontend step 1: "Generate score from PDF" on a track, "New piece from PDF" on the Tracks tab (port `generateTrackFromPdf` and the proxy routes)
-- [ ] Frontend step 3: job progress on the track card (port `omrJobs.svelte.ts`, `OmrJobAlerts.svelte`), done/failed alert, retry
+- [x] Frontend step 1: "Generate score from PDF" in the track edit panel, "New piece from PDF" on the Tracks tab (PDF-only piece, published, then the job). The action refuses while a job runs or a draft waits (the Backend would replace the draft)
+- [x] Frontend step 3: the card polls `GET /omr/jobs/{id}` every 8 s ("Reading page N of M", then "Putting the score together"), shows a failure with Try again, and links to Review & edit once the draft lands. Header alert from `GET /omr/jobs`, newest job per piece, 7 days. Proxies under `/api/omr/` (an `/omr` segment could clash with a group nickname). Checked on local dev with the engine missing (fast fail, retry) and a mocked poll
 - [ ] Frontend step 4: Review & edit opens on the OMR draft, low-confidence systems listed, Discard draft
 - [ ] e2e: the whole flow with the worker mocked (local only)
 - [ ] After salvage, delete the `omr-editor` branch
