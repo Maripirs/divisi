@@ -16,23 +16,15 @@ from music21 import converter
 
 from app.lyrics.aligned import select_lyric_onsets
 from app.lyrics.inject import _match_parts_to_voices
-from apply_reviewed_lyrics import BACKEND, _apply_score_repairs
+from app.lyrics.reviewed import VOICES, apply_score_repairs
+from app.lyrics.text import parse_syllables
 
-VOICES = ("soprano", "alto", "tenor", "bass")
+BACKEND = Path(__file__).resolve().parents[1]
 
 
 def _syllables(line: str) -> list[dict[str, str]]:
-    result = []
-    for word in line.split():
-        parts = word.split("|")
-        for index, text in enumerate(parts):
-            if not text:
-                raise ValueError(f"Empty syllable in {line!r}")
-            syllabic = ("single" if len(parts) == 1 else
-                        "begin" if index == 0 else
-                        "end" if index == len(parts) - 1 else "middle")
-            result.append({"text": text, "syllabic": syllabic})
-    return result
+    slots = parse_syllables(line, skip=None)
+    return [{"text": text, "syllabic": syllabic} for text, syllabic in slots]
 
 
 def build(config_path: Path, reconciled_path: Path, visual_path: Path,
@@ -44,7 +36,7 @@ def build(config_path: Path, reconciled_path: Path, visual_path: Path,
     source = BACKEND / config["source_musicxml"]
     pdf = BACKEND / config["source_pdf"]
     score = converter.parse(str(source))
-    _apply_score_repairs(score, config.get("score_repairs", []))
+    apply_score_repairs(score, config.get("score_repairs", []))
     parts = _match_parts_to_voices(score)
     used_visual, used_actions = set(), set()
     segments = []

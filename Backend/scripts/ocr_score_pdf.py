@@ -7,41 +7,29 @@ the PDF before turning it into MusicXML lyrics.
 from __future__ import annotations
 
 import argparse
-import os
-import subprocess
+import json
 import tempfile
 from pathlib import Path
 
 import pymupdf
 
+from app.scoreimport.vision_ocr import compile_ocr_binary, ocr_images
+
 
 def ocr_pdf(pdf: Path, output: Path, *, scale: float = 2) -> int:
-    source = Path(__file__).with_name("ocr_score_images.swift")
-    with tempfile.TemporaryDirectory(prefix="sfcc-ocr-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="score-ocr-") as temporary:
         work = Path(temporary)
-        binary = work / "ocr-score-images"
-        cache = work / "module-cache"
-        cache.mkdir()
-        env = os.environ | {
-            "SWIFT_MODULECACHE_PATH": str(cache),
-            "CLANG_MODULE_CACHE_PATH": str(cache),
-        }
-        subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True, env=env)
-        images: list[str] = []
+        binary = compile_ocr_binary(work)
+        images = []
         with pymupdf.open(pdf) as doc:
             for index, page in enumerate(doc):
                 image = work / f"page-{index + 1:04d}.png"
                 page.get_pixmap(matrix=pymupdf.Matrix(scale, scale)).save(image)
-                images.append(str(image))
-        result = subprocess.run([str(binary), *images], text=True, capture_output=True)
-        if result.returncode:
-            raise RuntimeError(f"Vision OCR failed: {result.stderr.strip()}")
-        rows = result.stdout.splitlines()
-        if len(rows) != len(images):
-            raise ValueError(f"OCR returned {len(rows)} pages for {len(images)} PDF pages")
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(result.stdout)
-        return len(rows)
+                images.append(image)
+        reads = ocr_images(binary, images)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text("".join(json.dumps(read, ensure_ascii=False) + "\n" for read in reads))
+    return len(reads)
 
 
 if __name__ == "__main__":

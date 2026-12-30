@@ -1,14 +1,15 @@
-"""Replace an unpublished SFCC draft's MusicXML with a checked candidate.
+"""Replace an unpublished group draft's MusicXML with a checked candidate.
 
 Requires the draft ID and its original file hash in the manifest. The
-distributed version stays untouched. Rerunning an applied update is safe.
-The previous object is retained for recovery and named in the local report.
+draft's new file name is the manifest's `draft_file_name`, or else the
+distributed file's stem plus `draft_suffix`. The distributed version stays
+untouched. Rerunning an applied update is safe. The previous object is
+retained for recovery and named in the local report.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
@@ -16,13 +17,10 @@ from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.db.session import engine
+from app.scoreimport.manifest import draft_file_name, load_report, resolve_source, sha256_hex as digest, verify_candidate
 from app.storage.files import delete_file, load_file, save_file
 
 BACKEND = Path(__file__).resolve().parents[1]
-
-
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def update(manifest_path: Path, candidate_path: Path, *, check_only: bool = False) -> dict:
@@ -30,14 +28,10 @@ def update(manifest_path: Path, candidate_path: Path, *, check_only: bool = Fals
         raise ValueError("Object storage must be configured")
     manifest = json.loads(manifest_path.read_text())
     candidate = candidate_path.read_bytes()
-    report = json.loads(candidate_path.with_suffix(candidate_path.suffix + ".report.json").read_text())
-    if report["musicxml_sha256"] != digest(candidate):
-        raise ValueError("Candidate differs from its verification report")
-    if report["source_pdf_sha256"] != manifest["source_pdf_sha256"]:
-        raise ValueError("Candidate refers to another PDF")
-    source_path = BACKEND / manifest["source_musicxml"]
-    if not source_path.exists():
-        source_path = manifest_path.parent / Path(manifest["source_musicxml"]).name
+    verify_candidate(candidate, load_report(candidate_path), manifest)
+    if "draft_file_name" not in manifest and "draft_suffix" not in manifest:
+        raise ValueError("Manifest needs draft_file_name or draft_suffix")
+    source_path = resolve_source(BACKEND, manifest_path, manifest["source_musicxml"])
     if digest(source_path.read_bytes()) != manifest["source_musicxml_sha256"]:
         raise ValueError("Corrected source file changed")
 
@@ -50,15 +44,15 @@ def update(manifest_path: Path, candidate_path: Path, *, check_only: bool = Fals
                 {"id": manifest["piece_id"]},
             ).mappings().first()
             if not piece or piece["title"] != manifest["piece"] or piece["owner_type"] != "group":
-                raise ValueError("SFCC piece identity changed")
+                raise ValueError("Piece identity changed")
             admin = connection.execute(
                 text("SELECT 1 FROM group_memberships WHERE group_id=:g AND user_id=:u AND role='admin' LIMIT 1"),
                 {"g": piece["owner_id"], "u": manifest["created_by"]},
             ).first()
             if not admin:
-                raise ValueError("Draft creator is no longer an SFCC admin")
+                raise ValueError("Draft creator is no longer an admin of the owning group")
             live = connection.execute(
-                text("""SELECT pv.id,pv.file_path,pv.pdf_file_path FROM piece_versions pv
+                text("""SELECT pv.id,pv.file_path,pv.pdf_file_path,pv.file_name FROM piece_versions pv
                         JOIN distributions d ON d.piece_version_id=pv.id
                         WHERE pv.piece_id=:p AND d.group_id=:g
                         ORDER BY d.distributed_at DESC LIMIT 1"""),
@@ -88,12 +82,13 @@ def update(manifest_path: Path, candidate_path: Path, *, check_only: bool = Fals
                 raise ValueError("Review draft file changed since lyric review")
             if check_only:
                 return {"draft_id": draft["id"], "status": "ready", "musicxml_sha256": digest(candidate)}
+            name = manifest.get("draft_file_name") or draft_file_name(
+                live["file_name"] or piece["title"], manifest["draft_suffix"])
             old_path = draft["file_path"]
             stored_path = save_file(candidate, suffix=".musicxml")
             connection.execute(
                 text("UPDATE piece_versions SET file_path=:path,file_name=:name WHERE id=:id"),
-                {"path": stored_path, "name": manifest.get("draft_file_name", "ezekiel-lyrics-and-measures.musicxml"),
-                 "id": draft["id"]},
+                {"path": stored_path, "name": name, "id": draft["id"]},
             )
     except Exception:
         if stored_path:

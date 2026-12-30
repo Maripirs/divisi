@@ -1,4 +1,4 @@
-"""Attach a checked SFCC lyric candidate as a reviewable production draft.
+"""Attach a checked group lyric candidate as a reviewable production draft.
 
 Run from Backend after apply_reviewed_lyrics.py. Existing drafts are kept;
 rerunning this command with the same candidate reports the existing draft.
@@ -8,22 +8,16 @@ It never publishes a score or changes a live version.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
-from xml.etree import ElementTree as ET
 
 from app.core.config import get_settings
 from app.db.models import DraftKind, GroupMembership, GroupRole, Piece, User, VersionSource, VersionStatus
 from app.db.session import SessionLocal
+from app.scoreimport.manifest import draft_file_name, load_report, sha256_hex as _digest, verify_candidate
 from app.services.pieces import add_version, live_version, working_draft
 from app.storage.files import delete_file, load_file, save_file
-
-
-def _digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def create_draft(manifest_path: Path, candidate_path: Path, *, replace_draft: bool = False) -> str:
@@ -31,21 +25,14 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, replace_draft: bo
         raise ValueError("Production object storage must be configured before creating a draft")
     manifest = json.loads(manifest_path.read_text())
     candidate = candidate_path.read_bytes()
-    report_path = candidate_path.with_suffix(candidate_path.suffix + ".report.json")
-    report = json.loads(report_path.read_text())
-    if report["musicxml_sha256"] != _digest(candidate):
-        raise ValueError("Candidate differs from its verified alignment report")
-    if report["source_pdf_sha256"] != manifest["source_pdf_sha256"]:
-        raise ValueError("Candidate report refers to another PDF")
-    lyric_count = sum(bool((lyric.findtext("text") or "").strip())
-                      for lyric in ET.fromstring(candidate).iter("lyric"))
-    if lyric_count == 0:
-        raise ValueError("Lyric draft has no sung text")
+    suffix = manifest.get("draft_suffix", "lyrics")
+    verify_candidate(candidate, load_report(candidate_path), {**manifest, "draft_kind": "lyrics_generation"})
+    draft_file_name(manifest["piece"], suffix)  # fail on a bad suffix before touching storage
 
     with SessionLocal() as db:
         piece = db.get(Piece, manifest["piece_id"])
         if piece is None or piece.title != manifest["piece"]:
-            raise ValueError("SFCC piece identity changed")
+            raise ValueError("Piece identity changed")
         live = live_version(piece, db)
         if live is None or live.id != manifest["live_version_id"]:
             raise ValueError("Live version changed after lyric review")
@@ -70,7 +57,7 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, replace_draft: bo
             .first()
         )
         if admin is None:
-            raise ValueError("Draft creator is not an SFCC admin")
+            raise ValueError("Draft creator is not an admin of the owning group")
         draft = working_draft(piece.id, db)
         if draft is not None:
             if draft.file_path and _digest(load_file(draft.file_path)) == _digest(candidate):
@@ -89,15 +76,12 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, replace_draft: bo
                 draft.reviewed_by = actor.id
                 draft.reviewed_at = datetime.now(timezone.utc)
                 db.flush()
-            suffix = manifest.get("draft_suffix", "lyrics")
-            if not re.fullmatch(r"[a-z0-9-]+", suffix):
-                raise ValueError("Invalid draft filename suffix")
             draft = add_version(
                 piece=piece,
                 created_by=actor.id,
                 file_path=stored_path,
                 pdf_file_path=live.pdf_file_path,
-                file_name=f"{Path(live.file_name or piece.title).stem}-{suffix}.musicxml",
+                file_name=draft_file_name(live.file_name or piece.title, suffix),
                 pdf_file_name=live.pdf_file_name,
                 source=VersionSource.modification,
                 db=db,

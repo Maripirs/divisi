@@ -1,4 +1,4 @@
-"""Restore an approved lyric-bearing MusicXML to a PDF-only SFCC review draft.
+"""Restore an approved lyric-bearing MusicXML to a PDF-only group review draft.
 
 The source version and current PDF must belong to the same piece and have
 the hashes recorded in the manifest. The score object is reused, so this
@@ -48,7 +48,7 @@ def restore(manifest_path: Path) -> str:
             .first()
         )
         if admin is None:
-            raise ValueError("Historical score creator is not an SFCC admin")
+            raise ValueError("Historical score creator is not an admin of the owning group")
         draft = working_draft(piece.id, db)
         if draft is not None:
             if draft.file_path == source.file_path and draft.pdf_file_path == live.pdf_file_path:

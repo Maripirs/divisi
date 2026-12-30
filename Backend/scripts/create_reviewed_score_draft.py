@@ -1,4 +1,4 @@
-"""Attach a checked MusicXML correction as an unpublished SFCC review draft.
+"""Attach a checked MusicXML correction as an unpublished group review draft.
 
 This uses only the piece_versions columns present in the deployed database.
 It leaves the distributed version untouched and refuses to replace another draft.
@@ -8,23 +8,17 @@ Run from Backend with a manifest and its checked candidate MusicXML file.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
-from xml.etree import ElementTree as ET
 
 from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.db.session import engine
+from app.scoreimport.manifest import draft_file_name, load_report, sha256_hex as digest, verify_candidate
 from app.storage.files import delete_file, load_file, save_file
-
-
-def digest(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def create_draft(manifest_path: Path, candidate_path: Path, *, check_only: bool = False) -> dict:
@@ -32,27 +26,12 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, check_only: bool 
         raise ValueError("Object storage must be configured")
     manifest = json.loads(manifest_path.read_text())
     candidate = candidate_path.read_bytes()
-    report = json.loads(candidate_path.with_suffix(candidate_path.suffix + ".report.json").read_text())
-    if report["musicxml_sha256"] != digest(candidate):
-        raise ValueError("Candidate differs from its verification report")
-    for field in ("source_musicxml_sha256", "source_pdf_sha256"):
-        if report[field] != manifest[field]:
-            raise ValueError(f"Candidate report differs from manifest: {field}")
-    if report.get("complete_review") is False:
-        raise ValueError("Candidate still has unreviewed lyric lanes")
-    candidate_root = ET.fromstring(candidate)
-    lyric_count = sum(bool((lyric.findtext("text") or "").strip()) for lyric in candidate_root.iter("lyric"))
-    if "total_lyrics" in report and lyric_count != report["total_lyrics"]:
-        raise ValueError("Candidate lyric count differs from its verification report")
+    lyric_count = verify_candidate(candidate, load_report(candidate_path), manifest,
+                                   fields=("source_musicxml_sha256", "source_pdf_sha256"))
     has_lyrics = lyric_count > 0
     draft_kind = manifest.get("draft_kind")
-    if draft_kind not in (None, "lyrics_generation"):
-        raise ValueError("Unsupported review draft kind")
-    if draft_kind == "lyrics_generation" and not has_lyrics:
-        raise ValueError("Lyrics draft has no lyric text")
     suffix = manifest.get("draft_suffix", "score-correction")
-    if not re.fullmatch(r"[a-z0-9-]+", suffix):
-        raise ValueError("Invalid draft filename suffix")
+    draft_file_name(manifest["piece"], suffix)  # fail on a bad suffix before touching storage
 
     stored_path = None
     try:
@@ -62,14 +41,14 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, check_only: bool 
                 {"id": manifest["piece_id"]},
             ).mappings().first()
             if not piece or piece["title"] != manifest["piece"] or piece["owner_type"] != "group":
-                raise ValueError("SFCC piece identity changed")
+                raise ValueError("Piece identity changed")
             admin = connection.execute(
                 text("""SELECT 1 FROM group_memberships WHERE group_id=:group_id
                         AND user_id=:user_id AND role='admin' LIMIT 1"""),
                 {"group_id": piece["owner_id"], "user_id": manifest["created_by"]},
             ).first()
             if not admin:
-                raise ValueError("Draft creator is no longer an SFCC admin")
+                raise ValueError("Draft creator is no longer an admin of the owning group")
             live = connection.execute(
                 text("""SELECT pv.id, pv.file_path, pv.pdf_file_path, pv.file_name, pv.pdf_file_name
                         FROM piece_versions pv JOIN distributions d ON d.piece_version_id=pv.id
@@ -115,7 +94,7 @@ def create_draft(manifest_path: Path, candidate_path: Path, *, check_only: bool 
 
             stored_path = save_file(candidate, suffix=".musicxml")
             draft_id = str(uuid4())
-            filename = f"{Path(live['file_name'] or piece['title']).stem}-{suffix}.musicxml"
+            filename = draft_file_name(live["file_name"] or piece["title"], suffix)
             connection.execute(
                 text("""INSERT INTO piece_versions
                         (id, piece_id, created_by, created_at, source, status,

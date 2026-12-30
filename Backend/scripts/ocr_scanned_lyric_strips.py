@@ -1,69 +1,41 @@
 """OCR each vocal lyric strip in a scanned score separately.
 
 Page-level OCR can merge adjacent SATB rows. A reviewed staff-box JSON
-selects the four vocal strips per system, and Vision reads just the text
+selects the vocal strips per system, and Vision reads just the text
 below each staff. The result remains evidence for page-image review.
+See `app.scoreimport.vision_ocr`.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
-from pathlib import Path
-import subprocess
 import tempfile
+from pathlib import Path
 
 import pymupdf
 
+from app.scoreimport.vision_ocr import compile_ocr_binary, line_text, lyric_strip_clips, ocr_images
 
-VOICES = ("soprano", "alto", "tenor", "bass")
 
-
-def run(pdf: Path, staff_file: Path, output: Path, scale: float) -> int:
-    staff_map = json.loads(staff_file.read_text())
-    source = Path(__file__).with_name("ocr_score_images.swift")
-    with tempfile.TemporaryDirectory(prefix="sfcc-lyric-strips-") as temporary:
+def run(pdf: Path, staff_file: Path, output: Path, scale: float, *, staves_per_system: int,
+        left: float, right: float) -> int:
+    clips = lyric_strip_clips(json.loads(staff_file.read_text()), staves_per_system=staves_per_system)
+    with tempfile.TemporaryDirectory(prefix="lyric-strips-") as temporary:
         work = Path(temporary)
-        binary = work / "ocr-score-images"
-        env = os.environ | {
-            "SWIFT_MODULECACHE_PATH": str(work / "module-cache"),
-            "CLANG_MODULE_CACHE_PATH": str(work / "module-cache"),
-        }
-        (work / "module-cache").mkdir()
-        subprocess.run(["swiftc", str(source), "-o", str(binary)], check=True, env=env)
-        images, keys = [], []
+        binary = compile_ocr_binary(work)
+        images = []
         with pymupdf.open(pdf) as doc:
-            for page_number, page in enumerate(doc, 1):
-                staves = staff_map[str(page_number)]
-                if len(staves) % 6:
-                    raise ValueError(f"Page {page_number} needs six staves per system")
-                for system in range(len(staves) // 6):
-                    for voice_index, voice in enumerate(VOICES):
-                        staff = system * 6 + voice_index
-                        bottom = staves[staff][1]
-                        next_top = staves[staff + 1][0]
-                        top = bottom + 0.5
-                        end = min(bottom + 23, next_top - 1)
-                        if end - top < 8:
-                            raise ValueError(f"Narrow lyric strip: page {page_number}, system {system + 1}, {voice}")
-                        clip = pymupdf.Rect(66, top, page.rect.width - 18, end)
-                        image = work / f"p{page_number:02d}s{system + 1}{voice}.png"
-                        page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip).save(image)
-                        images.append(str(image))
-                        keys.append((page_number, system + 1, voice))
-        result = subprocess.run([str(binary), *images], text=True, capture_output=True)
-        if result.returncode:
-            raise RuntimeError(result.stderr.strip())
-        reads = [json.loads(line) for line in result.stdout.splitlines()]
-        if len(reads) != len(keys):
-            raise ValueError(f"Vision returned {len(reads)} of {len(keys)} strips")
-        rows = [
-            {"page": page, "system": system, "voice": voice,
-             "text": " ".join(item["text"] for item in sorted(read["lines"], key=lambda x: x["x"])),
-             "lines": read["lines"]}
-            for (page, system, voice), read in zip(keys, reads)
-        ]
+            for clip in clips:
+                page = doc[clip.page - 1]
+                image = work / f"p{clip.page:02d}s{clip.system}{clip.voice}.png"
+                rect = pymupdf.Rect(left, clip.top, page.rect.width - right, clip.bottom)
+                page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=rect).save(image)
+                images.append(image)
+        reads = ocr_images(binary, images)
+    rows = [{"page": clip.page, "system": clip.system, "voice": clip.voice,
+             "text": line_text(read["lines"]), "lines": read["lines"]}
+            for clip, read in zip(clips, reads)]
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"source_pdf": str(pdf), "staff_file": str(staff_file),
                                   "scale": scale, "rows": rows}, ensure_ascii=False, indent=2) + "\n")
@@ -76,5 +48,11 @@ if __name__ == "__main__":
     parser.add_argument("--staffs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scale", type=float, default=4)
+    parser.add_argument("--staves-per-system", type=int, default=6,
+                        help="Staves per system; the first four are SATB, the rest accompaniment")
+    parser.add_argument("--left", type=float, default=66, help="Left crop in points (skips staff labels)")
+    parser.add_argument("--right", type=float, default=18, help="Right crop in points")
     args = parser.parse_args()
-    print(f"OCR saved for {run(args.pdf, args.staffs, args.output, args.scale)} lyric strips")
+    count = run(args.pdf, args.staffs, args.output, args.scale, staves_per_system=args.staves_per_system,
+                left=args.left, right=args.right)
+    print(f"OCR saved for {count} lyric strips")

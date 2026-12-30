@@ -20,12 +20,12 @@ manifest-specific fixups are applied before the comparison.
 
 Usage from Backend/:
   .venv/bin/python scripts/check_lyrics_against_pdf.py \
-    lyric_runs/sfcc/song_of_proserpine.json \
-    --pdf data/storage/_object_cache/04ba043ef0734347ad63b902d336a0ad.pdf
+    lyric_runs/<group>/<piece>.json \
+    --pdf data/storage/_object_cache/<pdf object>.pdf
 
   .venv/bin/python scripts/check_lyrics_against_pdf.py \
-    lyric_runs/sfcc/song_of_proserpine.json \
-    --lanes lyric_runs/sfcc/song_of_proserpine.lanes.json
+    lyric_runs/<group>/<piece>.json \
+    --lanes lyric_runs/<group>/<piece>.lanes.json
 
 Exits 1 if any comparison mismatches, 0 otherwise.
 """
