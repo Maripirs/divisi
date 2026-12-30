@@ -11,6 +11,11 @@ typed lyric lines), never on one piece's file paths or checksums.
   OMR transcription's measures into another score.
 - `parts.py`: part-list edits, one written voice out of a shared staff,
   chord splits onto singer desks, condensed SA/TB staves to SATB.
+- `linking.py`: one voice's staves across systems into one part (raw
+  Audiveris splits a voice whenever its printed label changes), condensed
+  staves onto their voices.
+- `clefs.py`: each choir part in its voice's clef, with notes read under a
+  missed treble 8vb moved back to sounding pitch.
 - `lyrics.py`: typed lyric lanes onto note attacks, music21 onsets onto
   raw XML notes, and addressed corrections of existing lyric text.
 - `manifest.py`: source checksums and candidate verification reports.
