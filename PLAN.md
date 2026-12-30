@@ -12,8 +12,9 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 
 - Prod frontend runs `07ff2cc` (deployed 2026-12-29); backend is `77f9ac6`
   (deployed 2026-12-30, all the M1 backend work so far). M1 frontend steps
-  1, 3 and 4 are on `main`, not pushed or deployed. The backend half
-  (`0384228`, the OMR draft is MusicXML, `pending_draft_kind`) reaches prod
+  1, 3 and 4 and the M1 e2e are on `main`, not pushed or deployed. The backend half
+  (`0384228`, the OMR draft is MusicXML, `pending_draft_kind`; `c406cc1`
+  and `6bb7935`, the paged-merge and piece-delete fixes) reaches prod
   on push (Render autodeploys from `main`); once Render is live, ship the
   frontend with `npm run build && npx wrangler deploy`.
 - M1 state: the OMR job cleans every result (`app/omr/cleanup.py`: link
@@ -21,13 +22,11 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
   worker is built and tested locally but not deployed: it waits on the
   Google Cloud project (Human task). Rebuild the `divisi-omr-worker` image
   before using it, since lyric OCR now defaults to all six shipped languages.
-  Next for Claude: the M1 e2e, the whole flow with the worker mocked, local
-  dev only (docker backend + local Postgres, never prod): request, progress,
-  done alert, Review & edit with the low-confidence list, Discard and
-  Approve. A finished job can be faked by writing `score.musicxml` and
-  `cleanup-report.json` into the job's output dir and calling
-  `_import_draft_version` with `python -c` from `/srv` in the api container
-  (a script file there imports the image's stale installed `app`).
+  The M1 e2e is done (`Frontend/e2e/omr-flow.spec.ts`, fake worker, local
+  only; see `e2e/README.md`). Next for Claude: delete the `omr-editor`
+  branch once the owner confirms the salvage is complete; the rest of M1
+  waits on the Human Google Cloud task (deploy the worker, set
+  `OMR_WORKER_URL` / `OMR_WORKER_TOKEN` on Render, run a real scan).
 - Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
   (gitignored) against the local worker. Rerun it when trying a cloud OCR.
 - Mac "out of tune" is fixed: the `<audio>` bridge drifted once Sing opened
@@ -125,7 +124,7 @@ and lyrics.
 - [x] Frontend step 1: "Generate score from PDF" in the track edit panel, "New piece from PDF" on the Tracks tab (PDF-only piece, published, then the job). The action refuses while a job runs or a draft waits (the Backend would replace the draft)
 - [x] Frontend step 3: the card polls `GET /omr/jobs/{id}` every 8 s ("Reading page N of M", then "Putting the score together"), shows a failure with Try again, and links to Review & edit once the draft lands. Header alert from `GET /omr/jobs`, newest job per piece, 7 days. Proxies under `/api/omr/` (an `/omr` segment could clash with a group nickname). Checked on local dev with the engine missing (fast fail, retry) and a mocked poll
 - [x] Frontend step 4: the OMR draft is now the cleaned MusicXML (was the derived MIDI, which Review & edit can't open; MIDI only as a fallback), `has_lyrics` from the score, `pending_draft_kind` on library entries. Review & edit shows an OMR hint and the cleanup report's low-confidence systems (proxy `/api/omr/jobs/{id}/cleanup-report`, `lib/omr/cleanupReport.ts`); a tap selects that system's bars in Bars mode, the PDF follows. Discard draft on an OMR draft goes back to the Tracks tab. Checked on local dev with a faked job
-- [ ] e2e: the whole flow with the worker mocked (local only)
+- [x] e2e: the whole flow with the worker mocked (local only): `Frontend/e2e/omr-flow.spec.ts`, fake worker `e2e/fakeOmrWorker.ts`, api via `Backend/docker-compose.omr-e2e.yml` (run steps in `e2e/README.md`). Found and fixed: the paged merge didn't mark page seams as new pages, so linking dropped voices the previous page's last system hid (c406cc1); deleting a piece left its jobs' scans and output dirs (6bb7935)
 - [ ] After salvage, delete the `omr-editor` branch
 
 **Tasks (Human):**
