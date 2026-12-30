@@ -12,15 +12,22 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 
 - Prod frontend runs `07ff2cc` (deployed 2026-12-29); backend is `77f9ac6`
   (deployed 2026-12-30, all the M1 backend work so far). M1 frontend steps
-  1 and 3 are on `main`, not deployed.
+  1, 3 and 4 are on `main`, not pushed or deployed. The backend half
+  (`0384228`, the OMR draft is MusicXML, `pending_draft_kind`) reaches prod
+  on push (Render autodeploys from `main`); once Render is live, ship the
+  frontend with `npm run build && npx wrangler deploy`.
 - M1 state: the OMR job cleans every result (`app/omr/cleanup.py`: link
   parts, snap clefs, `GET /omr/jobs/{id}/cleanup-report`). The Cloud Run
   worker is built and tested locally but not deployed: it waits on the
   Google Cloud project (Human task). Rebuild the `divisi-omr-worker` image
   before using it, since lyric OCR now defaults to all six shipped languages.
-  Next for Claude: frontend step 4 (Review & edit opens on the OMR draft,
-  low-confidence systems from `cleanup_report_url` listed first, Discard
-  draft). The done alert and the card already link to `piece/[id]/review`.
+  Next for Claude: the M1 e2e, the whole flow with the worker mocked, local
+  dev only (docker backend + local Postgres, never prod): request, progress,
+  done alert, Review & edit with the low-confidence list, Discard and
+  Approve. A finished job can be faked by writing `score.musicxml` and
+  `cleanup-report.json` into the job's output dir and calling
+  `_import_draft_version` with `python -c` from `/srv` in the api container
+  (a script file there imports the image's stale installed `app`).
 - Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
   (gitignored) against the local worker. Rerun it when trying a cloud OCR.
 - Mac "out of tune" is fixed: the `<audio>` bridge drifted once Sing opened
@@ -117,7 +124,7 @@ and lyrics.
 - [x] OCR language: the worker loads every shipped language by default (`eng+lat+deu+fra+spa+ita`), so no per-piece `?lang=` is needed. On 9 pages, Latin lyrics 73% to 80% of syllables, English 67% to 70%, about 3 s more a page; the `script/Latin` model reads nothing under Audiveris's legacy engine
 - [x] Frontend step 1: "Generate score from PDF" in the track edit panel, "New piece from PDF" on the Tracks tab (PDF-only piece, published, then the job). The action refuses while a job runs or a draft waits (the Backend would replace the draft)
 - [x] Frontend step 3: the card polls `GET /omr/jobs/{id}` every 8 s ("Reading page N of M", then "Putting the score together"), shows a failure with Try again, and links to Review & edit once the draft lands. Header alert from `GET /omr/jobs`, newest job per piece, 7 days. Proxies under `/api/omr/` (an `/omr` segment could clash with a group nickname). Checked on local dev with the engine missing (fast fail, retry) and a mocked poll
-- [ ] Frontend step 4: Review & edit opens on the OMR draft, low-confidence systems listed, Discard draft
+- [x] Frontend step 4: the OMR draft is now the cleaned MusicXML (was the derived MIDI, which Review & edit can't open; MIDI only as a fallback), `has_lyrics` from the score, `pending_draft_kind` on library entries. Review & edit shows an OMR hint and the cleanup report's low-confidence systems (proxy `/api/omr/jobs/{id}/cleanup-report`, `lib/omr/cleanupReport.ts`); a tap selects that system's bars in Bars mode, the PDF follows. Discard draft on an OMR draft goes back to the Tracks tab. Checked on local dev with a faked job
 - [ ] e2e: the whole flow with the worker mocked (local only)
 - [ ] After salvage, delete the `omr-editor` branch
 
