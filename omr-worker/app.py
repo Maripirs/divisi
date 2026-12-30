@@ -24,7 +24,8 @@ Configuration (environment):
   MAX_UPLOAD_MB        upload cap (default 30; Cloud Run's HTTP/1 request
                        body limit is 32 MiB).
   OCR_LANGUAGES        default Tesseract languages, e.g. "eng" or
-                       "eng+lat" (default "eng").
+                       "eng+lat" (default every language the image
+                       ships, "eng+lat+deu+fra+spa+ita").
   TESSDATA_PREFIX      directory holding the *.traineddata files.
 """
 
@@ -56,6 +57,9 @@ LOG_TAIL_BYTES = 4000
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 ALLOWED_SUFFIXES = IMAGE_SUFFIXES | {".pdf"}
 _LANG_SPEC = re.compile(r"^[a-z_]{3,8}(\+[a-z_]{3,8})*$")
+# Every language the image ships (TESSDATA_LANGS in the Dockerfile). Mixing
+# them costs about 3 s a page and reads Latin lyrics noticeably better.
+DEFAULT_OCR_LANGUAGES = "eng+lat+deu+fra+spa+ita"
 
 
 class ConfigError(RuntimeError):
@@ -87,7 +91,7 @@ class Settings:
             step_timeout_s=int(env.get("AUDIVERIS_STEP_TIMEOUT_SECONDS", "1800")),
             job_timeout_s=float(env.get("JOB_TIMEOUT_SECONDS", "3300")),
             max_upload_bytes=int(float(env.get("MAX_UPLOAD_MB", "30")) * 1024 * 1024),
-            ocr_languages=env.get("OCR_LANGUAGES", "eng"),
+            ocr_languages=env.get("OCR_LANGUAGES", DEFAULT_OCR_LANGUAGES),
             tessdata_dir=Path(tessdata) if tessdata else None,
         )
 

@@ -58,7 +58,7 @@ curl -fsS -X POST "$URL/transcribe?page=1" \
 | `AUDIVERIS_STEP_TIMEOUT_SECONDS` | `1800` | Audiveris `sheetStepTimeOut`. |
 | `JOB_TIMEOUT_SECONDS` | `3300` | Wall clock cap per run, under Cloud Run's 3600 s request timeout. |
 | `MAX_UPLOAD_MB` | `30` | Cloud Run caps HTTP/1 request bodies at 32 MiB. |
-| `OCR_LANGUAGES` | `eng` | Default lyric OCR languages, `+`-joined. |
+| `OCR_LANGUAGES` | `eng+lat+deu+fra+spa+ita` | Default lyric OCR languages, `+`-joined. Every language must be in the image, so set this to match if you trim `TESSDATA_LANGS`. |
 
 ## Image
 
@@ -79,6 +79,11 @@ curl -fsS -X POST "$URL/transcribe?page=1" \
   the legacy engine): `eng deu fra spa lat ita`, in `/opt/tessdata`. Without
   `eng` Audiveris still runs but silently produces no lyrics. Change the
   `TESSDATA_LANGS` build arg to trim or extend.
+- All of them are loaded by default. Measured on 9 pages (2026-12-30):
+  Latin lyrics went from 73% to 80% of syllables right, English from 67%
+  to 70%, for about 3 s more a page. Tesseract's `script/Latin` model does
+  not work: it has no legacy engine data, which Audiveris asks for, so it
+  reads no lyrics at all.
 - Runs as a non-root user. Each request works in its own temp dir, removed
   afterwards. Note that Cloud Run's filesystem lives in memory, so the
   upload and Audiveris's working files count against the instance's RAM.
