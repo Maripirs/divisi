@@ -305,8 +305,6 @@ def _fake_run_omr_score(monkeypatch, musicxml: bytes | None) -> None:
         return musicxml_path, midi_path
 
     monkeypatch.setattr(omr_jobs, "run_omr", fake_run_omr)
-    # The cleanup pass needs a real score; these tests are about the draft.
-    pass  # TMP
 
 
 def _run_piece_job(client, headers, piece_id):
