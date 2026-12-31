@@ -493,7 +493,12 @@ export class EditableScore {
 	 * barline (a final double bar, a backward repeat) onto the new last bar
 	 * when that has no right barline of its own. Ties that ran
 	 * into or out of the removed bars lose their dangling half (the `start`
-	 * in the bar before, the `stop` in the bar after). */
+	 * in the bar before, the `stop` in the bar after), and so do slurs,
+	 * hairpins, octave lines, pedal lines and the other spanners
+	 * (`spannerPairs`); one that runs across the whole cut keeps both ends
+	 * and now spans the seam. A volta bracket whose end was cut is closed
+	 * on the bar before the cut instead, and one whose start was cut opens
+	 * on the bar after it, so the repeat keeps its endings. */
 	deleteMeasures(startMeasureIndex: number, endMeasureIndex: number): boolean {
 		if (!Number.isInteger(startMeasureIndex) || !Number.isInteger(endMeasureIndex)) return false;
 		const start = Math.min(startMeasureIndex, endMeasureIndex);
@@ -508,6 +513,7 @@ export class EditableScore {
 		const starts = this.countStarts();
 		for (const part of parts) {
 			const measures = Array.from(part.querySelectorAll(':scope > measure'));
+			const spans = this.spannerPairs(part);
 			const removed = measures.slice(start, end + 1);
 			const before = measures[start - 1] ?? null;
 			const after = measures[end + 1] ?? null;
@@ -516,6 +522,7 @@ export class EditableScore {
 			for (const measure of removed) measure.remove();
 			if (before) this.dropDanglingTies(before, 'start');
 			if (after) this.dropDanglingTies(after, 'stop');
+			this.dropOrphanedSpanners(spans, before, after);
 		}
 		this.renumberMeasures(starts);
 		this.reindex();
@@ -1600,6 +1607,171 @@ export class EditableScore {
 		if (dangling === 'start') {
 			for (const starts of open.values()) for (const note of starts) strip(note, 'start');
 		}
+	}
+
+	/** The spanners `spannerPairs` pairs up: for each element, where it sits
+	 * under its owner (a `<note>`, `<direction>` or `<barline>`) and which
+	 * `type` values open and close it. Anything else (`continue`, a pedal
+	 * `change`) is neither and stays put. */
+	private static readonly SPANNERS: ReadonlyArray<{
+		selector: string;
+		owner: 'note' | 'direction' | 'barline';
+		starts: readonly string[];
+		stops: readonly string[];
+	}> = [
+		{ selector: ':scope > notations > slur', owner: 'note', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > notations > tuplet', owner: 'note', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > notations > glissando', owner: 'note', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > notations > slide', owner: 'note', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > notations > ornaments > wavy-line', owner: 'note', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > notations > technical > hammer-on', owner: 'note', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > notations > technical > pull-off', owner: 'note', starts: ['start'], stops: ['stop'] },
+		{
+			selector: ':scope > direction-type > wedge',
+			owner: 'direction',
+			starts: ['crescendo', 'diminuendo'],
+			stops: ['stop']
+		},
+		{ selector: ':scope > direction-type > dashes', owner: 'direction', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > direction-type > bracket', owner: 'direction', starts: ['start'], stops: ['stop'] },
+		{ selector: ':scope > direction-type > octave-shift', owner: 'direction', starts: ['up', 'down'], stops: ['stop'] },
+		{
+			selector: ':scope > direction-type > pedal',
+			owner: 'direction',
+			starts: ['start', 'sostenuto', 'resume'],
+			stops: ['stop', 'discontinue']
+		},
+		{ selector: ':scope > ending', owner: 'barline', starts: ['start'], stops: ['stop', 'discontinue'] }
+	];
+
+	/** Every spanner of `part` matched start to stop, in document order,
+	 * before a delete touches it, so `dropOrphanedSpanners` can tell which
+	 * surviving end lost its partner. A stop closes the latest open start of
+	 * the same kind and `number` (default 1), on the same voice for a note's
+	 * spanners and the same staff for a direction's; volta endings pair by
+	 * kind alone. Unmatched ends (already dangling in the file) are left out,
+	 * so a delete never touches spanners it did not break. */
+	private spannerPairs(part: Element): Array<{ start: Element; stop: Element }> {
+		const pairs: Array<{ start: Element; stop: Element }> = [];
+		const open = new Map<string, Element[]>();
+		for (const owner of Array.from(
+			part.querySelectorAll(':scope > measure > note, :scope > measure > direction, :scope > measure > barline')
+		)) {
+			const scope =
+				owner.tagName === 'note'
+					? text(owner.querySelector(':scope > voice')) || '1'
+					: owner.tagName === 'direction'
+						? text(owner.querySelector(':scope > staff')) || '1'
+						: '';
+			for (const kind of EditableScore.SPANNERS) {
+				if (kind.owner !== owner.tagName) continue;
+				for (const el of Array.from(owner.querySelectorAll(kind.selector))) {
+					const type = el.getAttribute('type') ?? '';
+					const key =
+						kind.owner === 'barline' ? el.tagName : `${el.tagName}|${el.getAttribute('number') || '1'}|${scope}`;
+					if (kind.stops.includes(type)) {
+						const start = open.get(key)?.pop();
+						if (start) pairs.push({ start, stop: el });
+					}
+					if (kind.starts.includes(type)) {
+						const stack = open.get(key) ?? [];
+						stack.push(el);
+						open.set(key, stack);
+					}
+				}
+			}
+		}
+		return pairs;
+	}
+
+	/** After a delete: every spanner pair (`spannerPairs`, taken before it)
+	 * with one end inside the removed bars and one outside loses the one
+	 * outside, so nothing is left pointing into bars that are gone. A volta
+	 * ending is reconnected instead: a cut stop is restated on `before`'s
+	 * right barline, a cut start on `after`'s left one. An end moved out of
+	 * the removed bars (`moveClosingBarline`) counts as surviving. */
+	private dropOrphanedSpanners(
+		pairs: Array<{ start: Element; stop: Element }>,
+		before: Element | null,
+		after: Element | null
+	): void {
+		for (const { start, stop } of pairs) {
+			const startGone = !start.closest('part');
+			const stopGone = !stop.closest('part');
+			if (startGone === stopGone) continue;
+			if (start.tagName === 'ending') {
+				if (stopGone && before) {
+					this.addEnding(this.barlineOf(before, 'right'), stop.cloneNode(true) as Element);
+					continue;
+				}
+				if (startGone && after) {
+					this.addEnding(this.barlineOf(after, 'left'), start.cloneNode(true) as Element);
+					continue;
+				}
+			}
+			this.removeSpannerEnd(startGone ? stop : start);
+		}
+	}
+
+	/** Remove one spanner end, then whatever that leaves empty: an
+	 * `<ornaments>`/`<technical>`/`<notations>` on a note, a `<direction>`
+	 * with no `<direction-type>` left (a direction needs one, so one that
+	 * also carries a `<sound>` keeps an empty `<words/>`), a `<barline>`
+	 * with nothing in it. */
+	private removeSpannerEnd(el: Element): void {
+		let parent: Element | null = el.parentElement;
+		el.remove();
+		while (parent && parent.children.length === 0) {
+			const tag = parent.tagName;
+			if (tag === 'ornaments' || tag === 'technical' || tag === 'notations' || tag === 'barline') {
+				const up: Element | null = parent.parentElement;
+				parent.remove();
+				parent = up;
+				continue;
+			}
+			if (tag === 'direction-type') {
+				const direction = parent.parentElement;
+				parent.remove();
+				if (direction && !direction.querySelector(':scope > direction-type')) {
+					if (direction.querySelector(':scope > sound')) {
+						const type = this.doc.createElement('direction-type');
+						type.appendChild(this.doc.createElement('words'));
+						direction.insertBefore(type, direction.firstChild);
+					} else direction.remove();
+				}
+			}
+			break;
+		}
+	}
+
+	/** `measure`'s left or right `<barline>`, created when it has none: a
+	 * left one after a leading `<print>`, a right one at the end. A barline
+	 * with no `location` is a right one. */
+	private barlineOf(measure: Element, location: 'left' | 'right'): Element {
+		const existing =
+			location === 'left'
+				? measure.querySelector(':scope > barline[location="left"]')
+				: measure.querySelector(':scope > barline[location="right"], :scope > barline:not([location])');
+		if (existing) return existing;
+		const barline = this.doc.createElement('barline');
+		barline.setAttribute('location', location);
+		if (location === 'right') {
+			measure.appendChild(barline);
+			return barline;
+		}
+		const print = measure.firstElementChild?.tagName === 'print' ? measure.firstElementChild : null;
+		if (print) print.after(barline);
+		else measure.insertBefore(barline, measure.firstChild);
+		return barline;
+	}
+
+	/** Put `ending` into `barline` in DTD order (`..., fermata*, ending?,
+	 * repeat?`), replacing an ending it already has. */
+	private addEnding(barline: Element, ending: Element): void {
+		barline.querySelector(':scope > ending')?.remove();
+		const repeat = barline.querySelector(':scope > repeat');
+		if (repeat) barline.insertBefore(ending, repeat);
+		else barline.appendChild(ending);
 	}
 
 	/** Re-sequence `<measure number>` in each part after a structural edit,

@@ -10,6 +10,8 @@
 import { describe, expect, it } from 'vitest';
 import { EditableScore, sameClef } from './editableScore';
 import { EditHistory } from './editHistory';
+import { importMusicXml } from 'notation-engine';
+import { printedMeasureNumber } from '$lib/components/score/engineAdapter';
 
 /** 1 part, 2 measures. Measure 0 carries a full `<attributes>` (divisions,
  * key of 0, 4/4, treble clef); measure 1 is bare (notes only), the shape a
@@ -902,6 +904,14 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 		expect(numbers(score)).toEqual(['1', '1a', '2', 'X1', '3']);
 	});
 
+	it('the engine reads the relabelled implicit bars by their shared number', () => {
+		const score = new EditableScore(SPLIT);
+		expect(score.insertMeasures(0, 1)).toBe(true);
+		const engine = importMusicXml(score.exportMusicXml());
+		// "X1" has no number to print, so it reads by position; the rest by label.
+		expect(engine.staves[0].measures.map(printedMeasureNumber)).toEqual([1, 2, 3, 3, 4, 6, 5]);
+	});
+
 	it('an implicit bar sharing a plain number keeps sharing it', () => {
 		const score = new EditableScore(SPLIT.replace('number="2a"', 'number="2"'));
 		expect(score.deleteMeasure(0)).toBe(true);
@@ -1067,6 +1077,167 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 			const first = measures(roundTrip(score))[0];
 			expect(childTags(first).slice(0, 2)).toEqual(['attributes', 'direction']);
 			expect(tempi(first)).toEqual(['80']);
+		});
+	});
+
+	describe('spanners across a delete', () => {
+		/** Five 2/4 bars, one note each. Slur 1 runs bars 1-2, slur 2 bars
+		 * 1-4 (across any inner cut), a crescendo bars 2-3, an 8va bars 3-4,
+		 * a pedal bars 4-5, and a first ending bars 3-4. */
+		const SPANS = `<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>half</type><notations><slur type="start" number="1"/><slur type="start" number="2"/></notations></note>
+    </measure>
+    <measure number="2">
+      <direction><direction-type><wedge type="crescendo"/></direction-type></direction>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>half</type><notations><slur type="stop" number="1"/></notations></note>
+    </measure>
+    <measure number="3">
+      <barline location="left"><ending number="1" type="start">1.</ending></barline>
+      <direction><direction-type><octave-shift type="down" size="8"/></direction-type></direction>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>half</type></note>
+      <direction><direction-type><wedge type="stop"/></direction-type><sound dynamics="90"/></direction>
+    </measure>
+    <measure number="4">
+      <direction><direction-type><pedal type="start"/></direction-type></direction>
+      <note><pitch><step>F</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>half</type><notations><slur type="stop" number="2"/></notations></note>
+      <direction><direction-type><octave-shift type="stop" size="8"/></direction-type></direction>
+      <barline location="right"><bar-style>light-heavy</bar-style><ending number="1" type="stop"/><repeat direction="backward"/></barline>
+    </measure>
+    <measure number="5">
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>half</type></note>
+      <direction><direction-type><pedal type="stop"/></direction-type></direction>
+    </measure>
+  </part>
+</score-partwise>`;
+		const types = (bar: Element, tag: string) =>
+			Array.from(bar.querySelectorAll(tag)).map((el) => `${el.getAttribute('type')}${el.getAttribute('number') ?? ''}`);
+
+		it('drops the surviving half of a slur and keeps one that spans the cut', () => {
+			const score = new EditableScore(SPANS);
+			expect(score.deleteMeasure(1)).toBe(true); // slur 1's stop bar
+			const bars = measures(roundTrip(score));
+			expect(types(bars[0], 'slur')).toEqual(['start2']);
+			expect(types(bars[2], 'slur')).toEqual(['stop2']);
+		});
+
+		it('drops a whole slur range-deleted from under one end', () => {
+			const score = new EditableScore(SPANS);
+			expect(score.deleteMeasures(0, 0)).toBe(true); // both slur starts
+			const bars = measures(roundTrip(score));
+			expect(bars[0].querySelector('slur, notations')).toBeNull();
+			expect(bars[2].querySelector('slur, notations')).toBeNull();
+		});
+
+		it('drops an orphaned hairpin, octave line and pedal, and the directions they leave empty', () => {
+			const score = new EditableScore(SPANS);
+			expect(score.deleteMeasures(2, 3)).toBe(true); // wedge stop, 8va, pedal start
+			const bars = measures(roundTrip(score));
+			expect(bars).toHaveLength(3);
+			// The crescendo's direction went with it.
+			expect(bars[1].querySelector('wedge, direction')).toBeNull();
+			// The pedal stop's too.
+			expect(bars[2].querySelector('pedal, direction')).toBeNull();
+		});
+
+		it('keeps a direction that still has a sound, with an empty words', () => {
+			const score = new EditableScore(SPANS);
+			expect(score.deleteMeasure(1)).toBe(true); // the crescendo's bar
+			const bar = measures(roundTrip(score))[1];
+			expect(bar.querySelector('wedge')).toBeNull();
+			const direction = bar.querySelector(':scope > direction:has(sound)')!;
+			expect(childTags(direction)).toEqual(['direction-type', 'sound']);
+			expect(childTags(direction.querySelector('direction-type')!)).toEqual(['words']);
+		});
+
+		it('closes a volta on the bar before a cut that took its end', () => {
+			const score = new EditableScore(SPANS);
+			expect(score.deleteMeasure(3)).toBe(true);
+			const bars = measures(roundTrip(score));
+			expect(types(bars[2], 'ending')).toEqual(['start1', 'stop1']);
+			const right = bars[2].querySelector(':scope > barline[location="right"]')!;
+			expect(childTags(right)).toEqual(['ending']);
+			expect(childTags(bars[2]).at(-1)).toBe('barline');
+			// The 8va that started in bar 3 lost its stop, so it goes too.
+			expect(bars[2].querySelector('octave-shift')).toBeNull();
+		});
+
+		it('opens a volta on the bar after a cut that took its start', () => {
+			const score = new EditableScore(SPANS);
+			expect(score.deleteMeasure(2)).toBe(true);
+			const bars = measures(roundTrip(score));
+			const left = bars[2].querySelector(':scope > barline[location="left"]')!;
+			expect(left.querySelector('ending')?.textContent).toBe('1.');
+			expect(types(bars[2], 'ending')).toEqual(['start1', 'stop1']);
+			expect(childTags(bars[2])[0]).toBe('barline');
+			// Its right barline keeps its order: ending before repeat.
+			expect(childTags(bars[2].querySelector(':scope > barline[location="right"]')!)).toEqual([
+				'bar-style',
+				'ending',
+				'repeat'
+			]);
+		});
+
+		it('a volta end moved with the closing barline stays paired', () => {
+			const score = new EditableScore(SPANS);
+			expect(score.deleteMeasure(4)).toBe(true);
+			expect(score.deleteMeasure(3)).toBe(true); // the last bar: its barline moves back
+			const bars = measures(roundTrip(score));
+			expect(types(bars[2], 'ending')).toEqual(['start1', 'stop1']);
+			expect(bars[2].querySelectorAll(':scope > barline[location="right"]')).toHaveLength(1);
+			expect(bars[2].querySelector('repeat')).not.toBeNull();
+		});
+
+		it('every cut leaves a score the engine imports, bar for bar', () => {
+			for (const [start, end] of [
+				[0, 0],
+				[1, 1],
+				[2, 2],
+				[3, 3],
+				[4, 4],
+				[1, 2],
+				[2, 3]
+			]) {
+				const score = new EditableScore(SPANS);
+				expect(score.deleteMeasures(start, end)).toBe(true);
+				const engine = importMusicXml(score.exportMusicXml());
+				expect(engine.staves[0].measures).toHaveLength(5 - (end - start + 1));
+			}
+		});
+
+		it('pairs slurs per voice and leaves spanners it did not break alone', () => {
+			const score = new EditableScore(`<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><notations><slur type="start"/></notations></note>
+      <backup><duration>2</duration></backup>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice><notations><slur type="start"/></notations></note>
+    </measure>
+    <measure number="2">
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><notations><slur type="stop"/></notations></note>
+      <backup><duration>2</duration></backup>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice></note>
+    </measure>
+    <measure number="3">
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><notations><slur type="stop" number="3"/></notations></note>
+      <backup><duration>2</duration></backup>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration><voice>2</voice><notations><slur type="stop"/></notations></note>
+    </measure>
+  </part>
+</score-partwise>`);
+			expect(score.deleteMeasure(1)).toBe(true);
+			const bars = measures(roundTrip(score));
+			// Voice 1's slur lost its stop; voice 2's runs across the cut.
+			expect(Array.from(bars[0].querySelectorAll('note')).map((n) => types(n, 'slur'))).toEqual([[], ['start']]);
+			// The stray number-3 stop was dangling before the delete: kept.
+			expect(Array.from(bars[1].querySelectorAll('note')).map((n) => types(n, 'slur'))).toEqual([['stop3'], ['stop']]);
 		});
 	});
 
