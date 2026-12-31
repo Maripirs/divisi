@@ -16,6 +16,8 @@ typed lyric lines), never on one piece's file paths or checksums.
   staves onto their voices.
 - `clefs.py`: each choir part in its voice's clef, with notes read under a
   missed treble 8vb moved back to sounding pitch.
+- `staff_text.py`: dynamics, directions and numbers OCR filed as lyrics,
+  dropped.
 - `lyrics.py`: typed lyric lanes onto note attacks, music21 onsets onto
   raw XML notes, and addressed corrections of existing lyric text.
 - `manifest.py`: source checksums and candidate verification reports.

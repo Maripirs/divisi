@@ -73,6 +73,23 @@ def test_clean_score_lists_low_confidence_systems(tmp_path):
     ]
 
 
+def test_clean_score_drops_staff_text_read_as_lyrics(tmp_path):
+    labels = {"P1": "SOPRANO", "P2": "ALTO"}
+    clefs = {pid: "G2" for pid in labels}
+    xml, mid = _write(tmp_path, serialize(audiveris_score(labels, clefs, [
+        {"P1": [line("C5 D5 E5 F5", "cresc.")], "P2": [A1]},
+    ])))
+
+    report = clean_score(xml, mid, tmp_path)
+
+    assert report.ok
+    texts = [t.text for t in ET.fromstring(xml.read_bytes()).iter("text")]
+    assert texts == ["la"] * 4
+    assert [d["text"] for d in report.staff_text] == ["cresc."] * 4
+    stored = json.loads((tmp_path / "cleanup-report.json").read_text())
+    assert stored["staff_text"][0] == {"part_id": "P1", "measure": "1", "text": "cresc.", "reason": "direction"}
+
+
 def test_clean_score_failure_keeps_the_raw_score(tmp_path):
     xml, mid = _write(tmp_path, b"<score-partwise><part id='P1'>not a score")
 

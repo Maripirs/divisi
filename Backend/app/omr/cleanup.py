@@ -1,7 +1,8 @@
 """Clean up a finished OMR score before it becomes a working draft.
 
-Audiveris spreads one voice over several parts and misreads tenor clefs
-(see `app/scoreimport/linking.py` and `clefs.py`). `clean_score` runs
+Audiveris files staff text as lyrics, spreads one voice over several
+parts and misreads tenor clefs (see `app/scoreimport/staff_text.py`,
+`linking.py` and `clefs.py`). `clean_score` runs `strip_staff_text`,
 `link_parts` then `snap_clefs` on the job's final MusicXML, rewrites it
 in place with MIDI derived from the cleaned score, keeps the raw merge as
 `score.raw.musicxml`, and writes `cleanup-report.json` next to it.
@@ -24,6 +25,7 @@ from app.omr.pipeline import _musicxml_to_midi
 from app.scoreimport.clefs import snap_clefs
 from app.scoreimport.linking import link_parts
 from app.scoreimport.musicxml import PARTWISE_DOCTYPE, doctype_of, serialize
+from app.scoreimport.staff_text import strip_staff_text
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,9 @@ class CleanupReport:
     low_confidence_systems: list[dict] = field(default_factory=list)
     link: dict | None = None
     clefs: dict | None = None
+    # Lyrics dropped as staff text (dynamics, directions, numbers), by raw
+    # part id: this runs before linking.
+    staff_text: list[dict] | None = None
 
     @property
     def needs_review(self) -> bool:
@@ -54,6 +59,7 @@ class CleanupReport:
             "low_confidence_systems": self.low_confidence_systems,
             "link": self.link,
             "clefs": self.clefs,
+            "staff_text": self.staff_text,
         }
 
 
@@ -73,6 +79,7 @@ def clean_score(musicxml_path: Path, midi_path: Path, output_dir: Path) -> Clean
         shutil.copyfile(musicxml_path, output_dir / RAW_NAME)
         root = ET.fromstring(data)
         if root.find("part") is not None:
+            root, staff_text = strip_staff_text(root)
             root, link = link_parts(root)
             root, clefs = snap_clefs(root)
             report.link = {
@@ -81,6 +88,7 @@ def clean_score(musicxml_path: Path, midi_path: Path, output_dir: Path) -> Clean
                 "notes": list(link.notes),
             }
             report.clefs = {"changes": [asdict(c) for c in clefs.changes], "kept": list(clefs.kept)}
+            report.staff_text = [asdict(d) for d in staff_text.dropped]
             report.low_confidence_systems = [
                 {**asdict(s), "system": s.system + 1} for s in link.uncertain
             ]
