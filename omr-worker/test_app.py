@@ -48,6 +48,7 @@ def make_settings(tmp_path: Path, bin_path: Path, **over) -> worker.Settings:
         max_upload_bytes=1024 * 1024,
         ocr_languages="eng",
         tessdata_dir=tess,
+        lyric_reread=False,
     )
     base.update(over)
     return worker.Settings(**base)
@@ -90,6 +91,11 @@ def test_refuses_to_start_without_token():
         worker.Settings.from_env({})
     assert worker.Settings.from_env({"ALLOW_NO_TOKEN": "1"}).token is None
     assert worker.Settings.from_env({"WORKER_TOKEN": "t"}).token == "t"
+
+
+def test_lyric_reread_is_on_unless_turned_off():
+    assert worker.Settings.from_env({"ALLOW_NO_TOKEN": "1"}).lyric_reread is True
+    assert worker.Settings.from_env({"ALLOW_NO_TOKEN": "1", "LYRIC_REREAD": "0"}).lyric_reread is False
 
 
 @pytest.mark.parametrize("token", [None, "", "wrong", TOKEN + "x"])
@@ -206,3 +212,98 @@ def test_missing_binary(tmp_path):
     settings = make_settings(tmp_path, tmp_path / "does-not-exist")
     r = post(TestClient(worker.create_app(settings)))
     assert r.status_code == 503
+
+
+# ---- LSTM lyric re-read: Audiveris stops after TEXTS, the worker fixes the
+# book's lyric text, Audiveris exports from the book. ----
+
+SHEET_XML = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<sheet><page><system><sig><inters>'
+    '<lyric-line number="1" role="Lyrics" staff="1" id="10"><bounds x="100" y="40" w="200" h="20"/></lyric-line>'
+    '<lyric-item kind="Syllable" value="lack" staff="1" id="11"><bounds x="100" y="40" w="40" h="20"/></lyric-item>'
+    '<lyric-item kind="Syllable" value="went" staff="1" id="12"><bounds x="200" y="40" w="40" h="20"/></lyric-item>'
+    "</inters><relations>"
+    '<relation source="10" target="11"><containment/></relation>'
+    '<relation source="10" target="12"><containment/></relation>'
+    "</relations></sig></system></page></sheet>"
+)
+# Crop x is line x minus one line height (80): "Jack" at 20 sits on "lack".
+TSV = (
+    "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+    "5\t1\t1\t1\t1\t1\t20\t6\t40\t20\t95\tJack\n"
+    "5\t1\t1\t1\t1\t2\t120\t6\t40\t20\t96\twent\n"
+)
+
+
+def make_book(path: Path) -> Path:
+    from PIL import Image
+
+    png = io.BytesIO()
+    Image.new("L", (400, 100), 255).save(png, format="PNG")
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("book.xml", "<book/>")
+        zf.writestr("sheet#1/BINARY.png", png.getvalue())
+        zf.writestr("sheet#1/sheet#1.xml", SHEET_XML)
+    return path
+
+
+# Up to TEXTS: drop the book into the output dir. Export from a book: the
+# "score" is the book itself, so a test can see what the worker wrote in it.
+REREAD_BODY = (
+    'echo "$@" >> "{calls}"\n'
+    'case "$*" in *"-step TEXTS"*) cp "{book}" "$OUT/input.omr";;\n'
+    '  *) cp "$SRC" "$OUT/score.mxl";; esac'
+)
+
+
+def make_fake_tesseract(tmp_path: Path, body: str) -> Path:
+    script = tmp_path / "fake-tesseract"
+    script.write_text("#!/bin/sh\n" + 'echo "$@" > "' + str(tmp_path / "tess-args.txt") + '"\n' + body + "\n")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script
+
+
+@pytest.fixture
+def reread_client(client_for, tmp_path):
+    def build(tesseract_body: str = "cat <<'EOF'\n" + TSV + "EOF") -> TestClient:
+        body = REREAD_BODY.format(calls=tmp_path / "calls.txt", book=make_book(tmp_path / "book.omr"))
+        return client_for(
+            body, lyric_reread=True, tesseract_bin=str(make_fake_tesseract(tmp_path, tesseract_body))
+        )
+
+    return build
+
+
+def book_values(content: bytes) -> list[str]:
+    import lyric_reread
+
+    xml = zipfile.ZipFile(io.BytesIO(content)).read("sheet#1/sheet#1.xml")
+    return [item.value for line in lyric_reread.lyric_lines(xml) for item in line.items]
+
+
+def test_reread_fixes_lyric_text_between_the_two_audiveris_runs(reread_client, tmp_path):
+    r = post(reread_client())
+    assert r.status_code == 200, r.text
+    assert r.headers["x-omr-lyric-fixes"] == "1"
+    assert book_values(r.content) == ["Jack", "went"]
+    first, second = (tmp_path / "calls.txt").read_text().splitlines()
+    assert first.startswith("-batch -step TEXTS ") and first.endswith("/input.pdf")
+    assert "TextLine.maxFontSize=8" in first
+    assert second.startswith("-batch -export ") and second.endswith("/input.omr")
+    tess = (tmp_path / "tess-args.txt").read_text()
+    assert "--oem 1 --psm 7 -l eng " in tess
+
+
+def test_failed_reread_still_exports_audiveris_text(reread_client, tmp_path):
+    r = post(reread_client('echo "Error opening data file" >&2; exit 1'))
+    assert r.status_code == 200, r.text
+    assert "x-omr-lyric-fixes" not in r.headers
+    assert book_values(r.content) == ["lack", "went"]
+    assert len((tmp_path / "calls.txt").read_text().splitlines()) == 2
+
+
+def test_reread_skipped_without_tesseract(client_for, tmp_path):
+    r = post(client_for(lyric_reread=True, tesseract_bin=str(tmp_path / "no-tesseract")))
+    assert r.status_code == 200
+    assert "x-omr-lyric-fixes" not in r.headers
+    assert (tmp_path / "args.txt").read_text().startswith("-batch -export ")

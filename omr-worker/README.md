@@ -12,7 +12,8 @@ timeout raised to 1800 s, because Audiveris's default 120 s is too tight on
 real choral PDFs. It also raises Audiveris's maximum text font size from 5
 to 8 interlines: Tesseract gives a lone melisma "_" at the start of a
 system a font over 5 interlines, and Audiveris then dropped that system's
-whole lyric line. With `?page=N` it cuts that one page out of the PDF and
+whole lyric line. Then it re-reads the lyrics with Tesseract's LSTM engine
+(below). With `?page=N` it cuts that one page out of the PDF and
 runs it as its own one-page book, like `Backend/app/omr/paged.py`, so the
 backend can transcribe a long book page by page and one bad page cannot
 sink the rest.
@@ -31,6 +32,8 @@ All `POST` requests need the header `X-Worker-Token: <WORKER_TOKEN>`.
 If Audiveris splits the book into several movements, the response is
 instead `application/zip` holding one `.mxl` per movement.
 `X-Omr-Movements` gives the count and `X-Omr-Seconds` the run time.
+`X-Omr-Lyric-Fixes` is how many lyric items the LSTM re-read corrected
+(absent when it did not run).
 
 Errors are JSON, `{"error": "...", "log_tail": "..."}`, where `log_tail` is
 the end of the Audiveris log when Audiveris ran:
@@ -62,15 +65,58 @@ curl -fsS -X POST "$URL/transcribe?page=1" \
 | `JOB_TIMEOUT_SECONDS` | `3300` | Wall clock cap per run, under Cloud Run's 3600 s request timeout. |
 | `MAX_UPLOAD_MB` | `30` | Cloud Run caps HTTP/1 request bodies at 32 MiB. |
 | `OCR_LANGUAGES` | `eng+lat+deu+fra+spa+ita` | Default lyric OCR languages, `+`-joined. Every language must be in the image, so set this to match if you trim `TESSDATA_LANGS`. |
+| `LYRIC_REREAD` | `1` | `0` turns the LSTM lyric re-read off (one Audiveris run, as before). No rebuild needed. |
+| `TESSERACT_BIN` | `tesseract` | The CLI for the re-read. If it is missing, the re-read is skipped. |
+
+## LSTM lyric re-read
+
+Audiveris always runs Tesseract's legacy engine on text, which misreads
+lyric letters the LSTM engine gets right ("lack" for "Jack", "eav" for
+"leav", "000" for the vocalise "Ooo"; a "000" is filed as a number and
+never reaches a note). So with `LYRIC_REREAD` on, the worker runs
+Audiveris twice:
+
+1. `-step TEXTS`: Audiveris stops once it has read the page's text and
+   saved the book (`.omr`). Each lyric line's bounds and items (text, kind,
+   x span) are in the book's `sheet#N/sheet#N.xml`, and the page image in
+   `sheet#N/BINARY.png`; the MusicXML has no geometry.
+2. The worker crops every lyric line out of that image and reads them all
+   in one `tesseract --oem 1 --psm 7` run (one line per image, the
+   request's languages), then lines the LSTM words up with Audiveris's
+   items by x position (`lyric_reread.py`). A group of overlapping words
+   and items is corrected only when the words split at their hyphens into
+   exactly as many syllables as the group has items, and a syllable only
+   replaces Audiveris's text when Tesseract is confident (60 for a legacy
+   reading of digits, symbols or no vowel, 80 and a similar, no shorter
+   text for one that is already letters). Case-only and punctuation-only
+   changes are skipped. Corrected items become syllables, so a "000" read
+   as "Ooo" now reaches its note.
+3. `-export` on the corrected book: Audiveris goes on from TEXTS, links
+   syllables to notes and works out hyphens and melismas itself, so the
+   word-to-note assignment stays Audiveris's.
+
+A failed re-read (Tesseract error or timeout) is logged and the export
+goes on with Audiveris's own text.
+
+Measured 2026-12-31 on Lacrimosa (5 pages) and Lily Monroe (pp 1-4),
+syllables found (LCS recall / precision, after the backend's staff-text
+filter): Lacrimosa 80.9% / 93.9% to 84.1% / 97.6%, Lily Monroe 86.8% /
+92.6% to 95.0% / 95.0%. Cost under amd64 emulation on a laptop: the
+Tesseract run is 2 to 10 s a page, the second Audiveris run another 12 to
+30 s; in all 18 to 38 s a page on top of 56 s (Lily page 4 back to back:
+56 and 64 s off, 77 and 79 s on). The image grows by about 40 MB
+compressed.
 
 ## Image
 
 - Audiveris comes from the official release artifact
   `Audiveris-5.11.0-ubuntu24.04-x86_64.deb` (checksum pinned in the
   `Dockerfile`). It is a jpackage bundle with its own Java 25 runtime and
-  the Tesseract and Leptonica native libraries, so the image needs no JDK
-  and no system Tesseract. The `.deb` is unpacked rather than installed so
-  it does not pull in `xdg-utils` and desktop packages.
+  the Tesseract and Leptonica native libraries, so the image needs no JDK.
+  The `.deb` is unpacked rather than installed so it does not pull in
+  `xdg-utils` and desktop packages.
+- Debian's `tesseract-ocr` (5.5) and Pillow are only for the LSTM re-read;
+  the package's own models are deleted, it uses `/opt/tessdata`.
 - The launcher's fixed `-Xmx8G` is replaced with
   `-XX:MaxRAMPercentage=75`, so the heap follows the container's memory
   limit instead of overrunning it.
@@ -78,10 +124,11 @@ curl -fsS -X POST "$URL/transcribe?page=1" \
   launcher config. Without a fixed UI scale, Audiveris probes GTK 3 through
   JNA at startup on Linux and crashes with `UnsatisfiedLinkError` when
   `libgtk-3` is missing, which it is here on purpose.
-- Tesseract language data (`tessdata` 4.1.0 "main" models, which include
-  the legacy engine): `eng deu fra spa lat ita`, in `/opt/tessdata`. Without
-  `eng` Audiveris still runs but silently produces no lyrics. Change the
-  `TESSDATA_LANGS` build arg to trim or extend.
+- Tesseract language data (`tessdata` 4.1.0 "main" models, which hold both
+  the legacy engine Audiveris uses and the LSTM one the re-read uses):
+  `eng deu fra spa lat ita`, in `/opt/tessdata`. Without `eng` Audiveris
+  still runs but silently produces no lyrics. Change the `TESSDATA_LANGS`
+  build arg to trim or extend.
 - All of them are loaded by default. Measured on 9 pages (2026-12-30):
   Latin lyrics went from 73% to 80% of syllables right, English from 67%
   to 70%, for about 3 s more a page. Tesseract's `script/Latin` model does
@@ -91,8 +138,9 @@ curl -fsS -X POST "$URL/transcribe?page=1" \
   afterwards. Note that Cloud Run's filesystem lives in memory, so the
   upload and Audiveris's working files count against the instance's RAM.
 
-Size: about 190 MB compressed (what the registry stores and Cloud Run
-pulls), 640 MB unpacked.
+Size: about 226 MB compressed (what the registry stores and Cloud Run
+pulls), 780 MB unpacked. Tesseract and its libraries add about 75 MB of
+that unpacked, Pillow about 20 MB.
 
 Measured locally (Docker on Apple Silicon, amd64 under emulation, capped
 at `--memory 4g --cpus 2`): a one-page, two-part, four-bar test score

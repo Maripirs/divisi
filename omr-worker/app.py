@@ -26,6 +26,11 @@ Configuration (environment):
   OCR_LANGUAGES        default Tesseract languages, e.g. "eng" or
                        "eng+lat" (default every language the image
                        ships, "eng+lat+deu+fra+spa+ita").
+  LYRIC_REREAD         "1" (default) re-reads Audiveris's lyric lines with
+                       Tesseract's LSTM engine before Audiveris links them
+                       to notes (see lyric_reread.py); "0" turns it off.
+  TESSERACT_BIN        the tesseract CLI for that re-read (default
+                       "tesseract"; without it the re-read is skipped).
   TESSDATA_PREFIX      directory holding the *.traineddata files.
 """
 
@@ -38,6 +43,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -50,6 +56,8 @@ from starlette.datastructures import UploadFile
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
+
+import lyric_reread
 
 MXL_MEDIA_TYPE = "application/vnd.recordare.musicxml"
 ZIP_MEDIA_TYPE = "application/zip"
@@ -65,6 +73,9 @@ DEFAULT_OCR_LANGUAGES = "eng+lat+deu+fra+spa+ita"
 # start of a system) a font over that, so a system that opens with one lost
 # its whole lyric line. 8 keeps those lines.
 MAX_TEXT_FONT_INTERLINES = 8
+# Wall clock cap for the one Tesseract run that re-reads a book's lyric lines.
+REREAD_TIMEOUT_SECONDS = 300
+_SHEET_XML = re.compile(r"^(sheet#\d+)/sheet#\d+\.xml$")
 
 
 class ConfigError(RuntimeError):
@@ -80,6 +91,8 @@ class Settings:
     max_upload_bytes: int
     ocr_languages: str
     tessdata_dir: Path | None
+    lyric_reread: bool = True
+    tesseract_bin: str = "tesseract"
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -98,6 +111,8 @@ class Settings:
             max_upload_bytes=int(float(env.get("MAX_UPLOAD_MB", "30")) * 1024 * 1024),
             ocr_languages=env.get("OCR_LANGUAGES", DEFAULT_OCR_LANGUAGES),
             tessdata_dir=Path(tessdata) if tessdata else None,
+            lyric_reread=env.get("LYRIC_REREAD", "1") != "0",
+            tesseract_bin=env.get("TESSERACT_BIN", "tesseract"),
         )
 
 
@@ -143,18 +158,11 @@ def extract_page(source: Path, page: int, dest: Path) -> Path:
     return dest
 
 
-async def run_audiveris(settings: Settings, source: Path, out_dir: Path, languages: str) -> list[Path]:
-    """Run Audiveris in batch mode on `source`, exporting into `out_dir`.
-    Returns the exported .mxl files (sorted). Raises JobError on failure."""
-    if shutil.which(settings.audiveris_bin) is None:
-        raise JobError(503, f"Audiveris executable '{settings.audiveris_bin}' not found")
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = out_dir / "audiveris.log"
-    cmd = [
+def _audiveris_cmd(settings: Settings, languages: str, out_dir: Path, mode: list[str], target: str) -> list[str]:
+    return [
         settings.audiveris_bin,
         "-batch",
-        "-export",
+        *mode,
         "-constant",
         f"org.audiveris.omr.Main.sheetStepTimeOut={settings.step_timeout_s}",
         "-constant",
@@ -163,45 +171,157 @@ async def run_audiveris(settings: Settings, source: Path, out_dir: Path, languag
         f"org.audiveris.omr.text.TextLine.maxFontSize={MAX_TEXT_FONT_INTERLINES}",
         "-output",
         str(out_dir),
-        str(source),
+        target,
     ]
-    with open(log_path, "wb") as log:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            start_new_session=True,  # own process group, so a timeout kills the JVM too
-        )
+
+
+async def _run_logged(settings: Settings, cmd: list[str], log, log_path: Path, deadline: float) -> None:
+    """Run one Audiveris process, teeing its output to our stdout (Cloud
+    Logging) and the job log. Raises JobError on a timeout or a failure."""
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        start_new_session=True,  # own process group, so a timeout kills the JVM too
+    )
+    assert proc.stdout is not None
+
+    async def pump() -> None:
         assert proc.stdout is not None
+        async for line in proc.stdout:
+            sys.stdout.buffer.write(line)
+            sys.stdout.flush()
+            log.write(line)
 
-        async def pump() -> None:
-            # Tee to our stdout (Cloud Logging) and to the per-job log file.
-            assert proc.stdout is not None
-            async for line in proc.stdout:
-                sys.stdout.buffer.write(line)
-                sys.stdout.flush()
-                log.write(line)
+    try:
+        await asyncio.wait_for(asyncio.gather(pump(), proc.wait()), max(0.0, deadline - time.monotonic()))
+    except TimeoutError:
+        _kill_group(proc)
+        await proc.wait()
+        log.flush()
+        raise JobError(
+            504, f"Audiveris exceeded {settings.job_timeout_s:.0f} s", log_tail(log_path)
+        ) from None
+    except asyncio.CancelledError:
+        _kill_group(proc)
+        raise
+    if proc.returncode != 0:
+        log.flush()
+        raise JobError(422, f"Audiveris failed (exit {proc.returncode})", log_tail(log_path))
 
-        try:
-            await asyncio.wait_for(asyncio.gather(pump(), proc.wait()), settings.job_timeout_s)
-        except TimeoutError:
-            _kill_group(proc)
-            await proc.wait()
-            log.flush()
-            raise JobError(
-                504, f"Audiveris exceeded {settings.job_timeout_s:.0f} s", log_tail(log_path)
-            ) from None
-        except asyncio.CancelledError:
-            _kill_group(proc)
-            raise
 
-    code = proc.returncode
-    if code != 0:
-        raise JobError(422, f"Audiveris failed (exit {code})", log_tail(log_path))
+def _note(log, message: str) -> None:
+    line = f"omr-worker: {message}\n".encode()
+    sys.stdout.buffer.write(line)
+    sys.stdout.flush()
+    log.write(line)
+
+
+async def run_audiveris(
+    settings: Settings, source: Path, out_dir: Path, languages: str
+) -> tuple[list[Path], int | None]:
+    """Run Audiveris in batch mode on `source`, exporting into `out_dir`.
+    Returns the exported .mxl files (sorted) and how many lyric items the
+    LSTM re-read corrected (None when it did not run). Raises JobError on
+    failure.
+
+    With the re-read on, Audiveris runs twice: up to its TEXTS step, then,
+    after `reread_lyrics` has corrected the book's lyric text, on through
+    linking and export. A failed re-read only logs; the export goes on."""
+    if shutil.which(settings.audiveris_bin) is None:
+        raise JobError(503, f"Audiveris executable '{settings.audiveris_bin}' not found")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = out_dir / "audiveris.log"
+    deadline = time.monotonic() + settings.job_timeout_s
+    reread = settings.lyric_reread and shutil.which(settings.tesseract_bin) is not None
+    fixes: int | None = None
+    with open(log_path, "wb") as log:
+        target = str(source)
+        if reread:
+            cmd = _audiveris_cmd(settings, languages, out_dir, ["-step", "TEXTS"], target)
+            await _run_logged(settings, cmd, log, log_path, deadline)
+            books = sorted(out_dir.glob("*.omr"))
+            if books:
+                target = str(books[0])
+                started = time.monotonic()
+                try:
+                    fixes = await asyncio.to_thread(
+                        reread_lyrics,
+                        books[0],
+                        languages,
+                        settings.tesseract_bin,
+                        min(REREAD_TIMEOUT_SECONDS, max(1.0, deadline - time.monotonic())),
+                    )
+                    _note(log, f"lyric re-read corrected {fixes} item(s) in {time.monotonic() - started:.1f} s")
+                except Exception as exc:  # noqa: BLE001 - keep Audiveris's own reading
+                    _note(log, f"lyric re-read failed, keeping Audiveris's text: {exc}")
+        cmd = _audiveris_cmd(settings, languages, out_dir, ["-export"], target)
+        await _run_logged(settings, cmd, log, log_path, deadline)
     exported = sorted(out_dir.rglob("*.mxl"))
     if not exported:
         raise JobError(422, "Audiveris finished but exported no MusicXML", log_tail(log_path))
-    return exported
+    return exported, fixes
+
+
+def reread_lyrics(book: Path, languages: str, tesseract_bin: str, timeout_s: float) -> int:
+    """Re-read every lyric line of an Audiveris book (stopped after TEXTS)
+    with Tesseract's LSTM engine and write the corrections into the book.
+    Returns the number of lyric items corrected."""
+    from PIL import Image
+
+    with zipfile.ZipFile(book) as zf:
+        infos = zf.infolist()
+        data = {info.filename: zf.read(info) for info in infos}
+
+    crops: list[tuple[str, lyric_reread.Line, int]] = []  # sheet XML, line, crop x
+    with tempfile.TemporaryDirectory(prefix="reread-") as tmp:
+        for name in data:
+            match = _SHEET_XML.match(name)
+            image_name = f"{match.group(1)}/BINARY.png" if match else ""
+            if image_name not in data:
+                continue
+            page = Image.open(io.BytesIO(data[image_name]))
+            for line in lyric_reread.lyric_lines(data[name]):
+                if not any(item.kind in lyric_reread.TEXT_KINDS for item in line.items):
+                    continue
+                box = lyric_reread.crop_box(line, page.width, page.height)
+                page.crop(box).save(Path(tmp) / f"{len(crops)}.png", dpi=(300, 300))
+                crops.append((name, line, box[0]))
+        if not crops:
+            return 0
+        listing = Path(tmp) / "lines.txt"
+        listing.write_text("".join(f"{Path(tmp) / f'{k}.png'}\n" for k in range(len(crops))))
+        # One run for every line, so the six language models load once.
+        # OMP_THREAD_LIMIT=1: OpenMP threads only slow Tesseract down on
+        # images this small.
+        proc = subprocess.run(
+            [tesseract_bin, str(listing), "stdout", "--oem", "1", "--psm", "7",
+             "-l", languages, "-c", "tessedit_create_tsv=1"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+        )
+    if proc.returncode != 0:
+        raise RuntimeError(f"tesseract exit {proc.returncode}: {proc.stderr.strip()[-300:]}")
+
+    words = lyric_reread.parse_tsv(proc.stdout)
+    edits: dict[str, list[lyric_reread.Edit]] = {}
+    for k, (name, line, crop_x) in enumerate(crops, start=1):
+        shifted = [lyric_reread.Word(w.text, w.conf, w.x + crop_x, w.w) for w in words.get(k, [])]
+        edits.setdefault(name, []).extend(lyric_reread.align_line(line, shifted))
+    total = sum(len(e) for e in edits.values())
+    if total:
+        rewritten = book.with_name(book.name + ".tmp")
+        with zipfile.ZipFile(rewritten, "w") as zf:
+            for info in infos:
+                content = data[info.filename]
+                if edits.get(info.filename):
+                    content = lyric_reread.apply_edits(content.decode("utf-8"), edits[info.filename]).encode("utf-8")
+                zf.writestr(info, content)
+        os.replace(rewritten, book)
+    return total
 
 
 def _kill_group(proc: asyncio.subprocess.Process) -> None:
@@ -299,12 +419,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         elif page != 1:
                             return _error(400, "an image upload only has page 1")
 
-                    exported = await run_audiveris(settings, source, work / "out", languages)
+                    exported, fixes = await run_audiveris(settings, source, work / "out", languages)
                 except JobError as exc:
                     return _error(exc.status, exc.message, exc.log_tail)
 
                 elapsed = f"{time.monotonic() - started:.1f}"
                 headers = {"X-Omr-Seconds": elapsed, "X-Omr-Movements": str(len(exported))}
+                if fixes is not None:
+                    headers["X-Omr-Lyric-Fixes"] = str(fixes)
                 if len(exported) == 1:
                     return Response(
                         exported[0].read_bytes(),
