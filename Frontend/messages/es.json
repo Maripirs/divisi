@@ -413,6 +413,7 @@
 	"groups_omr_draft_ready": "Borrador de partitura listo para revisar",
 	"groups_omr_draft_waiting": "Hay un borrador esperando en Revisar y editar. Apruébalo o descártalo antes de generar otra vez.",
 	"groups_omr_busy": "Ya se está generando una partitura para esta pieza.",
+	"groups_omr_monthly_limit": "Se alcanzó el límite mensual de lectura de partituras. Se reinicia el día 1.",
 	"groups_omr_no_pdf": "Esta pieza no tiene un PDF para leer.",
 	"groups_omr_new_piece_button": "+ Nueva pieza desde PDF",
 	"groups_omr_new_piece_title": "Nueva pieza desde PDF",

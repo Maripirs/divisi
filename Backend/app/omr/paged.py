@@ -529,6 +529,7 @@ def run_omr_paged(
     output_dir: Path,
     engine: str | None = None,
     on_page_done: Callable[[int, int], None] | None = None,
+    before_page: Callable[[int, int], None] | None = None,
 ) -> tuple[Path, Path, PagedReport]:
     """Split `source_path` per page, OMR each page, merge the obvious
     runs, and leave the non-obvious boundaries as separate segments for a
@@ -539,6 +540,11 @@ def run_omr_paged(
     `on_page_done(done, total)` — if given — is called after each page is
     transcribed (success or failure), for a best-effort progress readout
     (B17). It must not raise.
+
+    `before_page(page, total)`, if given, is called before each page
+    is sent to the engine and may raise to stop the run there (the job
+    runner's monthly page cap, `app/omr/quota.py`); the exception
+    propagates.
 
     Paged mode is Audiveris-only. If the engine binary isn't installed,
     `OmrEngineUnavailable` propagates so the caller can fall back to the
@@ -552,6 +558,8 @@ def run_omr_paged(
     report = PagedReport(output_dir=output_dir)
 
     for i, page_pdf in enumerate(page_pdfs, start=1):
+        if before_page is not None:
+            before_page(i, total)
         report.pages.append(_transcribe_page(i, page_pdf, _page_dir(output_dir, i), chosen))
         # E11: rebuild the merge from pages 1..i after every page, so the
         # read endpoints serve a growing `score.musicxml` / `paged-report.json`

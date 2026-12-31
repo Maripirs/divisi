@@ -14,7 +14,7 @@
 	import { parseMusicBytes } from '$lib/pieces/parseMusicBytes';
 	import { withSubmitting } from '$lib/utils/enhance';
 	import { omrJobs } from '$lib/stores/omrJobs.svelte';
-	import { canStartJob, isActive, jobProgress, type OmrJobSnapshot } from '$lib/omr/jobState';
+	import { canStartJob, isActive, jobProgress, MONTHLY_LIMIT_ERROR, type OmrJobSnapshot } from '$lib/omr/jobState';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
 	import { pieceHref } from '$lib/cleanUrls';
@@ -111,6 +111,7 @@
 			case 'finishing':
 				return m.groups_omr_finishing();
 			case 'failed':
+				if (p.error === MONTHLY_LIMIT_ERROR) return m.groups_omr_monthly_limit();
 				return p.error ? m.groups_omr_failed({ error: p.error }) : m.groups_omr_failed_unknown();
 			default:
 				return m.groups_omr_working();

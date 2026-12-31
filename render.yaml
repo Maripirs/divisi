@@ -52,3 +52,5 @@ services:
         value: us-east-2
       - key: S3_BUCKET
         value: uploads
+      - key: OMR_MONTHLY_PAGE_LIMIT
+        value: "1500" # pages sent to the OMR worker a month; 0 pauses it (Backend/README.md)

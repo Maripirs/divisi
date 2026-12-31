@@ -24,6 +24,7 @@ from app.db.models import DraftKind, OmrJob, OmrJobStatus, PieceVersion, Version
 from app.omr.cleanup import clean_score
 from app.omr.paged import run_omr_paged
 from app.omr.pipeline import OmrEngineUnavailable, run_omr
+from app.omr.quota import check_before_page
 from app.services.pieces import add_version, detect_has_lyrics, get_piece_or_404, working_draft
 from app.storage.files import load_file, resolve_existing_source_path, save_file
 
@@ -35,6 +36,19 @@ def _page_count(path: Path) -> int:
         with pymupdf.open(path) as doc:
             return doc.page_count
     except Exception:  # noqa: BLE001 - a non-PDF or garbage input is just "one page"
+        return 1
+
+
+def page_count_of(data: bytes) -> int:
+    """`_page_count` for an upload still in memory: what a new job will
+    send to the worker, for the monthly cap (`app/omr/quota.py`). Only a
+    PDF has pages to count; anything else is one."""
+    if not data.startswith(b"%PDF"):
+        return 1
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            return max(doc.page_count, 1)
+    except Exception:  # noqa: BLE001 - an unreadable PDF still costs at least a page
         return 1
 
 
@@ -87,6 +101,12 @@ def run_omr_job(job_id: str) -> None:
             except Exception:  # noqa: BLE001
                 db.rollback()
 
+        def _before_page(page: int, total: int) -> None:
+            """The monthly page cap's safety net: raises
+            `OmrPageLimitReached` (and so fails the job with its message)
+            rather than send a page past the limit."""
+            check_before_page(db, job.id, page)
+
         try:
             if use_paged:
                 # E11: commit the paged result-path fields up front so the
@@ -117,7 +137,7 @@ def run_omr_job(job_id: str) -> None:
                 db.commit()
                 try:
                     musicxml_path, midi_path, report = run_omr_paged(
-                        source_path, output_dir, on_page_done=_on_page_done
+                        source_path, output_dir, on_page_done=_on_page_done, before_page=_before_page
                     )
                 except OmrEngineUnavailable:
                     # Audiveris missing: fall back to the single-run pipeline
@@ -131,6 +151,7 @@ def run_omr_job(job_id: str) -> None:
                     musicxml_path, midi_path = run_omr(source_path, output_dir)
                     report = None
             else:
+                _before_page(1, 1)
                 musicxml_path, midi_path = run_omr(source_path, output_dir)
                 report = None
         except Exception as exc:  # noqa: BLE001 — any engine/parse failure must land the job as `failed`, never leave it stuck `running`

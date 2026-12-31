@@ -129,7 +129,7 @@ def _fake_paged_run(monkeypatch, data: bytes, *, needs_review: bool):
 
     monkeypatch.setattr(omr_jobs, "_page_count", lambda path: 2)
 
-    def fake(source_path, output_dir, engine=None, on_page_done=None):
+    def fake(source_path, output_dir, engine=None, on_page_done=None, before_page=None):
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / "score.musicxml").write_bytes(data)
         (output_dir / "score.mid").write_bytes(b"raw midi")

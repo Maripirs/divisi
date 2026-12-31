@@ -413,6 +413,7 @@
 	"groups_omr_draft_ready": "Score draft ready to review",
 	"groups_omr_draft_waiting": "A draft is waiting in Review & edit. Approve or discard it before generating again.",
 	"groups_omr_busy": "A score is already being generated for this piece.",
+	"groups_omr_monthly_limit": "Monthly score-reading limit reached. It resets on the 1st.",
 	"groups_omr_no_pdf": "This piece has no PDF to read.",
 	"groups_omr_new_piece_button": "+ New piece from PDF",
 	"groups_omr_new_piece_title": "New piece from PDF",

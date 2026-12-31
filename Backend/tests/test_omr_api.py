@@ -632,9 +632,11 @@ def _fake_run_omr_paged(monkeypatch, *, needs_review=True, seg_paths=None):
         "segments/segment-02.musicxml",
     )
 
-    def fake(source_path, output_dir, engine=None, on_page_done=None):
-        if on_page_done is not None:
-            for n in (1, 2, 3):
+    def fake(source_path, output_dir, engine=None, on_page_done=None, before_page=None):
+        for n in (1, 2, 3):
+            if before_page is not None:
+                before_page(n, 3)
+            if on_page_done is not None:
                 on_page_done(n, 3)
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / "segments").mkdir(parents=True, exist_ok=True)

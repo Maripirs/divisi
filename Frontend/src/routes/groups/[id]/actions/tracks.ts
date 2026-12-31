@@ -28,6 +28,8 @@ async function startOmrJob(token: string | null, fetch: Fetch, pdf: Blob, pieceI
 	} catch {
 		throw new BackendApiError(503, m.errors_could_not_reach_server());
 	}
+	// 429 here is only ever the monthly page cap: `/omr/jobs` has no rate limiter.
+	if (res.status === 429) throw new BackendApiError(429, m.groups_omr_monthly_limit());
 	if (!res.ok) {
 		const b = (await res.json().catch(() => ({}))) as { detail?: string };
 		throw new BackendApiError(res.status, b.detail ?? m.upload_failed({ status: res.status }));

@@ -69,6 +69,7 @@ Audiveris, so in prod the backend sends scans to the worker in
 | `OMR_WORKER_TIMEOUT_SECONDS` | `3660` | Per-page read timeout, just past the worker's own 3300 s cap. |
 | `OMR_WORKER_MAX_UPLOAD_MB` | `30` | Checked before sending; matches the worker's cap. |
 | `OMR_WORKER_RETRY_DELAY_SECONDS` | `15` | Pause before the one retry on 503 busy or a connection error. |
+| `OMR_MONTHLY_PAGE_LIMIT` | `1500` | Pages sent to the worker per calendar month (UTC). Only applies with `OMR_WORKER_URL` set. `0` pauses score reading; set a large number to lift the cap. |
 
 With the worker set, a multi-page PDF is always run page by page
 (`app/omr/paged.py` splits it, one request per page), which keeps each
@@ -77,6 +78,20 @@ upload under Cloud Run's 32 MiB request limit and drives the job's
 `pages/pNN/audiveris.log` and the job's `error_message` with the Audiveris
 log tail; a bad token or an unreachable worker fails the whole job at once.
 See `app/omr/worker.py`.
+
+**Monthly page cap.** The worker bills per page read (about 50 s a page
+at 2 vCPU / 4 GiB; Cloud Run's free tier covers roughly 1,800 a month), so
+`OMR_MONTHLY_PAGE_LIMIT` caps the pages sent to it, counted from this
+month's `omr_jobs` rows: each job's attempted pages (`pages_done`, failed
+pages included), 1 for a single-page job, plus the rest of `pages_total`
+reserved for a job still running. `POST /omr/jobs` refuses a PDF whose
+pages would go over with a 429 ("Monthly score-reading limit reached. It
+resets on the 1st."), and so does a page rerun once the cap is reached;
+the runner checks again before every page, so jobs admitted together stop
+at the cap and fail with the same message. Page reruns are gated but not
+counted (they leave no row). See `app/omr/quota.py`. The Google Cloud
+billing cutoff in `omr-worker/README.md` is the backstop if this is ever
+bypassed.
 
 ## Local dev
 

@@ -23,6 +23,11 @@ export type OmrProgress =
 	| { kind: 'done' }
 	| { kind: 'failed'; error: string | null };
 
+/** The Backend's `LIMIT_MESSAGE` (`app/omr/quota.py`): a job the monthly
+ * page cap stopped mid-run fails with exactly this text, so the track card
+ * can show its translation instead. Keep the two in step. */
+export const MONTHLY_LIMIT_ERROR = 'Monthly score-reading limit reached. It resets on the 1st.';
+
 export function isActive(status: OmrJobStatus): boolean {
 	return status === 'pending' || status === 'running';
 }
