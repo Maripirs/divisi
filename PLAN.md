@@ -10,21 +10,12 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 
 ## Handoff
 
-- Prod frontend runs `07ff2cc` (deployed 2026-12-29); backend is `77f9ac6`
-  (deployed 2026-12-30). `main` is far ahead and NOT pushed: the owner said
-  keep everything unpushed until M1 is fixed end to end. On `main` since:
-  M1 frontend steps 1, 3, 4 and the e2e; OMR draft is the cleaned MusicXML;
-  paged-merge, piece-delete and import fixes; cleanup report for any group
-  admin; low-confidence jumps follow bar edits; M2 model cases; lyric staff
-  text filter and the Audiveris font cap; the monthly page cap with its
-  usage ledger; the billing cutoff function.
-- Shipping, in order, once the owner says go: (1) push; Render autodeploys
-  and its startup migration adds `omr_worker_usage` (`d4a8c2e6f1b3`, only
-  a new table) to prod Neon; (2) set `OMR_WORKER_URL`, `OMR_WORKER_TOKEN`
-  (and optionally `OMR_MONTHLY_PAGE_LIMIT`, default 1500) on Render; (3)
-  after Render is live, `npm run build && npx wrangler deploy` (the
-  frontend calls the new `POST /omr/quota/check`). Until the worker is
-  deployed, OMR jobs on prod fail.
+- M1 shipped 2026-12-31: backend `0dd3fd7` live on Render (migration
+  `d4a8c2e6f1b3` ran on prod Neon), `OMR_WORKER_URL` and `OMR_WORKER_TOKEN`
+  set on Render (via the Render API with the CLI's key; the CLI can't set
+  env vars, and a change needs a manual redeploy), frontend deployed to
+  Cloudflare. `OMR_MONTHLY_PAGE_LIMIT` is unset (default 1500). Next: a
+  real multi-page scan on prod.
 - Google Cloud is set up (2026-12-31), in the shared project
   `divisi-506916` (it also holds the carpool Maps key; owner's choice).
   Worker live at https://divisi-omr-worker-508995633108.us-central1.run.app
