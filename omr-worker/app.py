@@ -60,6 +60,11 @@ _LANG_SPEC = re.compile(r"^[a-z_]{3,8}(\+[a-z_]{3,8})*$")
 # Every language the image ships (TESSDATA_LANGS in the Dockerfile). Mixing
 # them costs about 3 s a page and reads Latin lyrics noticeably better.
 DEFAULT_OCR_LANGUAGES = "eng+lat+deu+fra+spa+ita"
+# Audiveris drops a whole text line when one word's font looks bigger than
+# 5 interlines. Tesseract gives a lone "_" (a melisma line carried into the
+# start of a system) a font over that, so a system that opens with one lost
+# its whole lyric line. 8 keeps those lines.
+MAX_TEXT_FONT_INTERLINES = 8
 
 
 class ConfigError(RuntimeError):
@@ -154,6 +159,8 @@ async def run_audiveris(settings: Settings, source: Path, out_dir: Path, languag
         f"org.audiveris.omr.Main.sheetStepTimeOut={settings.step_timeout_s}",
         "-constant",
         f"org.audiveris.omr.text.Language.defaultSpecification={languages}",
+        "-constant",
+        f"org.audiveris.omr.text.TextLine.maxFontSize={MAX_TEXT_FONT_INTERLINES}",
         "-output",
         str(out_dir),
         str(source),

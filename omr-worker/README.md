@@ -9,7 +9,10 @@ for Audiveris, so the Divisi backend POSTs scans here (when its
 It runs Audiveris the same way the backend does
 (`Backend/app/omr/audiveris.py`): `-batch -export` with the per-step
 timeout raised to 1800 s, because Audiveris's default 120 s is too tight on
-real choral PDFs. With `?page=N` it cuts that one page out of the PDF and
+real choral PDFs. It also raises Audiveris's maximum text font size from 5
+to 8 interlines: Tesseract gives a lone melisma "_" at the start of a
+system a font over 5 interlines, and Audiveris then dropped that system's
+whole lyric line. With `?page=N` it cuts that one page out of the PDF and
 runs it as its own one-page book, like `Backend/app/omr/paged.py`, so the
 backend can transcribe a long book page by page and one bad page cannot
 sink the rest.

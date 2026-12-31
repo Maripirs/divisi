@@ -113,6 +113,7 @@ def test_success_returns_mxl_and_passes_audiveris_flags(client_for, tmp_path):
     assert args.startswith("-batch -export ")
     assert "org.audiveris.omr.Main.sheetStepTimeOut=1800" in args
     assert "org.audiveris.omr.text.Language.defaultSpecification=eng" in args
+    assert "org.audiveris.omr.text.TextLine.maxFontSize=8" in args
 
 
 def test_temp_dir_is_cleaned_up(client_for, tmp_path):

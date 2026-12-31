@@ -69,6 +69,10 @@ def run_audiveris(source_path: Path, output_dir: Path) -> Path:
             "-export",
             "-constant",
             f"org.audiveris.omr.Main.sheetStepTimeOut={timeout}",
+            # Keeps lyric lines that open with a melisma "_" (see
+            # MAX_TEXT_FONT_INTERLINES in omr-worker/app.py).
+            "-constant",
+            "org.audiveris.omr.text.TextLine.maxFontSize=8",
             "-output",
             str(output_dir),
             str(source_path),
