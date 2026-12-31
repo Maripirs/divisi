@@ -126,8 +126,8 @@ and lyrics.
 **Acceptance criteria:**
 - [ ] An admin uploads a multi-page scanned PDF and lands in Review & edit on a working draft, no script run
 - [ ] Steps common to the SFCC scripts (Audiveris merge, condensed SA/TB to SATB expansion, per-voice lyric strip OCR, divisi splits) run as tested backend code
-- [ ] Backend pytest and frontend `npm run check` / `test` / `build` green
-- [ ] Any new migration verified from scratch against docker compose Postgres, never against the prod `.env`
+- [x] Backend pytest and frontend `npm run check` / `test` / `build` green (2026-12-31; check has 3 old warnings)
+- [x] Any new migration verified from scratch against docker compose Postgres, never against the prod `.env` (`d4a8c2e6f1b3`, upgrade, downgrade, upgrade, 2026-12-31)
 
 **Tasks (Claude):**
 - [x] Per-piece scripts moved out of git into gitignored Backend/local_scripts/
@@ -246,6 +246,7 @@ Human-only checks on real devices and accounts.
 
 ## Backlog
 
+- Schema drift older than M1, found by `alembic check` on a fresh Postgres (2026-12-31): `carpool_events.group_id` has no foreign key to `groups.id` in the migrations (the model declares one), and `groups.join_code` is a unique constraint plus a plain index where the model wants one unique index. Uniqueness holds either way; the missing FK allows orphan carpool events. Fix with one migration, checked from scratch
 - Repeats: all modes play written order; expand repeats together (engine `measurePlayOrder` plus a play-order clock).
 - Sing-along S4 pitch-line overlay: geometry in `practice/pitchLine.ts` exists, unused.
 - `assignVoiceParts`: all-unnumbered or colliding voice numbers still use mean-pitch order.
