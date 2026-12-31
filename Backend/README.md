@@ -81,17 +81,22 @@ See `app/omr/worker.py`.
 
 **Monthly page cap.** The worker bills per page read (about 50 s a page
 at 2 vCPU / 4 GiB; Cloud Run's free tier covers roughly 1,800 a month), so
-`OMR_MONTHLY_PAGE_LIMIT` caps the pages sent to it, counted from this
-month's `omr_jobs` rows: each job's attempted pages (`pages_done`, failed
-pages included), 1 for a single-page job, plus the rest of `pages_total`
-reserved for a job still running. `POST /omr/jobs` refuses a PDF whose
-pages would go over with a 429 ("Monthly score-reading limit reached. It
-resets on the 1st."), and so does a page rerun once the cap is reached;
-the runner checks again before every page, so jobs admitted together stop
-at the cap and fail with the same message. Page reruns are gated but not
-counted (they leave no row). See `app/omr/quota.py`. The Google Cloud
-billing cutoff in `omr-worker/README.md` is the backstop if this is ever
-bypassed.
+`OMR_MONTHLY_PAGE_LIMIT` caps the pages sent to it. They are counted from
+the `omr_worker_usage` ledger: the worker client (`app/omr/worker.py`)
+writes a row (job id, kind `page` / `single` / `rerun`, pages) for every
+request the worker took to Audiveris, failed and timed-out ones and page
+reruns included, but not a 503 busy, any other 4xx or a request that never
+connected. Rows are never deleted, so deleting a piece or a job gives no
+pages back. This month (UTC) is the sum of the ledger, plus the pages a
+pending or running job hasn't sent yet (its `pages_total` minus its own
+rows, so a page is never counted twice; a job idle for 3 hours stops
+reserving). `POST /omr/jobs` refuses a PDF whose pages would go over with
+a 429 ("Monthly score-reading limit reached. It resets on the 1st."), and
+so does a page rerun once the cap is reached; the runner checks again before every page, so jobs
+admitted together stop at the cap and fail with the same message. A local
+`audiveris` is neither recorded nor capped. See `app/omr/quota.py`. The
+Google Cloud billing cutoff in `omr-worker/README.md` is the backstop if
+this is ever bypassed.
 
 ## Local dev
 

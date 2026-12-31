@@ -24,7 +24,7 @@ from app.db.models import DraftKind, OmrJob, OmrJobStatus, PieceVersion, Version
 from app.omr.cleanup import clean_score
 from app.omr.paged import run_omr_paged
 from app.omr.pipeline import OmrEngineUnavailable, run_omr
-from app.omr.quota import check_before_page
+from app.omr.quota import check_before_page, usage_context
 from app.services.pieces import add_version, detect_has_lyrics, get_piece_or_404, working_draft
 from app.storage.files import load_file, resolve_existing_source_path, save_file
 
@@ -36,19 +36,6 @@ def _page_count(path: Path) -> int:
         with pymupdf.open(path) as doc:
             return doc.page_count
     except Exception:  # noqa: BLE001 - a non-PDF or garbage input is just "one page"
-        return 1
-
-
-def page_count_of(data: bytes) -> int:
-    """`_page_count` for an upload still in memory: what a new job will
-    send to the worker, for the monthly cap (`app/omr/quota.py`). Only a
-    PDF has pages to count; anything else is one."""
-    if not data.startswith(b"%PDF"):
-        return 1
-    try:
-        with pymupdf.open(stream=data, filetype="pdf") as doc:
-            return max(doc.page_count, 1)
-    except Exception:  # noqa: BLE001 - an unreadable PDF still costs at least a page
         return 1
 
 
@@ -105,55 +92,61 @@ def run_omr_job(job_id: str) -> None:
             """The monthly page cap's safety net: raises
             `OmrPageLimitReached` (and so fails the job with its message)
             rather than send a page past the limit."""
-            check_before_page(db, job.id, page)
+            check_before_page(db)
 
+        # The worker client writes each page it sends to the usage
+        # ledger under this job (`app/omr/quota.py`).
         try:
-            if use_paged:
-                # E11: commit the paged result-path fields up front so the
-                # read endpoints (`/paged-report`, `/pages/{n}/musicxml`,
-                # `/result/musicxml`) serve the streamed merge while the job
-                # is still `running`. These are the deterministic paths
-                # `_finalize_paged_run` (re)writes after every page; the
-                # endpoints 404 on `path.is_file()` until page 1's finalize
-                # has actually created the files, which is the right transient
-                # behaviour. `needs_review` is provisional here; the
-                # end-of-run block below is still the authority and overwrites
-                # it (and the paths) with the real values from `report`.
-                job.paged = True
-                job.needs_review = True
-                # "Page 0 of N" from the start, so a poll before page 1
-                # finishes (minutes, on a real scan) already knows the total.
-                job.pages_done = 0
-                job.pages_total = page_count
-                job.paged_report_path = str(
-                    (output_dir / "paged-report.json").relative_to(storage_dir)
-                )
-                job.result_musicxml_path = str(
-                    (output_dir / "score.musicxml").relative_to(storage_dir)
-                )
-                job.result_midi_path = str(
-                    (output_dir / "score.mid").relative_to(storage_dir)
-                )
-                db.commit()
-                try:
-                    musicxml_path, midi_path, report = run_omr_paged(
-                        source_path, output_dir, on_page_done=_on_page_done, before_page=_before_page
+            with usage_context(job.id, "page" if use_paged else "single"):
+                if use_paged:
+                    # E11: commit the paged result-path fields up front so the
+                    # read endpoints (`/paged-report`, `/pages/{n}/musicxml`,
+                    # `/result/musicxml`) serve the streamed merge while the job
+                    # is still `running`. These are the deterministic paths
+                    # `_finalize_paged_run` (re)writes after every page; the
+                    # endpoints 404 on `path.is_file()` until page 1's finalize
+                    # has actually created the files, which is the right transient
+                    # behaviour. `needs_review` is provisional here; the
+                    # end-of-run block below is still the authority and overwrites
+                    # it (and the paths) with the real values from `report`.
+                    job.paged = True
+                    job.needs_review = True
+                    # "Page 0 of N" from the start, so a poll before page 1
+                    # finishes (minutes, on a real scan) already knows the total.
+                    job.pages_done = 0
+                    job.pages_total = page_count
+                    job.paged_report_path = str(
+                        (output_dir / "paged-report.json").relative_to(storage_dir)
                     )
-                except OmrEngineUnavailable:
-                    # Audiveris missing: fall back to the single-run pipeline
-                    # and undo the eager paged fields. The end-of-run block
-                    # below sets the real single-run result paths from the
-                    # `run_omr` return.
-                    job.paged = False
-                    job.paged_report_path = None
-                    job.pages_done = None
+                    job.result_musicxml_path = str(
+                        (output_dir / "score.musicxml").relative_to(storage_dir)
+                    )
+                    job.result_midi_path = str(
+                        (output_dir / "score.mid").relative_to(storage_dir)
+                    )
+                    db.commit()
+                    try:
+                        musicxml_path, midi_path, report = run_omr_paged(
+                            source_path, output_dir, on_page_done=_on_page_done, before_page=_before_page
+                        )
+                    except OmrEngineUnavailable:
+                        # Audiveris missing: fall back to the single-run pipeline
+                        # and undo the eager paged fields. The end-of-run block
+                        # below sets the real single-run result paths from the
+                        # `run_omr` return.
+                        job.paged = False
+                        job.paged_report_path = None
+                        job.pages_done = None
+                        job.pages_total = None
+                        musicxml_path, midi_path = run_omr(source_path, output_dir)
+                        report = None
+                else:
+                    # A single run has no page count; the one from creation
+                    # (`POST /omr/jobs`, for the cap's reservation) goes.
                     job.pages_total = None
+                    _before_page(1, 1)
                     musicxml_path, midi_path = run_omr(source_path, output_dir)
                     report = None
-            else:
-                _before_page(1, 1)
-                musicxml_path, midi_path = run_omr(source_path, output_dir)
-                report = None
         except Exception as exc:  # noqa: BLE001 — any engine/parse failure must land the job as `failed`, never leave it stuck `running`
             job.status = OmrJobStatus.failed
             job.error_message = str(exc) or exc.__class__.__name__

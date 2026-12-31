@@ -121,10 +121,10 @@ class Settings(BaseSettings):
     omr_worker_retry_delay_seconds: float = 15
     # Kill switch on worker spend, which is per page read (~50 s each at
     # 2 vCPU / 4 GiB; the free tier is about 1,800 pages a month). Pages
-    # sent to the worker per calendar month (UTC), counted from `omr_jobs`
-    # (see app/omr/quota.py). Only applies with `omr_worker_url` set: a
-    # local `audiveris` costs nothing. 0 pauses score reading entirely;
-    # to lift the cap, set a large number.
+    # sent to the worker per calendar month (UTC), counted from the
+    # `omr_worker_usage` ledger (see app/omr/quota.py). Only applies with
+    # `omr_worker_url` set: a local `audiveris` costs nothing. 0 pauses
+    # score reading entirely; to lift the cap, set a large number.
     omr_monthly_page_limit: int = 1500
 
     # Where a password-reset link points — the deployed Frontend origin in

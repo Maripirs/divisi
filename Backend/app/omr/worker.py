@@ -15,6 +15,15 @@ same file the local path leaves behind. A 503 (busy) or a connection
 failure is retried once. A 401, or a worker still unreachable after the
 retry, raises `OmrRunAborted`, which stops a paged run instead of
 failing every remaining page the same way.
+
+Usage: every request the worker accepted for processing is written to the
+`omr_worker_usage` ledger the monthly page cap counts from
+(`app/omr/quota.py`), retries included. "Accepted" means it may have run
+Audiveris: a 200, a 422 (Audiveris failed), any other 5xx but 503, a
+timeout waiting for the answer, or a connection dropped mid-request. Not
+recorded: a request that never connected, a 503 (busy, or Cloud Run with
+no instance to give) and any other 4xx, all refused before Audiveris
+starts, so they cost nothing meaningful.
 """
 
 from __future__ import annotations
@@ -28,6 +37,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.omr.audiveris import OmrEngineError, OmrRunAborted
+from app.omr.quota import page_count_of, record_sent
 
 __all__ = ["run_audiveris_remote"]
 
@@ -37,6 +47,12 @@ _CONNECT_TIMEOUT_SECONDS = 30.0
 # Failures worth one more try: the request never reached a worker, or the
 # connection dropped before a response (e.g. an instance recycled).
 _RETRYABLE_TRANSPORT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError)
+
+
+def _ran(status_code: int) -> bool:
+    """Whether a worker answer means it took the upload to Audiveris (see
+    the module docstring): what the ledger records."""
+    return status_code in (200, 422) or (status_code >= 500 and status_code != 503)
 
 
 def _make_client(timeout: httpx.Timeout) -> httpx.Client:
@@ -120,6 +136,7 @@ def run_audiveris_remote(source_path: Path, output_dir: Path) -> Path:
     files = {"file": (_upload_name(source_path, data), data)}
     timeout = httpx.Timeout(settings.omr_worker_timeout_seconds, connect=_CONNECT_TIMEOUT_SECONDS)
 
+    pages = page_count_of(data)
     response: httpx.Response | None = None
     with _make_client(timeout) as client:
         for attempt in (1, 2):
@@ -127,6 +144,10 @@ def run_audiveris_remote(source_path: Path, output_dir: Path) -> Path:
             try:
                 response = client.post(url, headers=headers, files=files)
             except _RETRYABLE_TRANSPORT_ERRORS as exc:
+                # A dropped connection may have reached Audiveris; one that
+                # never connected didn't.
+                if isinstance(exc, httpx.RemoteProtocolError):
+                    record_sent(pages)
                 if last:
                     message = f"omr worker unreachable at {url}: {exc!r}"
                     _write_log(log_path, message)
@@ -134,13 +155,18 @@ def run_audiveris_remote(source_path: Path, output_dir: Path) -> Path:
                 time.sleep(settings.omr_worker_retry_delay_seconds)
                 continue
             except httpx.TimeoutException as exc:
+                record_sent(pages)
                 message = f"omr worker did not answer within {settings.omr_worker_timeout_seconds:g} s"
                 _write_log(log_path, message)
                 raise OmrEngineError(message) from exc
             except httpx.HTTPError as exc:
+                # Failed somewhere past connecting: count it, to be safe.
+                record_sent(pages)
                 message = f"omr worker request failed: {exc!r}"
                 _write_log(log_path, message)
                 raise OmrEngineError(message) from exc
+            if _ran(response.status_code):
+                record_sent(pages)
             if response.status_code == 503 and not last:
                 time.sleep(settings.omr_worker_retry_delay_seconds)
                 continue

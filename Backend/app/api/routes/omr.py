@@ -23,12 +23,12 @@ from app.api.schemas import (
 from app.core.config import get_settings
 from app.db.models import DraftKind, OmrJob, OmrJobStatus, OwnerType, Piece, User, VersionSource
 from app.db.session import get_db
-from app.jobs.omr_jobs import _job_output_dir, draft_music_file, page_count_of, run_omr_job
+from app.jobs.omr_jobs import _job_output_dir, draft_music_file, run_omr_job
 from app.omr.cleanup import clean_score, report_path
 from app.omr.paged import _PAGE_XML_NAME, _page_len, rerun_page
 from app.omr.audiveris import OmrRunAborted
 from app.omr.pipeline import OmrEngineUnavailable
-from app.omr.quota import OmrPageLimitReached, check_room_for
+from app.omr.quota import OmrPageLimitReached, check_room_for, page_count_of, usage_context
 from app.services.pieces import (
     add_version,
     create_piece_with_version,
@@ -138,7 +138,8 @@ async def create_job(
         require_piece_access(get_piece_or_404(piece_id, db), current_user.id, db)
 
     # Before saving anything, so a refused upload leaves no file behind.
-    _require_page_room(page_count_of(data), db)
+    pages = page_count_of(data)
+    _require_page_room(pages, db)
 
     suffix = "".join(("." + file.filename.rsplit(".", 1)[-1]) if file.filename and "." in file.filename else "")
     file_path = save_file(data, suffix=suffix)
@@ -148,6 +149,9 @@ async def create_job(
         piece_id=piece_id,
         status=OmrJobStatus.pending,
         source_file_path=file_path,
+        # A multi-page PDF's count from the start, so the monthly cap
+        # reserves all of it while the job waits (the runner resets it).
+        pages_total=pages if pages > 1 else None,
     )
     db.add(job)
     db.commit()
@@ -401,7 +405,8 @@ def rerun_job_page(
     _require_page_room(1, db)
 
     try:
-        new_pr, report = rerun_page(_job_output_dir(job_id), page_no)
+        with usage_context(job_id, "rerun"):
+            new_pr, report = rerun_page(_job_output_dir(job_id), page_no)
     except OmrEngineUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

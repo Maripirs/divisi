@@ -9,7 +9,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Enum as SAEnum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Enum as SAEnum, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -767,6 +767,31 @@ class OmrJob(Base):
     pages_total: Mapped[int | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class OmrWorkerUsage(Base):
+    """One request the Cloud Run OMR worker accepted for processing, i.e.
+    one it billed for: the ledger the monthly page cap counts from
+    (`app/omr/quota.py`), written by `app/omr/worker.py`.
+
+    Never deleted with a piece or a job, which is the point: counting from
+    `omr_jobs` let a deleted piece hand its pages back to the month.
+    `job_id` is the job that sent it, kept as a plain indexed id with no
+    FK, so deleting the job leaves the row (and the id, for the record)
+    in place without any cascade rule. `kind` is `page` (one page of a
+    paged job), `single` (a single-run job), `rerun` (a page rerun) or
+    `other` (sent outside a job). `pages` is the pages in the upload: 1
+    for a page or an image."""
+
+    __tablename__ = "omr_worker_usage"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, server_default=func.now(), index=True, nullable=False
+    )
+    job_id: Mapped[str | None] = mapped_column(String, index=True, nullable=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    pages: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class CarpoolEventStatus(str, enum.Enum):
