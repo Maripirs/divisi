@@ -11,22 +11,43 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 ## Handoff
 
 - Prod frontend runs `07ff2cc` (deployed 2026-12-29); backend is `77f9ac6`
-  (deployed 2026-12-30, all the M1 backend work so far). M1 frontend steps
-  1, 3 and 4 and the M1 e2e are on `main`, not pushed or deployed. The backend half
-  (`0384228`, the OMR draft is MusicXML, `pending_draft_kind`; `c406cc1`
-  and `6bb7935`, the paged-merge and piece-delete fixes) reaches prod
-  on push (Render autodeploys from `main`); once Render is live, ship the
-  frontend with `npm run build && npx wrangler deploy`.
-- M1 state: the OMR job cleans every result (`app/omr/cleanup.py`: link
-  parts, snap clefs, `GET /omr/jobs/{id}/cleanup-report`). The Cloud Run
-  worker is built and tested locally but not deployed: it waits on the
-  Google Cloud project (Human task). Rebuild the `divisi-omr-worker` image
-  before using it, since lyric OCR now defaults to all six shipped languages.
-  The M1 e2e is done (`Frontend/e2e/omr-flow.spec.ts`, fake worker, local
-  only; see `e2e/README.md`). `omr-editor` is deleted (tip was `ab15409`).
-  Next for Claude: lyric re-read with Tesseract's LSTM engine (see the
-  lyric OCR task); the rest of M1 waits on the Human Google Cloud task (deploy the worker, set
-  `OMR_WORKER_URL` / `OMR_WORKER_TOKEN` on Render, run a real scan).
+  (deployed 2026-12-30). `main` is far ahead and NOT pushed: the owner said
+  keep everything unpushed until M1 is fixed end to end. On `main` since:
+  M1 frontend steps 1, 3, 4 and the e2e; OMR draft is the cleaned MusicXML;
+  paged-merge, piece-delete and import fixes; cleanup report for any group
+  admin; low-confidence jumps follow bar edits; M2 model cases; lyric staff
+  text filter and the Audiveris font cap; the monthly page cap with its
+  usage ledger; the billing cutoff function.
+- Shipping, in order, once the owner says go: (1) push; Render autodeploys
+  and its startup migration adds `omr_worker_usage` (`d4a8c2e6f1b3`, only
+  a new table) to prod Neon; (2) set `OMR_WORKER_URL`, `OMR_WORKER_TOKEN`
+  (and optionally `OMR_MONTHLY_PAGE_LIMIT`, default 1500) on Render; (3)
+  after Render is live, `npm run build && npx wrangler deploy` (the
+  frontend calls the new `POST /omr/quota/check`). Until the worker is
+  deployed, OMR jobs on prod fail.
+- Google Cloud (Human first): the owner creates the project, links
+  billing, adds a budget alert, then runs `! gcloud auth login` and
+  `! gcloud config set project <id>` in the session. Claude then follows
+  `omr-worker/README.md`: deploy the worker (rebuild the image first), then
+  the billing cutoff (`omr-worker/billing-cutoff/`, $5 budget, start with
+  `DRY_RUN=1`, test with a fake message, then arm). Verify the gcloud
+  names the cutoff agent couldn't check: `functions
+  add-invoker-policy-binding`, `billing projects link`, runtime `python312`.
+- OMR cost guard: `app/omr/quota.py`, ledger rows written in
+  `app/omr/worker.py` per request the worker actually received; applies
+  only with `OMR_WORKER_URL` set; `OMR_MONTHLY_PAGE_LIMIT=0` pauses score
+  reading. Known gap: "New piece from PDF" still leaves a PDF-only piece
+  when the job fails for a reason other than the cap.
+- M1 state: every OMR result is cleaned (`app/omr/cleanup.py`: staff text
+  filter, link parts, snap clefs, `GET /omr/jobs/{id}/cleanup-report`).
+  The e2e is `Frontend/e2e/omr-flow.spec.ts` (fake worker, local only, see
+  `e2e/README.md`); rerun it after the lyric re-read lands, since the cap
+  and ledger commits weren't e2e-tested. `omr-editor` is deleted (tip was
+  `ab15409`). Known gap: after Save draft, renumbered bars can shift the
+  low-confidence jumps on a later visit. Next for Claude: finish the lyric
+  re-read with Tesseract's LSTM engine (a subagent was on it 2026-12-31;
+  check `git log` for its commits and the lyric OCR task), rerun the e2e,
+  then the Google Cloud steps above.
 - Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
   (gitignored) against the local worker (Lily Monroe pages:
   `lily=1:1-13,2:14-26,3:27-39,4:40-52`). Its numbers are raw worker
