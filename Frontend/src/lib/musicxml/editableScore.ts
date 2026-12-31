@@ -428,7 +428,8 @@ export class EditableScore {
 	 * come before `<divisions>` is ever declared. A pickup there
 	 * (`implicit="yes"`) stops being one: the bars go where they were asked
 	 * for, the old pickup becomes an ordinary (short) bar, and numbering
-	 * starts at 1 with the first new bar. Left marked, it would be an
+	 * starts with the first new bar at the old first full bar's number (1,
+	 * or an excerpt's own first number). Left marked, it would be an
 	 * uncounted bar in second place, and keeping it first instead would put
 	 * the new bars somewhere other than where the user asked.
 	 *
@@ -444,6 +445,7 @@ export class EditableScore {
 		);
 		if (afterMeasureIndex < -1 || afterMeasureIndex > maxMeasures - 1) return false;
 
+		const starts = this.countStarts();
 		for (const part of parts) {
 			const measures = Array.from(part.querySelectorAll(':scope > measure'));
 			const refIndex = Math.min(afterMeasureIndex, measures.length - 1);
@@ -463,7 +465,7 @@ export class EditableScore {
 				measures[0].removeAttribute('implicit');
 			}
 		}
-		this.renumberMeasures();
+		this.renumberMeasures(starts);
 		this.reindex();
 		return true;
 	}
@@ -503,6 +505,7 @@ export class EditableScore {
 			const count = part.querySelectorAll(':scope > measure').length;
 			if (end >= count || count - (end - start + 1) < 1) return false;
 		}
+		const starts = this.countStarts();
 		for (const part of parts) {
 			const measures = Array.from(part.querySelectorAll(':scope > measure'));
 			const removed = measures.slice(start, end + 1);
@@ -514,7 +517,7 @@ export class EditableScore {
 			if (before) this.dropDanglingTies(before, 'start');
 			if (after) this.dropDanglingTies(after, 'stop');
 		}
-		this.renumberMeasures();
+		this.renumberMeasures(starts);
 		this.reindex();
 		return true;
 	}
@@ -1599,21 +1602,41 @@ export class EditableScore {
 		}
 	}
 
-	/** Re-sequence `<measure number>` in each part after a structural edit:
-	 * 1..N, or 0..N-1 when the part opens with a pickup (a first bar marked
-	 * `implicit="yes"`), so the printed numbers the page shows and the user
-	 * types (`printedMeasureNumber`) keep counting from the first full bar.
-	 * Numbers are per-part, but a B16-merged score shares the count across
-	 * parts so they line up. */
-	private renumberMeasures(): void {
+	/** Re-sequence `<measure number>` in each part after a structural edit,
+	 * counting up from `starts` (the part's first full bar's number before
+	 * the edit, `countStarts`): 1..N for most scores, 37.. for an excerpt
+	 * that opens at bar 37. A pickup (a first bar marked `implicit="yes"`)
+	 * keeps its label and is not counted, so the printed numbers the page
+	 * shows and the user types (`printedMeasureNumber`) keep counting from
+	 * the first full bar. Numbers are per-part, but a B16-merged score
+	 * shares the count across parts so they line up. */
+	private renumberMeasures(starts: Map<Element, number>): void {
 		for (const part of Array.from(this.doc.querySelectorAll('score-partwise > part'))) {
 			const measures = Array.from(part.querySelectorAll(':scope > measure'));
-			let n = measures[0]?.getAttribute('implicit') === 'yes' ? 0 : 1;
-			for (const measure of measures) {
+			let n = starts.get(part) ?? 1;
+			measures.forEach((measure, i) => {
+				// A pickup keeps its own label (0, or the bar before an excerpt's first).
+				if (i === 0 && measure.getAttribute('implicit') === 'yes') return;
 				measure.setAttribute('number', String(n));
 				n++;
-			}
+			});
 		}
+	}
+
+	/** Each part's first full bar's number (the first bar not marked
+	 * `implicit="yes"`, by its leading digits), read before a structural
+	 * edit so `renumberMeasures` keeps an excerpt that opens at bar 37
+	 * counting from 37. 1 when the bar has no number to read. */
+	private countStarts(): Map<Element, number> {
+		const starts = new Map<Element, number>();
+		for (const part of Array.from(this.doc.querySelectorAll('score-partwise > part'))) {
+			const first = Array.from(part.querySelectorAll(':scope > measure')).find(
+				(m) => m.getAttribute('implicit') !== 'yes'
+			);
+			const digits = /^\d+/.exec((first?.getAttribute('number') ?? '').trim());
+			starts.set(part, digits ? Number(digits[0]) : 1);
+		}
+		return starts;
 	}
 
 	private setChild(parent: Element, tag: string, value: string, insertBeforeTag?: string): void {

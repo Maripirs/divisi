@@ -820,6 +820,55 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 		expect(measures(roundTrip(score)).map((b) => b.getAttribute('number'))).toEqual(['1', '2']);
 	});
 
+	/** An excerpt: three 2/4 bars numbered from 37, optionally behind a
+	 * pickup labelled 36. */
+	const excerpt = (pickup: boolean) => `<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">${
+		pickup
+			? `
+    <measure number="36" implicit="yes">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><rest/><duration>1</duration></note>
+    </measure>`
+			: ''
+	}
+    <measure number="37">${pickup ? '' : '<attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>'}<note><rest/><duration>2</duration></note></measure>
+    <measure number="38"><note><rest/><duration>2</duration></note></measure>
+    <measure number="39"><note><rest/><duration>2</duration></note></measure>
+  </part>
+</score-partwise>`;
+	const numbers = (score: EditableScore) => measures(roundTrip(score)).map((b) => b.getAttribute('number'));
+
+	it('renumbering keeps an excerpt counting from its own first bar', () => {
+		const score = new EditableScore(excerpt(false));
+		expect(score.insertMeasures(0, 1)).toBe(true);
+		expect(numbers(score)).toEqual(['37', '38', '39', '40']);
+		expect(score.deleteMeasure(0)).toBe(true); // the first bar itself
+		expect(numbers(score)).toEqual(['37', '38', '39']);
+		expect(score.insertMeasures(-1, 2)).toBe(true);
+		expect(numbers(score)).toEqual(['37', '38', '39', '40', '41']);
+	});
+
+	it('an excerpt\'s pickup keeps its label and the count goes on from the first full bar', () => {
+		const score = new EditableScore(excerpt(true));
+		expect(score.deleteMeasure(1)).toBe(true);
+		expect(numbers(score)).toEqual(['36', '37', '38']);
+		expect(score.insertMeasures(0, 1)).toBe(true);
+		expect(numbers(score)).toEqual(['36', '37', '38', '39']);
+		// Inserted before it, the pickup is an ordinary bar and the count
+		// starts at the old first full bar's number.
+		expect(score.insertMeasures(-1, 1)).toBe(true);
+		expect(numbers(score)).toEqual(['37', '38', '39', '40', '41']);
+	});
+
+	it('a first bar numbered 0 without implicit keeps counting from 0', () => {
+		const score = new EditableScore(PICKUP.replace(' implicit="yes"', ''));
+		expect(score.insertMeasures(2, 1)).toBe(true);
+		expect(numbers(score)).toEqual(['0', '1', '2', '3']);
+	});
+
 	it('inserting before a pickup makes it an ordinary bar, numbered from 1', () => {
 		const score = new EditableScore(PICKUP);
 		expect(score.insertMeasures(-1, 2)).toBe(true);
