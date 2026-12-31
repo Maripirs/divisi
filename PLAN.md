@@ -25,14 +25,18 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
   after Render is live, `npm run build && npx wrangler deploy` (the
   frontend calls the new `POST /omr/quota/check`). Until the worker is
   deployed, OMR jobs on prod fail.
-- Google Cloud (Human first): the owner creates the project, links
-  billing, adds a budget alert, then runs `! gcloud auth login` and
-  `! gcloud config set project <id>` in the session. Claude then follows
-  `omr-worker/README.md`: deploy the worker (rebuild the image first), then
-  the billing cutoff (`omr-worker/billing-cutoff/`, $5 budget, start with
-  `DRY_RUN=1`, test with a fake message, then arm). Verify the gcloud
-  names the cutoff agent couldn't check: `functions
-  add-invoker-policy-binding`, `billing projects link`, runtime `python312`.
+- Google Cloud is set up (2026-12-31), in the shared project
+  `divisi-506916` (it also holds the carpool Maps key; owner's choice).
+  Worker live at https://divisi-omr-worker-508995633108.us-central1.run.app
+  (image `omr/divisi-omr-worker:5.11.0`, secret `omr-worker-token`); smoke
+  page 200 in 43 s. Billing cutoff `billing-cutoff` is armed (DRY_RUN=0;
+  never publish a test message now); its $5 budget "divisi-omr cutoff" is
+  filtered to the worker's services so Maps spend can't trip it, but a
+  trip still stops Maps too. gcloud is the Homebrew cask (the old
+  `~/Documents` SDK was iCloud-offloaded and hung). Known risk: Audiveris
+  refuses pages over 20 MP at 300 dpi (422); the Lacrymosa demo PDF's
+  pages are 4x A4, so oversized uploads will fail until the worker
+  downscales.
 - OMR cost guard: `app/omr/quota.py`, ledger rows written in
   `app/omr/worker.py` per request the worker actually received; applies
   only with `OMR_WORKER_URL` set; `OMR_MONTHLY_PAGE_LIMIT=0` pauses score
@@ -46,8 +50,8 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
   `ab15409`). Known gap: after Save draft, renumbered bars can shift the
   low-confidence jumps on a later visit. The LSTM lyric re-read is in
   (46a8a30, `LYRIC_REREAD`, default on; image rebuilt); once deployed,
-  compare `X-Omr-Seconds` with it on and off on Cloud Run. Next for
-  Claude: the Google Cloud steps above (waiting on the owner's project).
+  compare `X-Omr-Seconds` with it on and off on Cloud Run. Next: the
+  shipping order above, then a real scan on prod.
 - Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
   (gitignored) against the local worker (Lily Monroe pages:
   `lily=1:1-13,2:14-26,3:27-39,4:40-52`). Its numbers are raw worker
@@ -139,7 +143,7 @@ and lyrics.
 - [x] Survey the scripts and list the repeated steps and their inputs
 - [x] Turn the repeated steps into backend modules with tests (Lacrymosa demo or tiny made-up MusicXML, never `Backend/fixtures/SFCC` or lyric_runs)
 - [x] Bring 74e408a and 6f7db89 (oemer removal, object-storage fix, paged finalize) over by cherry-pick or port, not a merge; the job writes the working draft (f97d82c; draft import on a piece job was already on main)
-- [~] Audiveris on Google Cloud Run (decided 2026-12-29; Render free has 512 MB RAM): image and HTTP worker done in `omr-worker/` (local Docker verified); backend client done (`app/omr/worker.py`, `OMR_WORKER_URL` / `OMR_WORKER_TOKEN`, page by page, worker HTTP mocked in `tests/test_omr_worker.py`); left: deploy the worker, set both env vars on Render, run a real scan
+- [~] Audiveris on Google Cloud Run (decided 2026-12-29; Render free has 512 MB RAM): image and HTTP worker done in `omr-worker/` (local Docker verified); backend client done (`app/omr/worker.py`, `OMR_WORKER_URL` / `OMR_WORKER_TOKEN`, page by page, worker HTTP mocked in `tests/test_omr_worker.py`); worker deployed 2026-12-31; left: set both env vars on Render, run a real scan
 - [x] Part linking across pages: raw Audiveris names parts from each system's label, so one voice splits into several parts (Thor 9 parts for 7, Lily Monroe 14 for 4, The Fountain pairs wrong). Merge by staff position in the system and clef, not label. `app/scoreimport/linking.py` (`link_parts`): every system's printed staves (`staff-details print-object`) map onto the fullest system's lanes; condensed SA/TB staves split onto their voices. Thor 5 parts, Lily Monroe 4, The Fountain 4 (SA/TB systems split), every system on the right voice. Not wired into the OMR job yet
 - [x] Clef snap: fix voice clefs to the piece's SATB layout (Thor's tenor read as treble on some systems, treble 8vb on others). `app/scoreimport/clefs.py` (`snap_clefs`): under a missed 8vb Audiveris writes pitch an octave above sounding, so those systems also move down an octave when that fits the part's range; mid-system clef changes are kept
 - [x] Lyric OCR off macOS: Tesseract in the worker, six languages, then an LSTM re-read of Audiveris's lyric lines (46a8a30; `omr-worker/lyric_reread.py`, `LYRIC_REREAD=0` turns it off). Audiveris runs to TEXTS, the worker re-reads each lyric line's crop of the book's `BINARY.png` with `tesseract --oem 1`, fixes item text where the words line up by x and syllable count, then Audiveris links and exports. Syllables found (LCS recall / precision, after the staff-text filter): Lacrimosa 80.9% / 93.9% to 84.1% / 97.6%, Lily Monroe pp 1-4 86.8% / 92.6% to 95.0% / 95.0% ("Jack", "leav", "ling", "truth", "vi", "ju", "sur", and vocalise "Ooo" now reaching its notes). Cost under emulation: 18 to 38 s more a page on 56 s; image +40 MB compressed. Left, not misreads: syllables Audiveris never segments as words (Lacrimosa "la" opening each line, "e", "mi", "A-men"; "nae" for "na e"), a few "Ooo"s on Lily p3. Another OCR engine can't add those, so Google Vision is not worth a run now. Earlier fixes: `TextLine.maxFontSize=8` (c76c7bb), staff text dropped in `clean_score` (1cc3301)
@@ -153,7 +157,7 @@ and lyrics.
 - [x] After salvage, delete the `omr-editor` branch (2026-12-31)
 
 **Tasks (Human):**
-- [ ] Set up a Google Cloud project with billing on for Cloud Run (free tier covers our volume)
+- [x] Set up a Google Cloud project with billing on for Cloud Run (free tier covers our volume)
 - [ ] Run a real multi-page SFCC scan end to end on local dev, then on prod
 
 ### M2 Review page editor [~]

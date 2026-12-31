@@ -166,7 +166,7 @@ curl -fsS -X POST localhost:8080/transcribe -H "X-Worker-Token: dev" \
   -F file=@some-score.pdf -o out.mxl
 ```
 
-## Deploy to Cloud Run (not done yet)
+## Deploy to Cloud Run
 
 Needs a GCP project with billing. One-time setup, then a deploy per
 change. `PROJECT` and `REGION` are placeholders.
@@ -182,7 +182,7 @@ gcloud artifacts repositories create omr --repository-format=docker --location=$
 gcloud auth configure-docker $REGION-docker.pkg.dev
 
 # Shared secret, also set as an env var on the Divisi backend (Render).
-openssl rand -hex 32 | gcloud secrets create omr-worker-token --data-file=-
+openssl rand -hex 32 | tr -d '\n' | gcloud secrets create omr-worker-token --data-file=-
 gcloud secrets add-iam-policy-binding omr-worker-token \
   --member="serviceAccount:$(gcloud projects describe $PROJECT --format='value(projectNumber)')-compute@developer.gserviceaccount.com" \
   --role=roles/secretmanager.secretAccessor
@@ -202,6 +202,10 @@ gcloud run deploy divisi-omr-worker \
   --min-instances 0 \
   --max-instances 2
 ```
+
+Cloud Run answers `/healthz` itself with a 404 (it reserves paths ending in
+`z`), so check a deployed worker with an unauthenticated `POST /transcribe`
+(expect 401) instead.
 
 Then point the backend at it: on Render, set `OMR_WORKER_URL` to the
 service URL (`gcloud run services describe divisi-omr-worker --region
@@ -232,7 +236,7 @@ Why these flags:
 - Request bodies over 32 MiB are rejected by Cloud Run on HTTP/1; split
   larger PDFs on the backend before sending.
 
-## Billing cutoff (backstop, not deployed yet)
+## Billing cutoff (backstop)
 
 The backend's `OMR_MONTHLY_PAGE_LIMIT` (see `Backend/README.md`) is the
 first line: it stops sending pages once the month's count is reached. If
