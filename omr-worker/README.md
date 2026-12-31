@@ -183,3 +183,116 @@ Why these flags:
   ID token as well.
 - Request bodies over 32 MiB are rejected by Cloud Run on HTTP/1; split
   larger PDFs on the backend before sending.
+
+## Billing cutoff (backstop, not deployed yet)
+
+The backend's `OMR_MONTHLY_PAGE_LIMIT` (see `Backend/README.md`) is the
+first line: it stops sending pages once the month's count is reached. If
+that is ever bypassed (a bug, a leaked `WORKER_TOKEN`), this is the hard
+stop on Google's side, following Google's [disable billing usage with
+notifications](https://docs.cloud.google.com/billing/docs/how-to/disable-billing-with-notifications)
+pattern: a budget publishes its status to a Pub/Sub topic, and a small
+Cloud Run function (`billing-cutoff/main.py`) unlinks the project from its
+billing account once `costAmount` passes `budgetAmount`.
+
+Keep the worker in a project of its own: the cutoff stops **every** paid
+service in the project, not just the worker.
+
+```bash
+PROJECT=divisi-omr
+REGION=us-central1
+BILLING_ACCOUNT=000000-000000-000000   # gcloud billing accounts list
+TOPIC=billing-cutoff
+SA=billing-cutoff@$PROJECT.iam.gserviceaccount.com
+
+gcloud config set project $PROJECT
+gcloud services enable cloudbilling.googleapis.com billingbudgets.googleapis.com \
+  pubsub.googleapis.com cloudfunctions.googleapis.com run.googleapis.com \
+  eventarc.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+
+# 1. The topic the budget publishes to.
+gcloud pubsub topics create $TOPIC
+
+# 2. A $5 budget on this project only, alert emails at 50/90/100%, and
+#    every status update sent to the topic. Thresholds only drive the
+#    emails: the topic gets the current cost several times a day either way.
+gcloud billing budgets create \
+  --billing-account=$BILLING_ACCOUNT \
+  --display-name="divisi-omr cutoff" \
+  --budget-amount=5.00USD \
+  --filter-projects=projects/$PROJECT \
+  --threshold-rule=percent=0.50 \
+  --threshold-rule=percent=0.90 \
+  --threshold-rule=percent=1.00 \
+  --notifications-rule-pubsub-topic=projects/$PROJECT/topics/$TOPIC
+
+# 3. The function's own service account, allowed to unlink billing.
+gcloud iam service-accounts create billing-cutoff --display-name="Billing cutoff"
+# Unlinking needs resourcemanager.projects.deleteBillingAssignment on the
+# project, which Project Billing Manager holds (the narrowest role that
+# does). Browser adds resourcemanager.projects.get, to read whether billing
+# is still on.
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member=serviceAccount:$SA --role=roles/billing.projectManager
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member=serviceAccount:$SA --role=roles/browser
+# Google's sample grants Billing Account Administrator on the billing
+# account instead. Only if the disable fails with PermissionDenied:
+# gcloud billing accounts add-iam-policy-binding $BILLING_ACCOUNT \
+#   --member=serviceAccount:$SA --role=roles/billing.admin
+
+# 4. Deploy, in dry run first (logs "DRY_RUN: would disable billing").
+gcloud functions deploy billing-cutoff \
+  --gen2 \
+  --runtime=python312 \
+  --region=$REGION \
+  --source=omr-worker/billing-cutoff \
+  --entry-point=stop_billing \
+  --trigger-topic=$TOPIC \
+  --service-account=$SA \
+  --trigger-service-account=$SA \
+  --set-env-vars=GOOGLE_CLOUD_PROJECT=$PROJECT,DRY_RUN=1 \
+  --max-instances=1
+gcloud functions add-invoker-policy-binding billing-cutoff \
+  --region=$REGION --member=serviceAccount:$SA
+```
+
+Test it safely with a fake over-budget message while `DRY_RUN=1`:
+
+```bash
+gcloud pubsub topics publish $TOPIC \
+  --message='{"budgetDisplayName":"test","costAmount":9.99,"budgetAmount":5.0,"currencyCode":"USD"}'
+gcloud functions logs read billing-cutoff --region=$REGION --limit=20
+# expect: cost 9.99 against budget 5.0, then DRY_RUN: would disable billing
+```
+
+Then arm it: run step 4's deploy again with `DRY_RUN=0` in
+`--set-env-vars` (all the flags, `--source` included: it defaults to the
+current directory, which would upload the wrong code). Real budget
+messages keep arriving on the topic, so never test with `DRY_RUN=0`: a
+fake over-budget message would really cut billing.
+
+Caveats:
+
+- Billing data lags actual use by hours (sometimes about a day), so spend
+  can run past the budget before the message that trips the cutoff
+  arrives. The $5 budget is deliberately far below what would hurt.
+- Cost here is after credits (the budget default), so usage inside the
+  free tier counts as $0.
+- Disabling billing stops every paid service in the project at once: the
+  worker, Artifact Registry, Secret Manager. Google warns that a project
+  left without billing can lose resources; the worker image can be
+  rebuilt and the token secret recreated, so nothing here is irreplaceable.
+- Re-enabling is manual: `gcloud billing projects link $PROJECT
+  --billing-account=$BILLING_ACCOUNT`, after finding out why spend ran
+  away. The budget carries on into the next month by itself.
+- The function itself runs within the free tier (a few invocations a
+  day).
+
+Local test (Billing API mocked):
+
+```bash
+cd omr-worker/billing-cutoff
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
+.venv/bin/pytest -q
+```
