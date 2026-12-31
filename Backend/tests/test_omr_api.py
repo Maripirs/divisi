@@ -99,24 +99,15 @@ def test_get_job_result_404s_when_not_yet_available(client):
     assert response.status_code == 404
 
 
-def _create_done_job(client, headers, monkeypatch) -> str:
+def _create_done_job(client, headers, monkeypatch, musicxml: bytes | None = None) -> str:
     """Completes a job to `done` with a fake (but real-file) result,
-    bypassing the actual engines (still not installed in this sandbox —
+    bypassing the actual engines (still not installed in this sandbox:
     `test_job_runs_to_failed_when_no_engine_is_installed` above covers
     that real path). `test_omr_pipeline.py` covers `run_omr`'s own
     engine-chaining logic in isolation; this just needs *a* result on
-    disk for the import endpoint below to copy."""
-    from app.jobs import omr_jobs
-
-    def fake_run_omr(source_path, output_dir):
-        output_dir.mkdir(parents=True, exist_ok=True)
-        musicxml_path = output_dir / "score.musicxml"
-        musicxml_path.write_bytes(b"<score-partwise/>")
-        midi_path = output_dir / "score.mid"
-        midi_path.write_bytes(b"fake midi bytes")
-        return musicxml_path, midi_path
-
-    monkeypatch.setattr(omr_jobs, "run_omr", fake_run_omr)
+    disk for the import endpoint below to copy. The tiny one-voice score
+    by default, `b""` for a MIDI-only result."""
+    _fake_run_omr_score(monkeypatch, _TINY_SCORE if musicxml is None else (musicxml or None))
 
     created = client.post(
         "/omr/jobs",
@@ -146,7 +137,44 @@ def test_import_creates_a_new_piece(client, monkeypatch):
     assert any(entry["piece_id"] == body["piece"]["id"] for entry in library.json())
 
 
-def test_import_adds_a_version_to_an_existing_piece(client, monkeypatch):
+def test_import_takes_the_cleaned_musicxml_with_its_lyrics(client, monkeypatch, db_session):
+    headers = _register_and_login(client, "importxml@example.com")
+    job_id = _create_done_job(client, headers, monkeypatch)
+
+    response = client.post(
+        f"/omr/jobs/{job_id}/import",
+        json={"title": "Imported Score", "owner_type": "user"},
+        headers=headers,
+    )
+    assert response.status_code == 201
+    version = db_session.get(PieceVersion, response.json()["version"]["id"])
+    assert version.file_path.endswith(".musicxml")
+    assert version.file_name == "score.musicxml"
+    assert version.has_lyrics is True
+    served = client.get(f"/library/versions/{version.id}/file", headers=headers)
+    output_dir = omr_jobs._job_output_dir(job_id)
+    # The cleaned score, not the raw merge or the MIDI.
+    assert (output_dir / "score.raw.musicxml").is_file()
+    assert served.content == (output_dir / "score.musicxml").read_bytes()
+
+
+def test_import_falls_back_to_midi_without_musicxml(client, monkeypatch, db_session):
+    headers = _register_and_login(client, "importmidi@example.com")
+    job_id = _create_done_job(client, headers, monkeypatch, musicxml=b"")
+
+    response = client.post(
+        f"/omr/jobs/{job_id}/import",
+        json={"title": "Imported Midi", "owner_type": "user"},
+        headers=headers,
+    )
+    assert response.status_code == 201
+    version = db_session.get(PieceVersion, response.json()["version"]["id"])
+    assert version.file_path.endswith(".mid")
+    assert version.file_name == "score.mid"
+    assert version.has_lyrics is False
+
+
+def test_import_adds_a_version_to_an_existing_piece(client, monkeypatch, db_session):
     headers = _register_and_login(client, "importer2@example.com")
     job_id = _create_done_job(client, headers, monkeypatch)
 
@@ -164,6 +192,8 @@ def test_import_adds_a_version_to_an_existing_piece(client, monkeypatch):
     assert body["created_new_piece"] is False
     assert body["piece"]["id"] == piece_id
     assert body["version"]["source"] == "modification"
+    version = db_session.get(PieceVersion, body["version"]["id"])
+    assert (version.file_name, version.has_lyrics, version.draft_kind) == ("score.musicxml", True, DraftKind.omr)
 
 
 def test_import_rejects_neither_piece_id_nor_title(client, monkeypatch):

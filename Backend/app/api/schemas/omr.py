@@ -77,7 +77,7 @@ class OmrPageRerunOut(BaseModel):
 
 
 class OmrImportRequest(BaseModel):
-    """B8 follow-up: turn a completed OMR job's derived MIDI into a
+    """B8 follow-up: turn a completed OMR job's cleaned MusicXML into a
     library entry. Exactly one of `piece_id` (add a version to an
     existing piece) or `title` (create a brand-new piece, with
     `owner_type`/`group_id` matching `/library/pieces`' upload shape)

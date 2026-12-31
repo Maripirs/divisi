@@ -23,7 +23,7 @@ from app.api.schemas import (
 from app.core.config import get_settings
 from app.db.models import DraftKind, OmrJob, OmrJobStatus, OwnerType, Piece, User, VersionSource
 from app.db.session import get_db
-from app.jobs.omr_jobs import _job_output_dir, run_omr_job
+from app.jobs.omr_jobs import _job_output_dir, draft_music_file, run_omr_job
 from app.omr.cleanup import clean_score, report_path
 from app.omr.paged import _PAGE_XML_NAME, _page_len, rerun_page
 from app.omr.audiveris import OmrRunAborted
@@ -43,7 +43,7 @@ from app.services.pieces import (
 # many jobs in total has plenty of older, already-dealt-with ones we can
 # safely leave out.
 _JOB_LIST_LIMIT = 20
-from app.storage.files import load_file, save_file
+from app.storage.files import save_file
 
 router = APIRouter(prefix="/omr", tags=["omr"])
 
@@ -211,14 +211,12 @@ def import_job_result(
     their exact access-control/creation logic via `app/services/pieces.py`
     so this route can't drift from the library's own rules.
 
-    Deliberately imports the job's derived `.mid`, not its `.musicxml`:
-    a `PieceVersion`'s manifest endpoint (B7) only knows how to render a
-    MIDI source, so this is what lets an OMR'd piece flow through the same
-    stem/notation pipeline as any other version instead of needing a
-    separate MusicXML playback path (see app/omr/pipeline.py).
+    Imports the job's cleaned MusicXML, the same file the auto draft on a
+    piece job gets (`draft_music_file`: an own copy, the MIDI only when
+    there is no MusicXML, `has_lyrics` read from the score).
     """
     job = _get_own_job_or_404(job_id, current_user, db)
-    if job.status != OmrJobStatus.done or job.result_midi_path is None:
+    if job.status != OmrJobStatus.done or (job.result_musicxml_path is None and job.result_midi_path is None):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Job has no result to import yet")
 
     wants_new_piece = payload.title is not None
@@ -229,25 +227,17 @@ def import_job_result(
             detail="Provide exactly one of piece_id (add a version) or title (create a new piece)",
         )
 
-    # Copy the job's result into its own stored file rather than pointing
-    # the new version straight at `result_midi_path` — a `PieceVersion`'s
-    # file should be independently owned, not tied to an OMR job's
-    # lifetime (e.g. a future job-cleanup pass must not be able to orphan
-    # a distributed piece).
-    suffix = Path(job.result_midi_path).suffix
-    file_path = save_file(load_file(job.result_midi_path), suffix=suffix)
-
     if wants_existing_piece:
         piece = get_piece_or_404(payload.piece_id, db)
         require_piece_access(piece, current_user.id, db)
+        file_path, file_name, has_lyrics = draft_music_file(job)
         version = add_version(
             piece=piece,
             created_by=current_user.id,
             file_path=file_path,
+            file_name=file_name,
             source=VersionSource.modification,
-            # Deliberately the job's derived MIDI, not its MusicXML (see
-            # this route's own doc comment) -- MIDI never carries lyrics.
-            has_lyrics=False,
+            has_lyrics=has_lyrics,
             draft_kind=DraftKind.omr,
             db=db,
         )
@@ -256,15 +246,15 @@ def import_job_result(
     if payload.owner_type is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="owner_type is required when creating a new piece")
     owner_id = resolve_new_piece_owner_id(payload.owner_type, payload.group_id, current_user.id, db)
+    file_path, file_name, has_lyrics = draft_music_file(job)
     piece, version = create_piece_with_version(
         title=payload.title,
         owner_type=payload.owner_type,
         owner_id=owner_id,
         created_by=current_user.id,
         file_path=file_path,
-        # Same reasoning as the existing-piece import path above: this is
-        # the job's derived MIDI, never MusicXML, so never lyric-bearing.
-        has_lyrics=False,
+        file_name=file_name,
+        has_lyrics=has_lyrics,
         db=db,
     )
     return OmrImportOut(piece=piece, version=version, created_new_piece=True)

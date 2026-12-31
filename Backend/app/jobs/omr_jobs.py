@@ -173,15 +173,15 @@ def run_omr_job(job_id: str) -> None:
         db.close()
 
 
-def _draft_music_file(job: OmrJob) -> tuple[str, str, bool]:
+def draft_music_file(job: OmrJob) -> tuple[str, str, bool]:
     """The file a job's draft gets: `(stored copy, display name, has_lyrics)`.
 
     The cleaned MusicXML (`clean_score` rewrites `score.musicxml` in place),
     since Review & edit only opens MusicXML and it is the only form that
     keeps lyrics. A job with no MusicXML on disk falls back to its MIDI,
     which never carries lyrics. Always an own copy, not a pointer at the
-    job's output: a version's file must outlive the job (same reasoning as
-    `import_job_result`)."""
+    job's output: a version's file must outlive the job. Shared with
+    `POST /omr/jobs/{id}/import`, so both paths import the same file."""
     if job.result_musicxml_path:
         try:
             data = load_file(job.result_musicxml_path)
@@ -213,7 +213,7 @@ def _import_draft_version(job: OmrJob, db) -> None:
         stale.reviewed_at = datetime.now(timezone.utc)
         db.flush()
 
-    file_path, file_name, has_lyrics = _draft_music_file(job)
+    file_path, file_name, has_lyrics = draft_music_file(job)
 
     latest = (
         db.query(PieceVersion)
