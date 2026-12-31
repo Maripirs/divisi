@@ -44,15 +44,16 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
   `e2e/README.md`); rerun it after the lyric re-read lands, since the cap
   and ledger commits weren't e2e-tested. `omr-editor` is deleted (tip was
   `ab15409`). Known gap: after Save draft, renumbered bars can shift the
-  low-confidence jumps on a later visit. Next for Claude: finish the lyric
-  re-read with Tesseract's LSTM engine (a subagent was on it 2026-12-31;
-  check `git log` for its commits and the lyric OCR task), rerun the e2e,
-  then the Google Cloud steps above.
+  low-confidence jumps on a later visit. The LSTM lyric re-read is in
+  (46a8a30, `LYRIC_REREAD`, default on; image rebuilt); once deployed,
+  compare `X-Omr-Seconds` with it on and off on Cloud Run. Next for
+  Claude: rerun the e2e, then the Google Cloud steps above.
 - Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
   (gitignored) against the local worker (Lily Monroe pages:
   `lily=1:1-13,2:14-26,3:27-39,4:40-52`). Its numbers are raw worker
-  output; the staff-text filter runs later, in `clean_score`. Rerun it
-  when trying an LSTM re-read or a cloud OCR.
+  output; the staff-text filter runs later, in `clean_score`, so apply
+  `strip_staff_text` to the outputs first (scratch wrapper) to compare
+  with the numbers in the lyric OCR task.
 - Mac "out of tune" is fixed: the `<audio>` bridge drifted once Sing opened
   the mic, so computers now play direct (Settings > Advanced > Audio route:
   Auto). Sing's Visual delay defaults to 0 ms direct, -300 ms bridge; the
@@ -141,7 +142,7 @@ and lyrics.
 - [~] Audiveris on Google Cloud Run (decided 2026-12-29; Render free has 512 MB RAM): image and HTTP worker done in `omr-worker/` (local Docker verified); backend client done (`app/omr/worker.py`, `OMR_WORKER_URL` / `OMR_WORKER_TOKEN`, page by page, worker HTTP mocked in `tests/test_omr_worker.py`); left: deploy the worker, set both env vars on Render, run a real scan
 - [x] Part linking across pages: raw Audiveris names parts from each system's label, so one voice splits into several parts (Thor 9 parts for 7, Lily Monroe 14 for 4, The Fountain pairs wrong). Merge by staff position in the system and clef, not label. `app/scoreimport/linking.py` (`link_parts`): every system's printed staves (`staff-details print-object`) map onto the fullest system's lanes; condensed SA/TB staves split onto their voices. Thor 5 parts, Lily Monroe 4, The Fountain 4 (SA/TB systems split), every system on the right voice. Not wired into the OMR job yet
 - [x] Clef snap: fix voice clefs to the piece's SATB layout (Thor's tenor read as treble on some systems, treble 8vb on others). `app/scoreimport/clefs.py` (`snap_clefs`): under a missed 8vb Audiveris writes pitch an octave above sounding, so those systems also move down an octave when that fits the part's range; mid-system clef changes are kept
-- [~] Lyric OCR off macOS: Tesseract in the worker, six languages. Lyric syllables found (LCS recall / precision): Lacrimosa 80.0% / 88% to 80.9% / 94%, Lily Monroe pp 1-4 69.8% / 88% to 86.8% / 93% (page 4 33% to 82%). Page 4 cause, generic: Tesseract gives a lone melisma "_" opening a system a font over 5 interlines, so Audiveris dropped the whole line; the worker now passes `TextLine.maxFontSize=8` (c76c7bb). Staff text ("mp", "cresc.", "p smoothly", numbers) is dropped by `app/scoreimport/staff_text.py` in `clean_score` (1cc3301). Left: vocalise "Ooo" read as "000"/"Occ" and dropped, letter misreads ("lack" for "Jack"). Audiveris hard-wires Tesseract's legacy engine; Tesseract LSTM read those lines right on the same page, so an LSTM re-read of Audiveris's lyric lines is the next try; Google Vision (first 1000 pages a month free) is still worth a run against the same script if that falls short
+- [x] Lyric OCR off macOS: Tesseract in the worker, six languages, then an LSTM re-read of Audiveris's lyric lines (46a8a30; `omr-worker/lyric_reread.py`, `LYRIC_REREAD=0` turns it off). Audiveris runs to TEXTS, the worker re-reads each lyric line's crop of the book's `BINARY.png` with `tesseract --oem 1`, fixes item text where the words line up by x and syllable count, then Audiveris links and exports. Syllables found (LCS recall / precision, after the staff-text filter): Lacrimosa 80.9% / 93.9% to 84.1% / 97.6%, Lily Monroe pp 1-4 86.8% / 92.6% to 95.0% / 95.0% ("Jack", "leav", "ling", "truth", "vi", "ju", "sur", and vocalise "Ooo" now reaching its notes). Cost under emulation: 18 to 38 s more a page on 56 s; image +40 MB compressed. Left, not misreads: syllables Audiveris never segments as words (Lacrimosa "la" opening each line, "e", "mi", "A-men"; "nae" for "na e"), a few "Ooo"s on Lily p3. Another OCR engine can't add those, so Google Vision is not worth a run now. Earlier fixes: `TextLine.maxFontSize=8` (c76c7bb), staff text dropped in `clean_score` (1cc3301)
 - [x] Job progress per page: Audiveris takes 45 to 55 s a page on a laptop (15 min for 16 pages). Backend done: `GET /omr/jobs/{id}` has `pages_done` / `pages_total` (0 of N from the start of a paged run), and the paged report and partial merge are readable mid-run; the frontend readout is the Frontend task below
 - [x] Job pipeline: call `link_parts` + `snap_clefs` after the paged merge, store their reports with the job, OMR draft kind on the working draft. `app/omr/cleanup.py` (`clean_score`) runs on the final score of every job (paged or single run, local or worker) and on a page re-run, rewrites `score.musicxml` and `score.mid` from the cleaned score, keeps `score.raw.musicxml`, and writes `cleanup-report.json`, served at `GET /omr/jobs/{id}/cleanup-report` (`cleanup_report_url` on the job). Low-confidence systems (`LinkReport.uncertain`) or a cleanup error set `needs_review`; a failure keeps the raw score as the draft. The draft was already `DraftKind.omr`
 - [x] OCR language: the worker loads every shipped language by default (`eng+lat+deu+fra+spa+ita`), so no per-piece `?lang=` is needed. On 9 pages, Latin lyrics 73% to 80% of syllables, English 67% to 70%, about 3 s more a page; the `script/Latin` model reads nothing under Audiveris's legacy engine
