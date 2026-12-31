@@ -41,13 +41,13 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 - M1 state: every OMR result is cleaned (`app/omr/cleanup.py`: staff text
   filter, link parts, snap clefs, `GET /omr/jobs/{id}/cleanup-report`).
   The e2e is `Frontend/e2e/omr-flow.spec.ts` (fake worker, local only, see
-  `e2e/README.md`); rerun it after the lyric re-read lands, since the cap
-  and ledger commits weren't e2e-tested. `omr-editor` is deleted (tip was
+  `e2e/README.md`; rebuild the api image with `--build` first); it passed
+  on 2026-12-31 with everything above on `main`. `omr-editor` is deleted (tip was
   `ab15409`). Known gap: after Save draft, renumbered bars can shift the
   low-confidence jumps on a later visit. The LSTM lyric re-read is in
   (46a8a30, `LYRIC_REREAD`, default on; image rebuilt); once deployed,
   compare `X-Omr-Seconds` with it on and off on Cloud Run. Next for
-  Claude: rerun the e2e, then the Google Cloud steps above.
+  Claude: the Google Cloud steps above (waiting on the owner's project).
 - Lyric OCR numbers come from `Backend/local_scripts/compare_lyric_ocr.py`
   (gitignored) against the local worker (Lily Monroe pages:
   `lily=1:1-13,2:14-26,3:27-39,4:40-52`). Its numbers are raw worker
