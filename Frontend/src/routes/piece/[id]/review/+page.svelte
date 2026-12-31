@@ -46,6 +46,15 @@
 	import { lh } from '$lib/i18n';
 	import { groupTabHref } from '$lib/cleanUrls';
 	import { parseCleanupReport, type CleanupSummary, type LowConfidenceSystem } from '$lib/omr/cleanupReport';
+	import {
+		anchorSystem,
+		measureLabels,
+		spanNow,
+		startTrail,
+		trailDelete,
+		trailInsert,
+		type BarTrail
+	} from '$lib/omr/barTrail';
 	import type { PageData, ActionData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -285,6 +294,13 @@
 			editable = null;
 			editableSource = null;
 			history.reset();
+			trailAt.clear();
+			// A save reloads the edited score itself: the report's bars stay
+			// anchored where they were. Anything else anchors them afresh.
+			if (!keepSelection) {
+				trailBase = source;
+				barTrail = null;
+			}
 			syncHistory();
 			notice = null;
 			if (!keepSelection) selectedIndex = null;
@@ -491,6 +507,7 @@
 			return false;
 		}
 		history.record(before);
+		rememberTrail(before);
 		commit(after);
 		return true;
 	}
@@ -537,6 +554,8 @@
 	 * after a note whose length changed, so the selection usually holds. */
 	function restore(snapshot: string | undefined): void {
 		if (snapshot === undefined) return;
+		rememberTrail(workingXml);
+		barTrail = trailAt.get(snapshot) ?? null;
 		editable = new EditableScore(snapshot);
 		if (selectedIndex !== null && !editable.get(selectedIndex)) selectedIndex = null;
 		if (barSelection) barSelection = clampBarSelection(barSelection, editable.measureCount());
@@ -763,10 +782,12 @@
 	function editBars(
 		apply: (score: EditableScore) => boolean,
 		refused: string,
-		select: () => [number, number]
+		select: () => [number, number],
+		follow: (trail: BarTrail) => BarTrail
 	): void {
 		if (!editable) return;
 		const before = workingXml;
+		const count = editable.measureCount();
 		const result = apply(editable);
 		const after = editable.serialize();
 		if (!result || after === before) {
@@ -774,6 +795,8 @@
 			return;
 		}
 		history.record(before);
+		rememberTrail(before);
+		barTrail = follow(barTrail ?? startTrail(count));
 		commit(after);
 		const [start, end] = select();
 		barSelection = barSelectionFor(start, end, editable.measureCount());
@@ -788,7 +811,8 @@
 		editBars(
 			(score) => score.insertMeasures(first - 1, count),
 			m.review_editor_insert_refused(),
-			() => [first, first + count - 1]
+			() => [first, first + count - 1],
+			(trail) => trailInsert(trail, first, count)
 		);
 	}
 
@@ -798,7 +822,8 @@
 		editBars(
 			(score) => score.deleteMeasures(span.start, span.end),
 			m.review_editor_bars_refused(),
-			() => [span.start, span.start]
+			() => [span.start, span.start],
+			(trail) => trailDelete(trail, span.start, span.end)
 		);
 	}
 
@@ -877,11 +902,35 @@
 	// A draft from "Generate score from PDF" lists the systems part linking
 	// placed with low confidence (the job's cleanup report). Tapping one
 	// opens the editor in Bars mode on that system's bars, which scrolls the
-	// score to them and turns the PDF to their page. The report numbers bars
-	// as the scan was read, so after bar inserts or deletes it can be off by
-	// the bars added or removed before it.
+	// score to them and turns the PDF to their page. The report names bars
+	// by the labels of the score as loaded (`trailBase`), so each system is
+	// anchored to those bars once and `barTrail` follows them through bar
+	// inserts and deletes (undo and redo included, `trailAt`): a tap lands
+	// on the same bars after the edits, and a system whose bars were all
+	// deleted can't be tapped. A save keeps the anchors; a reload in a later
+	// visit anchors on the saved score's labels.
 
 	let omrReport = $state<CleanupSummary | null>(null);
+	let trailBase = $state(untrack(() => data.xml));
+	let barTrail = $state.raw<BarTrail | null>(null);
+	// The trail at each snapshot the history may hand back. Note edits keep
+	// it, bar edits move it; capped like the history itself.
+	const trailAt = new Map<string, BarTrail | null>();
+	const TRAIL_SNAPSHOTS = 200;
+
+	function rememberTrail(xml: string): void {
+		trailAt.delete(xml);
+		trailAt.set(xml, barTrail);
+		if (trailAt.size > TRAIL_SNAPSHOTS) trailAt.delete(trailAt.keys().next().value as string);
+	}
+
+	let omrAnchors = $derived.by(() => {
+		const report = omrReport;
+		if (!report) return [];
+		const labels = measureLabels(trailBase);
+		return report.systems.map((s) => anchorSystem(labels, s.firstLabel, s.lastLabel));
+	});
+	let omrSpans = $derived(omrAnchors.map((loaded) => (loaded ? spanNow(barTrail, loaded) : null)));
 
 	$effect(() => {
 		const jobId = data.omrJobId;
@@ -894,8 +943,8 @@
 				if (!stale) omrReport = parseCleanupReport(body);
 			})
 			.catch(() => {
-				// No report (another admin's job, an old job): the list just
-				// stays away, the draft is reviewable as is.
+				// No report (an old job): the list just stays away, the draft
+				// is reviewable as is.
 			});
 		return () => {
 			stale = true;
@@ -908,8 +957,9 @@
 			: m.review_omr_system({ system: s.system, first: s.firstLabel, last: s.lastLabel });
 	}
 
-	function showSystem(s: LowConfidenceSystem): void {
-		if (s.firstBar === null) return;
+	function showSystem(at: number): void {
+		const bars = omrSpans[at];
+		if (!bars) return;
 		if (!editing) {
 			if (!buildEditable()) return;
 			editing = true;
@@ -918,7 +968,7 @@
 		setEditMode('bars');
 		const score = editable;
 		if (!score) return;
-		barSelection = barSelectionFor(barIndex(s.firstBar), barIndex(s.lastBar ?? s.firstBar), score.measureCount());
+		barSelection = barSelectionFor(bars.start, bars.end, score.measureCount());
 	}
 
 	/** Desktop shortcuts, only in edit mode and never while typing in a
@@ -1090,9 +1140,15 @@
 						<p class="omr-check-title">{m.review_omr_check_title()}</p>
 						<p class="hint">{m.review_omr_check_hint()}</p>
 						<ul class="omr-systems">
-							{#each omrReport.systems as s (s.system)}
+							{#each omrReport.systems as s, i (s.system)}
 								<li>
-									<button type="button" class="btn btn-outline btn-compact" onclick={() => showSystem(s)} disabled={s.firstBar === null || editorUnavailable}>
+									<button
+										type="button"
+										class="btn btn-outline btn-compact"
+										onclick={() => showSystem(i)}
+										disabled={!omrSpans[i] || editorUnavailable}
+										title={omrAnchors[i] && !omrSpans[i] ? m.review_omr_system_deleted() : undefined}
+									>
 										{systemLabel(s)}
 									</button>
 								</li>

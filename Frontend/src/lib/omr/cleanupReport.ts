@@ -4,16 +4,14 @@
  * low confidence, in score order. Pure, so it unit-tests on plain JSON. */
 
 /** One system `link_parts` could have mapped onto the voices another way
- * at almost the same cost (`LinkReport.uncertain`). `firstBar` / `lastBar`
- * are the printed bar numbers when the labels are numeric, else null (the
- * list still shows the label, it just can't jump). */
+ * at almost the same cost (`LinkReport.uncertain`). The labels are the
+ * measure numbers the score had when the job wrote it; Review & edit finds
+ * the bars by them (`$lib/omr/barTrail.ts`). */
 export interface LowConfidenceSystem {
 	/** 1-based, as the report numbers it. */
 	system: number;
 	firstLabel: string;
 	lastLabel: string;
-	firstBar: number | null;
-	lastBar: number | null;
 	staves: number;
 	lanes: number;
 }
@@ -22,12 +20,6 @@ export interface CleanupSummary {
 	ok: boolean;
 	error: string | null;
 	systems: LowConfidenceSystem[];
-}
-
-/** A measure label's leading bar number ("12", "12a"), or null ("X1"). */
-export function barFromLabel(label: string): number | null {
-	const match = /^\s*(\d+)/.exec(label);
-	return match ? Number(match[1]) : null;
 }
 
 function asCount(value: unknown): number {
@@ -55,14 +47,10 @@ export function parseCleanupReport(raw: unknown): CleanupSummary | null {
 		const firstLabel = asLabel(r.first_measure);
 		const lastLabel = asLabel(r.last_measure) || firstLabel;
 		if (system < 1 || !firstLabel) continue;
-		const firstBar = barFromLabel(firstLabel);
-		const lastBar = barFromLabel(lastLabel);
 		systems.push({
 			system,
 			firstLabel,
 			lastLabel,
-			firstBar,
-			lastBar: firstBar !== null && lastBar !== null && lastBar >= firstBar ? lastBar : firstBar,
 			staves: asCount(r.staves),
 			lanes: asCount(r.lanes)
 		});

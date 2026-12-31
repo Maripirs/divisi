@@ -6,7 +6,8 @@ import { makePdf, startFakeOmrWorker, type FakeOmrWorker } from './fakeOmrWorker
 // linking and clef snap, draft import. As an admin: "New piece from PDF" on
 // the Tracks tab, "Reading page N of M" on the card, the header alert, Review
 // & edit on the draft with the PDF beside it and the low-confidence systems
-// (a tap selects that system's bars), Discard back to the Tracks tab, then
+// (a tap selects that system's bars and turns the PDF to its page, still
+// after bar inserts, undo and deletes), Discard back to the Tracks tab, then
 // "Generate score from PDF" in the edit panel. And a failed job: its error,
 // the alert, Try again.
 //
@@ -134,6 +135,19 @@ async function waitSettled(page: Page): Promise<void> {
 	});
 }
 
+/** The 1-based PDF page at the top of the scan pane: the last page whose
+ * top has scrolled up to the pane's (`scrollToPage` leaves it 8 px below). */
+const pdfPageAtTop = (page: Page) =>
+	page.locator('.pdf-container').evaluate((el) => {
+		const top = el.getBoundingClientRect().top + 16;
+		const canvases = Array.from(el.querySelectorAll('.pdf-page canvas'));
+		let at = 1;
+		canvases.forEach((canvas, i) => {
+			if (canvas.getBoundingClientRect().top <= top) at = i + 1;
+		});
+		return at;
+	});
+
 const probeCall = <T>(page: Page, fn: string) =>
 	page.evaluate((name) => {
 		const probe = (window as unknown as { __divisiReviewProbe: Record<string, () => unknown> }).__divisiReviewProbe;
@@ -210,17 +224,46 @@ test.describe('OMR: PDF to score draft', () => {
 		await expect(page.locator('.pdf-container canvas').first()).toBeVisible({ timeout: 30_000 });
 
 		// Each page's lone unlabelled staff is listed first; a tap opens the
-		// editor in Bars mode on its bar.
+		// editor in Bars mode on its bar and turns the scan to its page (each
+		// fake page is three bars, the lone staff the third).
 		await expect(page.getByText('Check these systems first')).toBeVisible();
 		const systems = page.locator('.omr-systems button');
+		const bars = () => probeCall<{ start: number; end: number } | null>(page, 'bars');
 		await expect(systems).toHaveText(['System 2: bar 3', 'System 4: bar 6', 'System 6: bar 9']);
 		await systems.nth(1).click();
-		await expect.poll(() => probeCall<{ start: number; end: number } | null>(page, 'bars')).toEqual({ start: 5, end: 5 });
+		await expect.poll(bars).toEqual({ start: 5, end: 5 });
+		await expect.poll(() => pdfPageAtTop(page)).toBe(2);
+		await systems.nth(2).click();
+		await expect.poll(bars).toEqual({ start: 8, end: 8 });
+		await expect.poll(() => pdfPageAtTop(page)).toBe(3);
+		await systems.nth(0).click();
+		await expect.poll(bars).toEqual({ start: 2, end: 2 });
+		await expect.poll(() => pdfPageAtTop(page)).toBe(1);
 		// Part linking merged the three exported parts into Soprano and Alto,
 		// and every page's bars are in.
 		expect(await probeCall<number>(page, 'measureCount')).toBe(3 * PAGES);
 		const staves = await probeCall<{ name: string }[]>(page, 'staves');
 		expect(staves.map((s) => s.name)).toEqual(['Soprano', 'Alto']);
+
+		// The list follows bar edits: a bar inserted before system 2 moves
+		// every system on by one, undo moves them back, and a system whose
+		// bars are deleted can't be tapped any more.
+		await page.getByRole('button', { name: 'Insert before', exact: true }).click();
+		await expect.poll(() => probeCall<number>(page, 'measureCount')).toBe(3 * PAGES + 1);
+		await systems.nth(1).click();
+		await expect.poll(bars).toEqual({ start: 6, end: 6 });
+		await expect.poll(() => pdfPageAtTop(page)).toBe(2);
+		await systems.nth(0).click();
+		await expect.poll(bars).toEqual({ start: 3, end: 3 });
+		await page.getByRole('button', { name: 'Undo (Ctrl+Z)' }).click();
+		await expect.poll(() => probeCall<number>(page, 'measureCount')).toBe(3 * PAGES);
+		await systems.nth(2).click();
+		await expect.poll(bars).toEqual({ start: 8, end: 8 });
+		await page.locator('.delete-bars').click();
+		await expect.poll(() => probeCall<number>(page, 'measureCount')).toBe(3 * PAGES - 1);
+		await expect(systems.nth(2)).toBeDisabled();
+		await expect(systems.nth(1)).toBeEnabled();
+		await waitSettled(page);
 
 		// Discard returns to the Tracks tab, where nothing waits any more.
 		await page.getByRole('button', { name: 'Discard draft' }).click();

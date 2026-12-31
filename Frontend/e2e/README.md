@@ -52,7 +52,8 @@ notation-engine engraving, and a real Backend round-trip.
   real Backend job runs (paged run, part linking and clef snap, draft
   import). "New piece from PDF", "Reading page N of M" on the card, the
   header alert, Review & edit on the draft (PDF beside it, the
-  low-confidence systems, a tap selects that system's bars), Discard back
+  low-confidence systems, a tap selects that system's bars and turns the
+  PDF to its page, also after a bar insert, undo and delete), Discard back
   to the Tracks tab, "Generate score from PDF" from the edit panel; then a
   failed job's error, alert and Try again. `fakeOmrWorker.ts` is the fake:
   the spec starts it on `E2E_OMR_WORKER_PORT` and answers each page with a
