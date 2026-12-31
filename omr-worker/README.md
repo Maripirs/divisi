@@ -18,6 +18,15 @@ runs it as its own one-page book, like `Backend/app/omr/paged.py`, so the
 backend can transcribe a long book page by page and one bad page cannot
 sink the rest.
 
+Audiveris renders PDF pages at 300 dpi and refuses any image over 20
+megapixels ("Too large image", a 422 here). So before it runs, the worker
+scales down every PDF page that would render over 18 MP (pypdf scales the
+page itself, so it stays a PDF and Audiveris still renders it; checked: the
+Lacrymosa demo's 2976x4209 pt pages render 12400x17537 and are refused,
+scaled they render 3567x5045 and run) and downscales an image over 18 MP
+with Pillow, keeping the aspect ratio. Input under the cap goes to
+Audiveris byte for byte.
+
 ## API
 
 All `POST` requests need the header `X-Worker-Token: <WORKER_TOKEN>`.
@@ -34,6 +43,9 @@ instead `application/zip` holding one `.mxl` per movement.
 `X-Omr-Movements` gives the count and `X-Omr-Seconds` the run time.
 `X-Omr-Lyric-Fixes` is how many lyric items the LSTM re-read corrected
 (absent when it did not run).
+`X-Omr-Downscaled` is the factor the input was scaled by to fit under 20
+MP, e.g. `0.287` (the smallest one, if several PDF pages were scaled;
+absent when nothing was).
 
 Errors are JSON, `{"error": "...", "log_tail": "..."}`, where `log_tail` is
 the end of the Audiveris log when Audiveris ran:
@@ -174,7 +186,8 @@ change. `PROJECT` and `REGION` are placeholders.
 ```bash
 PROJECT=divisi-omr
 REGION=us-central1
-IMAGE=$REGION-docker.pkg.dev/$PROJECT/omr/divisi-omr-worker:5.11.0
+# Audiveris is 5.11.0; the tag's last digit counts worker rebuilds on it.
+IMAGE=$REGION-docker.pkg.dev/$PROJECT/omr/divisi-omr-worker:5.11.1
 
 gcloud config set project $PROJECT
 gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com

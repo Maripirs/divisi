@@ -5,7 +5,8 @@ with one request per instance. The Audiveris invocation matches the
 Divisi backend's `Backend/app/omr/audiveris.py` (batch export, raised
 per-step timeout); the optional `page` parameter matches
 `Backend/app/omr/paged.py`, which runs each page as its own one-page book
-so one bad page cannot sink the rest.
+so one bad page cannot sink the rest. A page Audiveris would see as over
+its 20 MP limit (PDF pages render at 300 dpi) is scaled down first.
 
 Endpoints:
   GET  /healthz                      -> 200 "ok"
@@ -39,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import io
+import math
 import os
 import re
 import shutil
@@ -76,6 +78,11 @@ MAX_TEXT_FONT_INTERLINES = 8
 # Wall clock cap for the one Tesseract run that re-reads a book's lyric lines.
 REREAD_TIMEOUT_SECONDS = 300
 _SHEET_XML = re.compile(r"^(sheet#\d+)/sheet#\d+\.xml$")
+# Audiveris renders PDF pages at 300 dpi and refuses any image over 20 MP
+# ("Too large image"). Bigger input is scaled down to MAX_PIXELS first,
+# under the limit with room for rounding.
+PDF_RENDER_DPI = 300
+MAX_PIXELS = 18_000_000
 
 
 class ConfigError(RuntimeError):
@@ -156,6 +163,84 @@ def extract_page(source: Path, page: int, dest: Path) -> Path:
     with open(dest, "wb") as fh:
         writer.write(fh)
     return dest
+
+
+def _scale_factor(width: float, height: float) -> float | None:
+    """The factor that brings a width x height pixel image under
+    MAX_PIXELS, or None when it is already small enough. Rounded down to
+    three places, so the result stays under the cap after the PDF's own
+    rounding and matches the X-Omr-Downscaled header exactly."""
+    pixels = width * height
+    if pixels <= MAX_PIXELS:
+        return None
+    return max(0.001, math.floor(math.sqrt(MAX_PIXELS / pixels) * 1000) / 1000)
+
+
+def fit_pdf(source: Path, dest: Path) -> tuple[Path, float | None]:
+    """Scale every page of PDF `source` that Audiveris would render over
+    MAX_PIXELS (at PDF_RENDER_DPI) down so it fits, writing the result to
+    `dest`. Returns the path Audiveris should get (`source` itself, byte for
+    byte, when no page needs it or the PDF cannot be read) and the smallest
+    factor applied. Scaling the page keeps it a PDF, so Audiveris still
+    renders it itself: measured, a 2976x4209 pt page renders 12400x17537
+    and is refused; scaled to 18 MP it renders 3567x5045 and runs."""
+    from pypdf import PdfReader, PdfWriter
+
+    try:
+        reader = PdfReader(source)
+        # Audiveris (PDFBox) renders the crop box; a /Rotate only swaps its
+        # sides, so the pixel count is the same either way.
+        factors = [
+            _scale_factor(
+                float(p.cropbox.width) * p.user_unit * PDF_RENDER_DPI / 72,
+                float(p.cropbox.height) * p.user_unit * PDF_RENDER_DPI / 72,
+            )
+            for p in reader.pages
+        ]
+    except Exception:  # noqa: BLE001 - leave it to Audiveris to report
+        return source, None
+    if not any(factors):
+        return source, None
+    writer = PdfWriter(clone_from=reader)
+    for page, factor in zip(writer.pages, factors):
+        if factor:
+            page.scale_by(factor)
+    with open(dest, "wb") as fh:
+        writer.write(fh)
+    return dest, min(f for f in factors if f)
+
+
+def fit_image(source: Path, dest_stem: Path) -> tuple[Path, float | None]:
+    """Downscale image `source` (every frame of a multi-page TIFF) when it is
+    over MAX_PIXELS, keeping the aspect ratio. Returns the path Audiveris
+    should get (`source` itself, untouched, when it already fits or Pillow
+    cannot read it) and the factor applied."""
+    from PIL import Image, ImageSequence
+
+    try:
+        with Image.open(source) as img:
+            factor = _scale_factor(*img.size)
+            if factor is None:
+                return source, None
+            frames = []
+            for frame in ImageSequence.Iterator(img):
+                # Bilevel and palette images resize nearest-neighbour only,
+                # and PNG cannot hold CMYK: go to gray or RGB first.
+                if frame.mode not in ("L", "RGB"):
+                    frame = frame.convert("L" if frame.mode in ("1", "I;16", "I") else "RGB")
+                size = (max(1, int(frame.width * factor)), max(1, int(frame.height * factor)))
+                frames.append(frame.resize(size, Image.Resampling.LANCZOS))
+    except Image.DecompressionBombError as exc:
+        raise JobError(400, f"image too large to read: {exc}") from exc
+    except OSError:  # not an image Pillow knows; leave it to Audiveris
+        return source, None
+    if len(frames) > 1:
+        dest = dest_stem.with_suffix(".tif")
+        frames[0].save(dest, save_all=True, append_images=frames[1:])
+    else:
+        dest = dest_stem.with_suffix(".png")
+        frames[0].save(dest)
+    return dest, factor
 
 
 def _audiveris_cmd(settings: Settings, languages: str, out_dir: Path, mode: list[str], target: str) -> list[str]:
@@ -419,6 +504,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         elif page != 1:
                             return _error(400, "an image upload only has page 1")
 
+                    if suffix == ".pdf":
+                        source, downscaled = await asyncio.to_thread(fit_pdf, source, work / "fitted.pdf")
+                    else:
+                        source, downscaled = await asyncio.to_thread(fit_image, source, work / "fitted")
+                    if downscaled is not None:
+                        print(f"omr-worker: scaled the input by {downscaled:.3f} to fit Audiveris's 20 MP limit", flush=True)
+
                     exported, fixes = await run_audiveris(settings, source, work / "out", languages)
                 except JobError as exc:
                     return _error(exc.status, exc.message, exc.log_tail)
@@ -427,6 +519,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 headers = {"X-Omr-Seconds": elapsed, "X-Omr-Movements": str(len(exported))}
                 if fixes is not None:
                     headers["X-Omr-Lyric-Fixes"] = str(fixes)
+                if downscaled is not None:
+                    headers["X-Omr-Downscaled"] = f"{downscaled:.3f}"
                 if len(exported) == 1:
                     return Response(
                         exported[0].read_bytes(),

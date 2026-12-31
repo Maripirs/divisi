@@ -28,15 +28,15 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 - Google Cloud is set up (2026-12-31), in the shared project
   `divisi-506916` (it also holds the carpool Maps key; owner's choice).
   Worker live at https://divisi-omr-worker-508995633108.us-central1.run.app
-  (image `omr/divisi-omr-worker:5.11.0`, secret `omr-worker-token`); smoke
+  (image `omr/divisi-omr-worker:5.11.1`, secret `omr-worker-token`); smoke
   page 200 in 43 s. Billing cutoff `billing-cutoff` is armed (DRY_RUN=0;
   never publish a test message now); its $5 budget "divisi-omr cutoff" is
   filtered to the worker's services so Maps spend can't trip it, but a
   trip still stops Maps too. gcloud is the Homebrew cask (the old
-  `~/Documents` SDK was iCloud-offloaded and hung). Known risk: Audiveris
-  refuses pages over 20 MP at 300 dpi (422); the Lacrymosa demo PDF's
-  pages are 4x A4, so oversized uploads will fail until the worker
-  downscales.
+  `~/Documents` SDK was iCloud-offloaded and hung). Audiveris's 20 MP page
+  limit (it rendered the Lacrymosa demo's 4x A4 pages at 300 dpi and
+  answered 422) is handled: the worker scales oversized PDF pages and
+  images under 18 MP first (`X-Omr-Downscaled`, image `:5.11.1`).
 - OMR cost guard: `app/omr/quota.py`, ledger rows written in
   `app/omr/worker.py` per request the worker actually received; applies
   only with `OMR_WORKER_URL` set; `OMR_MONTHLY_PAGE_LIMIT=0` pauses score

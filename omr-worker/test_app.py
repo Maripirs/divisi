@@ -307,3 +307,92 @@ def test_reread_skipped_without_tesseract(client_for, tmp_path):
     assert r.status_code == 200
     assert "x-omr-lyric-fixes" not in r.headers
     assert (tmp_path / "args.txt").read_text().startswith("-batch -export ")
+
+
+# ---- Oversized input: Audiveris refuses images over 20 MP, so the worker
+# scales anything over MAX_PIXELS down first. ----
+
+SEEN_BODY = 'cp "$SRC" "{seen}"\n' + OK_BODY
+
+
+def rendered_pixels(page) -> float:
+    """What Audiveris renders a PDF page to at 300 dpi, in pixels."""
+    return float(page.cropbox.width) * float(page.cropbox.height) * (300 / 72) ** 2
+
+
+def test_oversized_pdf_page_is_scaled_under_the_cap(client_for, tmp_path):
+    w = PdfWriter()
+    w.add_blank_page(width=2976, height=4209)  # the Lacrymosa demo's page size
+    w.add_blank_page(width=595, height=842)  # A4, already fits
+    buf = io.BytesIO()
+    w.write(buf)
+    r = post(client_for(SEEN_BODY.format(seen=tmp_path / "seen.pdf")), data=buf.getvalue())
+    assert r.status_code == 200, r.text
+    assert r.content == b"MXLDATA:fitted.pdf"
+    factor = float(r.headers["x-omr-downscaled"])
+    assert 0.28 < factor < 0.29
+    big, a4 = PdfReader(tmp_path / "seen.pdf").pages
+    assert 17_000_000 < rendered_pixels(big) <= worker.MAX_PIXELS
+    assert float(big.cropbox.width) / float(big.cropbox.height) == pytest.approx(2976 / 4209)
+    assert (float(a4.mediabox.width), float(a4.mediabox.height)) == (595, 842)
+
+
+def test_normal_pdf_is_sent_untouched(client_for, tmp_path):
+    data = pdf_bytes(2)
+    r = post(client_for(SEEN_BODY.format(seen=tmp_path / "seen.pdf")), data=data)
+    assert r.status_code == 200, r.text
+    assert r.content == b"MXLDATA:input.pdf"
+    assert "x-omr-downscaled" not in r.headers
+    assert (tmp_path / "seen.pdf").read_bytes() == data
+
+
+def test_page_param_scales_an_oversized_page(client_for, tmp_path):
+    w = PdfWriter()
+    w.add_blank_page(width=595, height=842)
+    w.add_blank_page(width=4209, height=2976)  # landscape, rotated too
+    w.pages[1].rotate(90)
+    buf = io.BytesIO()
+    w.write(buf)
+    c = client_for(SEEN_BODY.format(seen=tmp_path / "seen.pdf"))
+    r = post(c, data=buf.getvalue(), params={"page": 2})
+    assert r.status_code == 200, r.text
+    assert r.content == b"MXLDATA:fitted.pdf"
+    assert "x-omr-downscaled" in r.headers
+    (page,) = PdfReader(tmp_path / "seen.pdf").pages
+    assert page.rotation == 90
+    assert rendered_pixels(page) <= worker.MAX_PIXELS
+    # Page 1 fits: it goes through as extracted, with no header.
+    r = post(c, data=buf.getvalue(), params={"page": 1})
+    assert r.content == b"MXLDATA:page.pdf"
+    assert "x-omr-downscaled" not in r.headers
+
+
+def test_oversized_image_is_downscaled(client_for, tmp_path):
+    from PIL import Image
+
+    png = io.BytesIO()
+    Image.new("L", (5000, 7000), 255).save(png, format="PNG")  # 35 MP
+    r = post(
+        client_for(SEEN_BODY.format(seen=tmp_path / "seen.png"), max_upload_bytes=10 * 1024 * 1024),
+        data=png.getvalue(),
+        name="scan.png",
+    )
+    assert r.status_code == 200, r.text
+    assert r.content == b"MXLDATA:fitted.png"
+    assert float(r.headers["x-omr-downscaled"]) == pytest.approx(0.717, abs=0.001)
+    with Image.open(tmp_path / "seen.png") as seen:
+        assert seen.width * seen.height <= worker.MAX_PIXELS
+        assert seen.width / seen.height == pytest.approx(5000 / 7000, abs=0.001)
+        assert seen.mode == "L"
+
+
+def test_small_image_is_sent_untouched(client_for, tmp_path):
+    from PIL import Image
+
+    png = io.BytesIO()
+    Image.new("1", (2480, 3508), 1).save(png, format="PNG")
+    r = post(client_for(SEEN_BODY.format(seen=tmp_path / "seen.png")), data=png.getvalue(), name="scan.png")
+    assert r.status_code == 200, r.text
+    assert r.content == b"MXLDATA:input.png"
+    assert "x-omr-downscaled" not in r.headers
+    assert (tmp_path / "seen.png").read_bytes() == png.getvalue()
