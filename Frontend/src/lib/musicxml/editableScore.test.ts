@@ -869,6 +869,45 @@ describe('EditableScore bar tools: deleteMeasures and the opening attributes', (
 		expect(numbers(score)).toEqual(['0', '1', '2', '3']);
 	});
 
+	/** Four 2/4 bars, bar 2 split at a repeat: its second half is an
+	 * uncounted "2a", and an "X1" (MuseScore's label for a bar excluded
+	 * from the count) sits after bar 3. */
+	const SPLIT = `<?xml version="1.0"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>M</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>1</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
+      <note><rest/><duration>2</duration></note>
+    </measure>
+    <measure number="2">
+      <note><rest/><duration>1</duration></note>
+      <barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline>
+    </measure>
+    <measure number="2a" implicit="yes">
+      <note><rest/><duration>1</duration></note>
+    </measure>
+    <measure number="3"><note><rest/><duration>2</duration></note></measure>
+    <measure number="X1" implicit="yes"><note><rest/><duration>2</duration></note></measure>
+    <measure number="4"><note><rest/><duration>2</duration></note></measure>
+  </part>
+</score-partwise>`;
+
+	it('mid-piece implicit bars are not counted and follow the bar they continue', () => {
+		const score = new EditableScore(SPLIT);
+		expect(score.insertMeasures(0, 1)).toBe(true);
+		expect(numbers(score)).toEqual(['1', '2', '3', '3a', '4', 'X1', '5']);
+		expect(measures(roundTrip(score))[3].getAttribute('implicit')).toBe('yes');
+		expect(score.deleteMeasures(0, 1)).toBe(true);
+		expect(numbers(score)).toEqual(['1', '1a', '2', 'X1', '3']);
+	});
+
+	it('an implicit bar sharing a plain number keeps sharing it', () => {
+		const score = new EditableScore(SPLIT.replace('number="2a"', 'number="2"'));
+		expect(score.deleteMeasure(0)).toBe(true);
+		expect(numbers(score)).toEqual(['1', '1', '2', 'X1', '3']);
+	});
+
 	it('inserting before a pickup makes it an ordinary bar, numbered from 1', () => {
 		const score = new EditableScore(PICKUP);
 		expect(score.insertMeasures(-1, 2)).toBe(true);

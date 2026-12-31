@@ -1605,21 +1605,35 @@ export class EditableScore {
 	/** Re-sequence `<measure number>` in each part after a structural edit,
 	 * counting up from `starts` (the part's first full bar's number before
 	 * the edit, `countStarts`): 1..N for most scores, 37.. for an excerpt
-	 * that opens at bar 37. A pickup (a first bar marked `implicit="yes"`)
-	 * keeps its label and is not counted, so the printed numbers the page
-	 * shows and the user types (`printedMeasureNumber`) keep counting from
-	 * the first full bar. Numbers are per-part, but a B16-merged score
+	 * that opens at bar 37. Bars marked `implicit="yes"` are not counted:
+	 * a pickup keeps its label, and one mid-piece takes the number of the
+	 * bar it continues (its own suffix kept), so the printed numbers the
+	 * page shows and the user types (`printedMeasureNumber`) keep counting
+	 * full bars. Numbers are per-part, but a B16-merged score
 	 * shares the count across parts so they line up. */
 	private renumberMeasures(starts: Map<Element, number>): void {
 		for (const part of Array.from(this.doc.querySelectorAll('score-partwise > part'))) {
 			const measures = Array.from(part.querySelectorAll(':scope > measure'));
 			let n = starts.get(part) ?? 1;
-			measures.forEach((measure, i) => {
-				// A pickup keeps its own label (0, or the bar before an excerpt's first).
-				if (i === 0 && measure.getAttribute('implicit') === 'yes') return;
+			let previous: number | null = null;
+			for (const measure of measures) {
+				if (measure.getAttribute('implicit') === 'yes') {
+					// A pickup (no counted bar before it) keeps its own label: 0,
+					// or the bar before an excerpt's first.
+					if (previous === null) continue;
+					// A mid-piece uncounted bar (the second half of a bar split at
+					// a repeat or a system break) shares the number of the bar it
+					// continues: "12a" after bar 12 follows it to "13a". A label
+					// with no leading number ("X1", MuseScore's) stays as it is.
+					const label = (measure.getAttribute('number') ?? '').trim();
+					const digits = /^\d+/.exec(label);
+					if (digits) measure.setAttribute('number', String(previous) + label.slice(digits[0].length));
+					continue;
+				}
 				measure.setAttribute('number', String(n));
+				previous = n;
 				n++;
-			});
+			}
 		}
 	}
 
