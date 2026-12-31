@@ -87,6 +87,7 @@ from app.api.schemas.omr import (
     OmrJobListItemOut,
     OmrJobOut,
     OmrPageRerunOut,
+    OmrQuotaCheckOut,
 )
 from app.api.schemas.piece_markup import MarkupMarkCreate, MarkupMarkOut, MarkupMarkUpdate
 from app.api.schemas.piece_rehearsal_notes import (
@@ -213,6 +214,7 @@ __all__ = [
     "OmrJobListItemOut",
     "OmrJobOut",
     "OmrPageRerunOut",
+    "OmrQuotaCheckOut",
     "ParticipantClaimOut",
     "ParticipantNameUpdate",
     "PieceDefaultTempoUpdate",

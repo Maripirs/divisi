@@ -1,7 +1,7 @@
 """The monthly OMR worker page cap (`app/omr/quota.py`): what the worker
 client writes to the `omr_worker_usage` ledger, how pages are counted from
 it (plus what jobs in flight reserve), and where it refuses (job creation,
-page rerun, and the runner's per-page check). Made-up
+the quota check, page rerun, and the runner's per-page check). Made-up
 rows, tiny generated PDFs and a mocked worker only."""
 
 import io
@@ -256,6 +256,36 @@ def test_page_count_of_a_non_pdf_is_one():
     assert quota.page_count_of(_pdf(4)) == 4
     assert quota.page_count_of(b"\x89PNG not a pdf") == 1
     assert quota.page_count_of(b"%PDF-1.4 truncated") == 1
+
+
+# --- quota check (before "New piece from PDF" creates the piece) -----------
+
+
+def _check(client, headers, pages):
+    return client.post(
+        "/omr/quota/check",
+        files={"file": ("book.pdf", io.BytesIO(_pdf(pages)), "application/pdf")},
+        headers=headers,
+    )
+
+
+def test_quota_check_counts_the_upload_and_saves_nothing(client, db_session, worker):
+    headers = _register_and_login(client, "quota-check@example.com")
+    _sent(db_session, 4)
+    response = _check(client, headers, 3)
+    assert response.status_code == 200
+    assert response.json() == {"pages": 3, "used": 4, "limit": 10, "remaining": 6}
+    assert db_session.query(OmrJob).count() == 0
+
+    refused = _check(client, headers, 7)
+    assert refused.status_code == 429
+    assert refused.json()["detail"] == LIMIT_MESSAGE
+
+
+def test_quota_check_without_the_worker_has_no_limit(client, worker, monkeypatch):
+    monkeypatch.setattr(worker, "omr_worker_url", None)
+    headers = _register_and_login(client, "quota-check-local@example.com")
+    assert _check(client, headers, 50).json() == {"pages": 50, "used": 0, "limit": None, "remaining": None}
 
 
 # --- page rerun ------------------------------------------------------------

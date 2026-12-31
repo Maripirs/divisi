@@ -76,6 +76,18 @@ class OmrPageRerunOut(BaseModel):
     page_musicxml_url: str | None = None
 
 
+class OmrQuotaCheckOut(BaseModel):
+    """`POST /omr/quota/check`: the upload fits this month's worker page
+    cap (`app/omr/quota.py`). `pages` is what it would send; `used` is
+    this month's sent pages plus those jobs in flight still hold; `limit`
+    and `remaining` are null when no cap applies (no worker)."""
+
+    pages: int
+    used: int
+    limit: int | None
+    remaining: int | None
+
+
 class OmrImportRequest(BaseModel):
     """B8 follow-up: turn a completed OMR job's cleaned MusicXML into a
     library entry. Exactly one of `piece_id` (add a version to an

@@ -17,9 +17,10 @@ in the ledger it leaves the reservation. A job that hasn't moved in
 `_IN_FLIGHT_WINDOW` is taken as stuck (a restart mid-run leaves it
 `running` forever) and stops reserving.
 
-Checked at job creation (the whole PDF's page count, known up front) and
-before a page rerun (one page), both refusing with HTTP 429 and
-`LIMIT_MESSAGE`. The job runner checks again before every page it
+Checked at job creation (the whole PDF's page count, known up front), by
+`POST /omr/quota/check` (the same, before "New piece from PDF" creates
+anything) and before a page rerun (one page), all refusing with HTTP 429
+and `LIMIT_MESSAGE`. The job runner checks again before every page it
 sends (`check_before_page`), against what has actually been sent, so jobs
 admitted at the same moment can't overshoot by more than a page or so
 each; a job stopped there fails with the same message.

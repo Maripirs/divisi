@@ -19,6 +19,7 @@ from app.api.schemas import (
     OmrJobListItemOut,
     OmrJobOut,
     OmrPageRerunOut,
+    OmrQuotaCheckOut,
 )
 from app.core.config import get_settings
 from app.db.models import DraftKind, OmrJob, OmrJobStatus, OwnerType, Piece, User, VersionSource
@@ -28,7 +29,14 @@ from app.omr.cleanup import clean_score, report_path
 from app.omr.paged import _PAGE_XML_NAME, _page_len, rerun_page
 from app.omr.audiveris import OmrRunAborted
 from app.omr.pipeline import OmrEngineUnavailable
-from app.omr.quota import OmrPageLimitReached, check_room_for, page_count_of, usage_context
+from app.omr.quota import (
+    OmrPageLimitReached,
+    cap_applies,
+    check_room_for,
+    page_count_of,
+    pages_used,
+    usage_context,
+)
 from app.services.pieces import (
     add_version,
     create_piece_with_version,
@@ -159,6 +167,24 @@ async def create_job(
 
     background_tasks.add_task(run_omr_job, job.id)
     return _job_out(job)
+
+
+@router.post("/quota/check", response_model=OmrQuotaCheckOut)
+async def check_quota(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> OmrQuotaCheckOut:
+    """Would `POST /omr/jobs` with this file fit this month's worker page
+    cap? Saves nothing. The same 429 as job creation when it wouldn't, so
+    "New piece from PDF" can refuse before it creates the piece."""
+    pages = page_count_of(await file.read())
+    _require_page_room(pages, db)
+    used = pages_used(db)
+    limit = get_settings().omr_monthly_page_limit if cap_applies() else None
+    return OmrQuotaCheckOut(
+        pages=pages, used=used, limit=limit, remaining=None if limit is None else max(limit - used, 0)
+    )
 
 
 @router.get("/jobs", response_model=list[OmrJobListItemOut])

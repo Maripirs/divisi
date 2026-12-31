@@ -92,7 +92,9 @@ pending or running job hasn't sent yet (its `pages_total` minus its own
 rows, so a page is never counted twice; a job idle for 3 hours stops
 reserving). `POST /omr/jobs` refuses a PDF whose pages would go over with
 a 429 ("Monthly score-reading limit reached. It resets on the 1st."), and
-so does a page rerun once the cap is reached; the runner checks again before every page, so jobs
+so do `POST /omr/quota/check` (the same test, nothing saved, which "New
+piece from PDF" calls before it creates the piece) and a page rerun once
+the cap is reached; the runner checks again before every page, so jobs
 admitted together stop at the cap and fail with the same message. A local
 `audiveris` is neither recorded nor capped. See `app/omr/quota.py`. The
 Google Cloud billing cutoff in `omr-worker/README.md` is the backstop if

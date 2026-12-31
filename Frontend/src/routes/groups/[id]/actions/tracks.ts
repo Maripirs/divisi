@@ -10,17 +10,17 @@ import { runAction } from './_shared';
 
 type Fetch = typeof fetch;
 
-/** `POST /omr/jobs` with the PDF and the piece it belongs to. The Backend
- * reads it in the background and saves the result as that piece's working
- * draft (`run_omr_job`); this returns as soon as the job is queued. Raw
- * `fetch` for the multipart body, same as `uploadTrack`. */
-async function startOmrJob(token: string | null, fetch: Fetch, pdf: Blob, pieceId: string): Promise<void> {
+/** POSTs the PDF (and the piece, if any) to an OMR route as multipart.
+ * Raw `fetch` for the multipart body, same as `uploadTrack`. A 429 from
+ * either OMR route is only ever the monthly page cap: they have no rate
+ * limiter. */
+async function postOmrPdf(token: string | null, fetch: Fetch, path: string, pdf: Blob, pieceId?: string): Promise<void> {
 	const body = new FormData();
 	body.set('file', pdf, 'score.pdf');
-	body.set('piece_id', pieceId);
+	if (pieceId) body.set('piece_id', pieceId);
 	let res: Response;
 	try {
-		res = await fetch(`${PUBLIC_API_BASE_URL}/omr/jobs`, {
+		res = await fetch(`${PUBLIC_API_BASE_URL}${path}`, {
 			method: 'POST',
 			headers: { Authorization: `Bearer ${token}` },
 			body
@@ -28,12 +28,18 @@ async function startOmrJob(token: string | null, fetch: Fetch, pdf: Blob, pieceI
 	} catch {
 		throw new BackendApiError(503, m.errors_could_not_reach_server());
 	}
-	// 429 here is only ever the monthly page cap: `/omr/jobs` has no rate limiter.
 	if (res.status === 429) throw new BackendApiError(429, m.groups_omr_monthly_limit());
 	if (!res.ok) {
 		const b = (await res.json().catch(() => ({}))) as { detail?: string };
 		throw new BackendApiError(res.status, b.detail ?? m.upload_failed({ status: res.status }));
 	}
+}
+
+/** `POST /omr/jobs` with the PDF and the piece it belongs to. The Backend
+ * reads it in the background and saves the result as that piece's working
+ * draft (`run_omr_job`); this returns as soon as the job is queued. */
+async function startOmrJob(token: string | null, fetch: Fetch, pdf: Blob, pieceId: string): Promise<void> {
+	await postOmrPdf(token, fetch, '/omr/jobs', pdf, pieceId);
 }
 
 export const trackActions = {
@@ -221,7 +227,9 @@ export const trackActions = {
 	// Admin-only, M1 step 1: "New piece from PDF" on the Tracks tab. Creates
 	// a PDF-only piece, publishes it like `uploadTrack` so it shows on the
 	// tab right away, then starts an OMR job on it. The job's draft carries
-	// the same PDF forward.
+	// the same PDF forward. Over the monthly page cap it creates nothing:
+	// `POST /omr/quota/check` counts the PDF's pages first, and a job still
+	// refused once the piece exists (another job got in between) deletes it.
 	newPieceFromPdf: async ({ request, locals, fetch, params }) => {
 		const form = await request.formData();
 		const title = String(form.get('title') ?? '').trim();
@@ -240,6 +248,8 @@ export const trackActions = {
 		uploadBody.set('pdf_file', pdfFile);
 
 		return runAction('newPieceFromPdf', async () => {
+			await postOmrPdf(locals.token, fetch, '/omr/quota/check', pdfFile);
+
 			let uploadRes: Response;
 			try {
 				uploadRes = await fetch(`${PUBLIC_API_BASE_URL}/library/pieces`, {
@@ -265,7 +275,16 @@ export const trackActions = {
 				{ method: 'POST' },
 				fetch
 			);
-			await startOmrJob(locals.token, fetch, pdfFile, uploaded.piece.id);
+			try {
+				await startOmrJob(locals.token, fetch, pdfFile, uploaded.piece.id);
+			} catch (err) {
+				if (err instanceof BackendApiError && err.status === 429) {
+					await backendFetch(locals.token, `/library/pieces/${uploaded.piece.id}`, { method: 'DELETE' }, fetch).catch(
+						() => undefined
+					);
+				}
+				throw err;
+			}
 		});
 	},
 
