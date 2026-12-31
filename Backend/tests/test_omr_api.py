@@ -368,6 +368,61 @@ def test_omr_draft_falls_back_to_midi_without_musicxml(client, monkeypatch, db_s
     assert entry["pending_draft_kind"] == "omr"
 
 
+def _group_with_admin_and_member(client, prefix):
+    """A group whose starting admin, second admin and plain member each get
+    headers back, for the shared-review tests below."""
+    first = _register_and_login(client, f"{prefix}-first@example.com")
+    second = _register_and_login(client, f"{prefix}-second@example.com")
+    member = _register_and_login(client, f"{prefix}-member@example.com")
+    group_id = client.post("/groups", json={"name": "Choir"}, headers=first).json()["id"]
+    for who in ("second", "member"):
+        client.post(f"/groups/{group_id}/members", json={"email": f"{prefix}-{who}@example.com"}, headers=first)
+    members = client.get(f"/groups/{group_id}/members", headers=first).json()
+    second_id = next(m["user_id"] for m in members if m["email"] == f"{prefix}-second@example.com")
+    promoted = client.put(f"/groups/{group_id}/members/{second_id}/role", json={"role": "admin"}, headers=first)
+    assert promoted.status_code == 200
+    return group_id, first, second, member
+
+
+def test_cleanup_report_is_readable_by_any_admin_of_the_pieces_group(client, monkeypatch):
+    group_id, first, second, member = _group_with_admin_and_member(client, "report")
+    outsider = _register_and_login(client, "report-outsider@example.com")
+    _fake_run_omr_score(monkeypatch, _TINY_SCORE)
+    upload = client.post(
+        "/library/pieces",
+        data={"title": "Shared Scan", "owner_type": "group", "group_id": group_id},
+        files={"pdf_file": ("score.pdf", io.BytesIO(b"%PDF-1.4 fake"), "application/pdf")},
+        headers=first,
+    )
+    assert upload.status_code == 201
+    piece_id = upload.json()["piece"]["id"]
+    job_id = _run_piece_job(client, first, piece_id)
+
+    # The second admin finds the job on the library entry, as Review & edit does.
+    assert _entry_for(client, second, piece_id)["latest_omr_job"]["id"] == job_id
+    report = client.get(f"/omr/jobs/{job_id}/cleanup-report", headers=second)
+    assert report.status_code == 200
+    assert report.json() == client.get(f"/omr/jobs/{job_id}/cleanup-report", headers=first).json()
+
+    for headers in (member, outsider):
+        assert client.get(f"/omr/jobs/{job_id}/cleanup-report", headers=headers).status_code == 404
+
+
+def test_cleanup_report_of_a_job_without_a_piece_stays_owner_only(client, monkeypatch):
+    owner = _register_and_login(client, "loose-owner@example.com")
+    other = _register_and_login(client, "loose-other@example.com")
+    _fake_run_omr_score(monkeypatch, _TINY_SCORE)
+    created = client.post(
+        "/omr/jobs",
+        files={"file": ("score.pdf", io.BytesIO(b"%PDF-1.4 fake"), "application/pdf")},
+        headers=owner,
+    )
+    job_id = created.json()["id"]
+
+    assert client.get(f"/omr/jobs/{job_id}/cleanup-report", headers=owner).status_code == 200
+    assert client.get(f"/omr/jobs/{job_id}/cleanup-report", headers=other).status_code == 404
+
+
 def test_create_job_rejects_piece_id_the_caller_cannot_edit(client, monkeypatch):
     owner = _register_and_login(client, "owner-gen@example.com")
     outsider = _register_and_login(client, "outsider-gen@example.com")

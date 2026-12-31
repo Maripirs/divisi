@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.api.routes.library._common import _require_review_authority
 from app.api.schemas import (
     OmrImportOut,
     OmrImportRequest,
@@ -84,6 +85,25 @@ def _get_own_job_or_404(job_id: str, current_user: User, db: Session) -> OmrJob:
     if job is None or job.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     return job
+
+
+def _get_reviewable_job_or_404(job_id: str, current_user: User, db: Session) -> OmrJob:
+    """The job's owner, or anyone who can review the job's piece (its owner,
+    or an admin of its group, `_require_review_authority`): a second admin
+    reviewing the OMR draft needs the same report the first one got. A job
+    without a piece stays owner only. Still 404 for everyone else."""
+    job = db.get(OmrJob, job_id)
+    if job is not None and job.user_id == current_user.id:
+        return job
+    piece = db.get(Piece, job.piece_id) if job is not None and job.piece_id is not None else None
+    if piece is not None:
+        try:
+            _require_review_authority(piece, current_user, db)
+        except HTTPException:
+            pass
+        else:
+            return job
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
 
 
 @router.post("/jobs", response_model=OmrJobOut, status_code=status.HTTP_201_CREATED)
@@ -309,8 +329,9 @@ def get_cleanup_report(
 ) -> dict:
     """What part linking and clef snapping changed on the job's final
     score, with the systems placed with low confidence listed first for
-    the Review step. 404 until the job has finished its cleanup."""
-    job = _get_own_job_or_404(job_id, current_user, db)
+    the Review step. 404 until the job has finished its cleanup. Readable
+    by any reviewer of the job's piece, not just whoever started it."""
+    job = _get_reviewable_job_or_404(job_id, current_user, db)
     path = report_path(_job_output_dir(job.id))
     if not path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job has no cleanup report")
