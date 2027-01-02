@@ -277,17 +277,18 @@ set-password link, never a temporary password.
 - [ ] Add and remove a group's admins by email; an unknown email creates the account and returns a 7-day single-use link to copy
 - [ ] An email that already has an account gets no link, and its password is untouched
 - [ ] Delete a group after typing its name; no rows or stored files are left behind, other groups and all accounts intact
-- [ ] `POST /groups` is superadmin only; `/groups/new` tells everyone else how to request a group
+- [ ] `POST /groups` is superadmin only; `/groups/new` shows everyone else a request form (group name, their name, email, optional note), no account needed, rate limited
+- [ ] `/admin` lists open requests with a count; approving one prefills the create-group form and ends with the set-password link, dismissing one removes it from the list
 - [ ] Migration checked from scratch on real Postgres
 
 **Tasks (Claude):**
 - [ ] Migration and `require_superadmin` dependency
 - [ ] Set-password link on `PasswordResetToken` with its own expiry; the raw token is never logged
 - [ ] Group deletion service covering every table that points at a group (`carpool_events.group_id` has no FK on prod, see Backlog) and stored files
-- [ ] Admin routes, `/admin` page, request-a-group message
+- [ ] `group_requests` table, public request route and form
+- [ ] Admin routes and `/admin` page (groups, admins, requests)
 
 **Tasks (Human):**
-- [ ] Decide where a group request goes (email address or form)
 - [ ] Confirm the owner account before the flag is set on prod
 
 ### M9 Page builder [ ]
