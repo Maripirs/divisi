@@ -7,6 +7,9 @@ export interface SessionUser {
 	id: string;
 	email: string;
 	name: string;
+	/** Display only (the Admin link): the Backend checks it again on every
+	 * `/admin` route. Missing on the cold-start stub below. */
+	is_superadmin?: boolean;
 }
 
 /** How long the session resolve gets to block the very first paint. A warm

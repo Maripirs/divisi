@@ -176,6 +176,9 @@
 		     place groups show up, so "Join a group" lives here too instead
 		     of pointing at a page that no longer exists. -->
 		<a class="btn btn-outline btn-block join-group" href={lh('/join')}>{m.home_join_group()}</a>
+		{#if home.groups.length === 0}
+			<a class="btn btn-outline btn-block" href={lh('/groups/new')}>{m.group_request_title()}</a>
+		{/if}
 	</section>
 	</div>
 	{:catch}

@@ -17,6 +17,7 @@ import type { GuestBuiltinTabKey } from '../routes/join/[code]/joinTabs';
  * `reroute` skips it with no lookup (a unit test keeps this in step with
  * `src/routes` and `static/`). The Backend reserves all of these too. */
 export const APP_TOP_LEVEL_SEGMENTS: ReadonlySet<string> = new Set([
+	'admin',
 	'api',
 	'demo-preview',
 	'forgot-password',

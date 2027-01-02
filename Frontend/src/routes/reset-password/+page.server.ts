@@ -11,6 +11,9 @@ export const load: PageServerLoad = async ({ url }) => {
 	// login page that had one (see `forgot-password`).
 	return {
 		token: url.searchParams.get('token') ?? '',
+		// A superadmin's link to someone who never had a password: same
+		// form, different wording.
+		first: url.searchParams.has('first'),
 		redirectTo: safeRedirectTarget(url.searchParams.get('redirectTo'), '')
 	};
 };
@@ -44,6 +47,8 @@ export const actions: Actions = {
 		} catch {
 			return fail(503, { error: m.errors_could_not_reach_server() });
 		}
+		// The password's own rules are a 422, so a 400 is always the link.
+		if (res.status === 400 && form.get('first')) return fail(400, { error: m.set_password_link_invalid() });
 		if (!res.ok) return fail(res.status, { error: await errorDetail(res) });
 
 		throw redirect(303, lh(withReturnTo('/login?reset=1', String(form.get('redirectTo') ?? ''))));

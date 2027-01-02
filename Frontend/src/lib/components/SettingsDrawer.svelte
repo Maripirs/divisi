@@ -46,7 +46,7 @@
 		settingsDrawer.open = false;
 	}
 
-	const user = $derived(page.data.user as { name: string; email: string } | null | undefined);
+	const user = $derived(page.data.user as { name: string; email: string; is_superadmin?: boolean } | null | undefined);
 
 	const VOICE_PART_LABELS: Record<VoicePart, () => string> = {
 		soprano: m.voice_soprano,
@@ -567,6 +567,9 @@
 		<!-- The drawer's closing row, like Practice Setup's: More, then the
 		     account actions. -->
 		<div class="drawer-footer">
+			{#if user?.is_superadmin}
+				<DrawerLink href={lh('/admin')} label={m.admin_title()} note={m.admin_link_note()} onclick={close} />
+			{/if}
 			<DrawerLink href={lh('/settings/more')} label={m.settings_more()} note={m.settings_more_note()} onclick={close} />
 
 			{#if user}

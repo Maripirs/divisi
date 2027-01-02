@@ -1,38 +1,40 @@
 import { fail, redirect } from '@sveltejs/kit';
-import { backendJson, BackendApiError } from '$lib/server/backend';
+import { backendFetch, BackendApiError } from '$lib/server/backend';
 import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
-import type { GroupOut } from '$lib/server/backendTypes';
 import type { Actions, PageServerLoad } from './$types';
 
-// UX_WIREFRAME.md's Create Group Flow also asks for a description and
-// default-sections checklist — the Backend's `POST /groups` (schema
-// `GroupCreate`) only takes a name today, so this form only asks for what
-// it can actually save. See Frontend/plan.md's log for the note.
+/** Groups are only created from `/admin`. Everyone else, signed in or not,
+ * gets the request form here. */
 export const load: PageServerLoad = async ({ parent }) => {
 	const { user } = await parent();
-	if (!user) throw redirect(303, lh('/login?redirectTo=/groups/new'));
+	if (user?.is_superadmin) throw redirect(303, lh('/admin'));
 };
 
 export const actions: Actions = {
-	default: async ({ request, locals, fetch }) => {
+	default: async ({ request, fetch }) => {
 		const form = await request.formData();
-		const name = String(form.get('name') ?? '').trim();
-		if (!name) return fail(400, { error: m.groups_new_enter_name() });
-
-		let group: GroupOut;
-		try {
-			group = await backendJson<GroupOut>(
-				locals.token,
-				'/groups',
-				{ method: 'POST', body: JSON.stringify({ name }) },
-				fetch
-			);
-		} catch (err) {
-			if (err instanceof BackendApiError) return fail(err.status, { error: err.message });
-			throw err;
+		const body = {
+			group_name: String(form.get('groupName') ?? '').trim(),
+			requester_name: String(form.get('name') ?? '').trim(),
+			email: String(form.get('email') ?? '').trim(),
+			note: String(form.get('note') ?? '').trim()
+		};
+		if (!body.group_name || !body.requester_name || !body.email) {
+			return fail(400, { error: m.group_request_check_fields() });
 		}
-
-		throw redirect(303, lh(`/groups/${group.id}?view=admin&created=1`));
+		try {
+			await backendFetch(null, '/group-requests', { method: 'POST', body: JSON.stringify(body) }, fetch);
+		} catch (err) {
+			if (!(err instanceof BackendApiError)) throw err;
+			const error =
+				err.status === 422
+					? m.group_request_check_fields()
+					: err.status === 429
+						? m.group_request_too_many()
+						: err.message;
+			return fail(err.status, { error });
+		}
+		return { sent: true };
 	}
 };

@@ -44,6 +44,7 @@
 		<p class="card-meta body">
 			{m.more_creating_group_body3()}
 		</p>
+		<a class="btn btn-outline btn-block" href={lh('/groups/new')}>{m.group_request_title()}</a>
 	</section>
 	</div>
 </main>
