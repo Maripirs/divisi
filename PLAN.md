@@ -6,8 +6,8 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 (Cloudflare Workers). The iOS app is paused, recoverable from tag
 `pre-cleanup-audit-20260914`; keep pure-algorithm code platform-free.
 
-**Current milestone:** M7, M8 and M9 are released and await approval. PDF to
-score (M1) waits on a real scan.
+**Current milestone:** PDF to score (M1), waiting on a real scan. M7, M8 and M9
+approved 2027-01-02.
 
 ## Handoff
 
@@ -245,7 +245,7 @@ Human-only checks on real devices and accounts.
 - [ ] Carpool board and guest posting; carpool map once a Google Maps API key is set
 - [ ] Lyric generation on "The Challenge of Thor": generate, review, AI-edit spot fixes, approve
 
-### M7 Page list and Add page [?]
+### M7 Page list and Add page [x]
 
 Decided 2027-01-02. Admins see only the pages that are on, and add the rest
 when they want them. "On" is the existing `GroupPageSettings.enabled`;
@@ -267,7 +267,7 @@ removing a page turns it off and never deletes its data. Released
 **Tasks (Human):**
 - [ ] Remove Teams from the groups that don't use it
 
-### M8 God admin [?]
+### M8 God admin [x]
 
 Decided 2027-01-02. `User.is_superadmin`, set only in the database, never
 accepted or changed by any API. Accounts are handed over with a single-use
@@ -293,9 +293,9 @@ set-password link, never a temporary password. Released
 
 **Tasks (Human):**
 - [x] Confirm the owner account before the flag is set on prod
-- [ ] Delete a throwaway group from `/admin` on prod (object storage cleanup was only tested on local disk)
+- [x] Delete a throwaway group from `/admin` on prod (done 2027-01-02, two test groups, nothing orphaned)
 
-### M9 Page builder [?]
+### M9 Page builder [x]
 
 Decided 2027-01-02. A custom page is a title plus an ordered stack of
 blocks. v1 blocks: Text, Checklist (ticks stay in the browser), Sign-up
