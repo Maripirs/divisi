@@ -52,7 +52,7 @@ from app.services.actors import (
     resolve_or_mint_actor,
 )
 from app.services.common import get_or_404
-from app.services.demo import upcoming_dates
+from app.services.demo import is_demo_group, upcoming_dates
 from app.services.groups import get_group_or_404, group_role, require_admin, require_member
 from app.services.pages import require_member_page_access
 from app.services.participants import set_participant_cookie
@@ -656,7 +656,10 @@ def create_signup(
         return _signup_out(signup, user)
 
     # Self-signup: a real member, an existing anonymous participant, or a
-    # brand-new one minted right here.
+    # brand-new one minted right here. Never in the public demo, where
+    # anyone's name would stay up for good: its page only pretends to.
+    if is_demo_group(get_group_or_404(group_id, db)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sign-ups in the demo aren't saved")
     actor = resolve_or_mint_actor(
         db,
         maybe_user,

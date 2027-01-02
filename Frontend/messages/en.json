@@ -976,6 +976,7 @@
 	"demo_preview_banner": "Demo preview: read-only, nothing you do here is saved.",
 	"demo_preview_exit": "Exit preview",
 
+	"responsibilities_demo_signup": "This is a demo, so only you can see this. It goes away when you leave the page.",
 	"responsibilities_sign_me_up": "Sign me up",
 	"responsibilities_signing_up": "Signing up…",
 	"responsibilities_signup_done": "You're signed up.",

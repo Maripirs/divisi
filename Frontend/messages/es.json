@@ -976,6 +976,7 @@
 	"demo_preview_banner": "Vista previa de demo: solo lectura, nada de lo que hagas aquí se guarda.",
 	"demo_preview_exit": "Salir de la vista previa",
 
+	"responsibilities_demo_signup": "Esto es una demo: solo tú puedes ver esto y desaparece al salir de la página.",
 	"responsibilities_sign_me_up": "Inscribirme",
 	"responsibilities_signing_up": "Inscribiendo…",
 	"responsibilities_signup_done": "Estás inscrito/a.",

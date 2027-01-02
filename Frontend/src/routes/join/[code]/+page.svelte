@@ -25,7 +25,8 @@
 		rememberResponsibilitySignup,
 		forgetResponsibilitySignup
 	} from '$lib/utils/responsibilitySignupOwnership';
-	import { clearDemoPreviewGuest, setDemoPreviewGuest } from '$lib/demoPreview';
+	import { withDemoSignups, type DemoSignups } from '$lib/demoSignups';
+	import { clearDemoPreviewGuest, demoPreviewGuest, setDemoPreviewGuest, shouldShowAdminPreview } from '$lib/demoPreview';
 	import { computeGuestTabs } from './joinTabs';
 	import { guestCleanNickname, guestPieceHref, guestTabFromPath, segmentFromPath } from '$lib/cleanUrls';
 	import { customTabKey, findRequestedTab } from '$lib/pageTabs';
@@ -130,20 +131,37 @@
 	let matchCandidates = $state<NameMatch[]>([]);
 	let pendingSignup = $state<{ dateId: string; roleId: string } | null>(null);
 
+	// The public demo's sign-ups live in this page only: they show up like
+	// real ones, are never sent, and are gone on reload.
+	const isDemo = $derived(shouldShowAdminPreview($demoPreviewGuest));
+	let demoSignups = $state<DemoSignups>({});
+
+	function demoSignup(key: string, name: string) {
+		promptingKey = null;
+		demoSignups = { ...demoSignups, [key]: name };
+	}
+
+	function removeDemoSignup(key: string) {
+		const { [key]: _removed, ...rest } = demoSignups;
+		demoSignups = rest;
+	}
+
 	async function requestSignup(dateId: string, roleId: string) {
 		if ($localProfile.displayName.trim().length === 0) {
 			promptingKey = roleKey(dateId, roleId);
 			nameDraft = '';
 			return;
 		}
+		if (isDemo) return demoSignup(roleKey(dateId, roleId), $localProfile.displayName.trim());
 		await doSignup(dateId, roleId);
 	}
 
 	async function confirmName(dateId: string, roleId: string) {
 		const name = nameDraft.trim();
 		if (!name) return;
-		setDisplayName(name);
 		const key = roleKey(dateId, roleId);
+		if (isDemo) return demoSignup(key, name);
+		setDisplayName(name);
 		promptingKey = null;
 		busyKey = key;
 		try {
@@ -459,7 +477,7 @@
 					     find out if a date still needs people). Past dates
 					     collapse under the same disclosure pattern. -->
 					{@const { upcoming: upcomingResponsibilities, past: pastResponsibilities } =
-						partitionDatesByUpcoming(result.responsibilities)}
+						partitionDatesByUpcoming(withDemoSignups(result.responsibilities, demoSignups))}
 					{#snippet responsibilityDate(d: (typeof result.responsibilities)[number])}
 						{#snippet signupControl(role: ResponsibilityRole)}
 							{@const key = roleKey(d.id, role.roleId)}
@@ -467,7 +485,8 @@
 							     from `isOwnedResponsibilitySignup`, checked per signup row
 							     rather than tracked separately, so this can never disagree
 							     with the "Remove me" controls below it. -->
-							{@const mySignedUp = (role.signups ?? []).some((s) => isOwnedResponsibilitySignup(s.id))}
+							{@const mySignedUp =
+								key in demoSignups || (role.signups ?? []).some((s) => isOwnedResponsibilitySignup(s.id))}
 							<!-- Read-only names, same list the member tab's `roleExtra`
 							     renders (`ResponsibilitiesTab.svelte`); a guest can't act
 							     on anyone else's signup, only one it created itself
@@ -476,7 +495,11 @@
 							{#each role.signups ?? [] as s (s.id)}
 								<div class="list-row">
 									<span class="dim">{s.name}</span>
-									{#if !d.locked && !d.canceled && isOwnedResponsibilitySignup(s.id)}
+									{#if s.id === key}
+										<button type="button" class="text-link" onclick={() => removeDemoSignup(key)}>
+											{m.groups_remove_me()}
+										</button>
+									{:else if !d.locked && !d.canceled && isOwnedResponsibilitySignup(s.id)}
 										<button
 											type="button"
 											class="text-link"
@@ -490,7 +513,9 @@
 							{/each}
 							{#if !d.locked && !d.canceled && !page.data.user}
 								<div class="signup-control">
-									{#if mySignedUp}
+									{#if key in demoSignups}
+										<p class="card-meta" role="status">{m.responsibilities_demo_signup()}</p>
+									{:else if mySignedUp}
 										<!-- Nothing else to show: the "Remove me" control next
 										     to this browser's own name above already reflects
 										     the signed-up state. -->

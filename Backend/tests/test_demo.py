@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.core.config import get_settings
+from app.db.models import User
 from scripts.seed_demo import seed_about, seed_homework, seed_page_settings, seed_responsibilities, seed_weekly_notes
 from tests.test_groups import _register_and_login
 
@@ -105,3 +106,24 @@ def test_seed_fills_the_demo_once(client, group, monkeypatch):
     assert len(dates) == 3
     assert dates == [d | {"date": m["date"]} for d, m in zip(dates, api.get(f"/groups/{group['id']}/responsibilities/dates"))]
     assert all(_dt(d["date"]) > NOW and _dt(d["date"]).weekday() == 3 for d in dates)
+
+
+def test_demo_signups_are_refused_and_leave_nothing_behind(client, group, monkeypatch, db_session):
+    group, api = group
+    monkeypatch.setattr(get_settings(), "demo_join_code", group["join_code"])
+    seed_page_settings(api, group["id"])
+    seed_responsibilities(api, group["id"])
+    dates_url = f"/guest/{group['join_code']}/responsibilities/dates"
+    date = client.get(dates_url).json()[0]
+    role = date["schedules"][0]["roles"][0]
+    url, people = f"/responsibilities/dates/{date['id']}/signups", db_session.query(User).count()
+    body = {"role_id": role["role_id"], "local_id": "a-visitor", "display_name": "Visitor"}
+
+    refused = client.post(url, json=body)
+    assert refused.status_code == 403
+    assert "divisi_participant" not in refused.cookies
+    assert db_session.query(User).count() == people
+    assert client.get(dates_url).json()[0] == date
+
+    monkeypatch.setattr(get_settings(), "demo_join_code", "SOMEDEMO")
+    assert client.post(url, json=body).status_code == 201
