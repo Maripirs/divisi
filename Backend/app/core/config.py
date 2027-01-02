@@ -69,6 +69,12 @@ class Settings(BaseSettings):
             and self.s3_bucket
         )
 
+    # Shared with the Frontend's server (its `CLIENT_IP_SECRET`), which makes
+    # most calls here on a visitor's behalf: with it, the visitor address it
+    # passes along is believed by the rate limits (`app/core/rate_limit.py`).
+    # Empty means that header is ignored.
+    client_ip_secret: str = ""
+
     # Frontend origins allowed to call this API cross-origin (browser CORS).
     # Comma-separated in the env var. Defaults cover the SvelteKit dev
     # server (both plain-HTTP and the self-signed-HTTPS mode vite.config.ts

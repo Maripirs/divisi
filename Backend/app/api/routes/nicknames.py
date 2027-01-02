@@ -41,7 +41,7 @@ from app.api.schemas import (
     NicknamePieceOut,
     NicknamePublicOut,
 )
-from app.core.rate_limit import rate_limit_guest
+from app.core.rate_limit import rate_limit_guest, rate_limit_guest_password
 from app.core.security import create_guest_token, decode_guest_token, verify_password
 from app.db.models import CustomPage, Distribution, Group, OwnerType, PageAudience, Piece, PieceVersion, User
 from app.db.session import get_db
@@ -121,7 +121,9 @@ def get_nickname_public(nickname: str, db: Session = Depends(get_db)) -> Nicknam
 
 
 @router.post(
-    "/{nickname}/guest-auth", response_model=NicknameGuestAccessOut, dependencies=[Depends(rate_limit_guest)]
+    "/{nickname}/guest-auth",
+    response_model=NicknameGuestAccessOut,
+    dependencies=[Depends(rate_limit_guest), Depends(rate_limit_guest_password)],
 )
 def nickname_guest_auth(
     nickname: str, payload: NicknameGuestAuthIn, db: Session = Depends(get_db)

@@ -288,7 +288,7 @@ def test_wrong_or_missing_password_is_a_401_with_nothing_in_it(client, payload):
 def test_password_attempts_are_rate_limited(client):
     _setup(client, "pwrl", password="s3cret")
     rate_limit._hits.clear()
-    for _ in range(rate_limit._MAX_REQUESTS_PER_WINDOW):
+    for _ in range(rate_limit._GUEST_PASSWORD_MAX_PER_WINDOW):
         assert client.post("/nicknames/sfcc/guest-auth", json={"password": "guess"}).status_code == 401
     throttled = client.post("/nicknames/sfcc/guest-auth", json={"password": "s3cret"})
     assert throttled.status_code == 429

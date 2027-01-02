@@ -1,7 +1,10 @@
 import { sequence } from '@sveltejs/kit/hooks';
-import type { Handle } from '@sveltejs/kit';
+import type { Handle, HandleFetch } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
+import { PUBLIC_API_BASE_URL } from '$env/static/public';
 import { paraglideMiddleware } from '$lib/paraglide/server';
 import { getTextDirection } from '$lib/paraglide/runtime';
+import { withClientIp } from '$lib/server/clientIp';
 import { SESSION_COOKIE } from '$lib/server/session';
 import { DEMO_PREVIEW_COOKIE } from '$lib/server/demoPreviewSession';
 
@@ -33,3 +36,15 @@ const paraglideHandle: Handle = ({ event, resolve }) =>
 	});
 
 export const handle: Handle = sequence(paraglideHandle, authHandle);
+
+/** Every Backend call made with SvelteKit's `fetch` passes through here; one
+ * made with the global `fetch` would not, and would be rate limited as this
+ * server instead of as the visitor. */
+export const handleFetch: HandleFetch = ({ event, request, fetch }) =>
+	fetch(
+		withClientIp(request, {
+			backendUrl: PUBLIC_API_BASE_URL,
+			secret: env.CLIENT_IP_SECRET,
+			getClientAddress: event.getClientAddress
+		})
+	);

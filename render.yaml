@@ -40,6 +40,8 @@ services:
         sync: false # set manually to the Neon connection string
       - key: JWT_SECRET
         generateValue: true
+      - key: CLIENT_IP_SECRET
+        sync: false # same value as the Frontend Worker's CLIENT_IP_SECRET secret
       - key: STORAGE_DIR
         value: /srv/data/storage
       - key: AWS_ENDPOINT_URL_S3

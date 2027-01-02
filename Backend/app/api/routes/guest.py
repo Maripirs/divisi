@@ -53,7 +53,7 @@ from app.api.schemas.custom_pages import GuestBlockResponseIn, PageBlockOut
 from app.blocks.base import Viewer
 from app.core.config import get_settings
 from app.core.join_codes import normalize_join_code
-from app.core.rate_limit import rate_limit_guest
+from app.core.rate_limit import rate_limit_guest, rate_limit_guest_password
 from app.core.security import create_admin_preview_token, create_guest_token, verify_password
 from app.db.models import (
     CarpoolEvent,
@@ -251,7 +251,7 @@ def get_guest_group_info(group_id: str, db: Session = Depends(get_db)) -> GuestG
     )
 
 
-@router.post("/{join_code}/auth")
+@router.post("/{join_code}/auth", dependencies=[Depends(rate_limit_guest_password)])
 def authenticate_guest(join_code: str, payload: GuestAuthIn, db: Session = Depends(get_db)) -> GuestAuthOut:
     """Verify the group's guest password and mint a signed guest token.
 
@@ -264,7 +264,7 @@ def authenticate_guest(join_code: str, payload: GuestAuthIn, db: Session = Depen
     401; correct -> 200 with a token. A group with no guest password still
     returns a token (nothing to check), so the Frontend can treat "has a
     guest cookie" uniformly. Rate limited by the router-wide
-    `rate_limit_guest` dependency."""
+    `rate_limit_guest` dependency, and by its own tighter limit."""
     group = _get_group_by_join_code_or_404(join_code, db)
     if group.guest_password_hash is not None:
         pw = payload.password
