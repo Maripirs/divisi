@@ -265,7 +265,7 @@ removing a page turns it off and never deletes its data. Released
 - [x] Guest join link keeps working when Tracks is closed but another page is open
 
 **Tasks (Human):**
-- [ ] Remove Teams from the groups that don't use it
+- [x] Remove Teams from the groups that don't use it
 
 ### M8 God admin [x]
 
