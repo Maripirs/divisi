@@ -8,6 +8,7 @@ import pytest
 
 from app.core import rate_limit
 from app.core.config import get_settings
+from tests.page_helpers import enable_pages
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -321,6 +322,7 @@ def test_guest_weekly_notes_unknown_join_code_404s(client):
 def test_guest_weekly_notes_hidden_by_default(client):
     admin_headers = _register_and_login(client, "gwn-admin2@example.com")
     group = client.post("/groups", json={"name": "Choir GWN2"}, headers=admin_headers).json()
+    enable_pages(client, admin_headers, group["id"])
     client.post(
         "/groups/" + group["id"] + "/weekly-notes",
         json={"title": "Week of Sept 1", "note_date": "2026-09-01T00:00:00Z"},

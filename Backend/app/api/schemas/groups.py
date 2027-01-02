@@ -79,17 +79,18 @@ class GroupPageSettingOut(BaseModel):
 
 
 class GroupPageSettingUpdate(BaseModel):
+    """Only the fields sent are applied, so turning a page on or off keeps
+    its stored audience, and changing an audience can't turn a page off."""
+
     page: GroupPage
-    enabled: bool
-    audience: PageAudience
-    # B19: applied only when sent, so F6's existing PUT payloads that omit
-    # it are undisturbed.
+    enabled: bool | None = None
+    audience: PageAudience | None = None
     min_identity: PageMinIdentity | None = None
 
 
 class GroupPageSettingsUpdate(BaseModel):
     """Partial: only the pages included get changed — a group always has
-    all 5 rows already (seeded/backfilled), so this is an update, not a
+    a row per page already (seeded/backfilled), so this is an update, not a
     replace-everything-or-nothing operation."""
 
     pages: list[GroupPageSettingUpdate]

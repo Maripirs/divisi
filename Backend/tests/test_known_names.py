@@ -24,6 +24,7 @@ from app.db.models import (
     User,
 )
 from app.services.known_names import list_known_names, rename_known_name
+from tests.page_helpers import enable_pages
 
 
 def _register_and_login(client, email, name="Name", password="hunter22"):
@@ -33,7 +34,9 @@ def _register_and_login(client, email, name="Name", password="hunter22"):
 
 
 def _make_group(client, admin_headers, name="G"):
-    return client.post("/groups", json={"name": name}, headers=admin_headers).json()["id"]
+    group = client.post("/groups", json={"name": name}, headers=admin_headers).json()
+    enable_pages(client, admin_headers, group["id"])
+    return group["id"]
 
 
 def _add_member(client, admin_headers, group_id, email):

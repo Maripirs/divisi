@@ -1,5 +1,7 @@
 """Shared carpool API test helpers."""
 
+from tests.page_helpers import enable_pages
+
 
 def _register_and_login(client, email, name="Name", password="hunter22"):
     client.post("/auth/register", json={"email": email, "name": name, "password": password})
@@ -9,7 +11,9 @@ def _register_and_login(client, email, name="Name", password="hunter22"):
 
 
 def _make_group(client, admin_headers, name="G"):
-    return client.post("/groups", json={"name": name}, headers=admin_headers).json()
+    group = client.post("/groups", json={"name": name}, headers=admin_headers).json()
+    enable_pages(client, admin_headers, group["id"])
+    return group
 
 
 def _add_member(client, admin_headers, group_id, email):

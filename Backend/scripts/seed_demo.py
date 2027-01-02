@@ -341,30 +341,34 @@ def ensure_group(api: ApiClient) -> dict[str, Any]:
     return created
 
 
+# Must list every `GroupPage` (`tests/test_groups.py` checks it): the demo
+# shows all of them.
+ALL_PAGES = ("homework", "tracks", "weekly_notes", "members", "responsibilities", "carpool", "teams", "about")
+
 # Pages the demo opens to unauthenticated guests. `tracks` is already
 # `everyone` by default (see `app/services/pages.py`'s `DEFAULT_AUDIENCE`);
-# the rest default to `members`, which is why a fresh group's guest view
-# 404s its homework / weekly notes / responsibilities. A public demo wants
+# the rest default to `members`, so a guest would get a 404 for them. A public demo wants
 # all of them visible, matching the "guests see what members see" principle.
 GUEST_VISIBLE_PAGES = ("homework", "weekly_notes", "responsibilities", "about")
 
 
 def seed_page_settings(api: ApiClient, group_id: str) -> None:
-    """Flip the demo group's homework / weekly-notes / responsibilities /
-    about pages to `audience=everyone` so the guest routes serve them. The
-    endpoint is a partial update keyed by page, so re-running just re-sets
-    the same four rows."""
+    """Turn every page on (a new group starts with only a few), and open
+    `GUEST_VISIBLE_PAGES` to guests with `audience=everyone`. The other
+    pages keep their audience. Safe to re-run."""
     print("\n== page visibility ==")
     _tolerant_json_put(
         api,
         f"/groups/{group_id}/page-settings",
         {
             "pages": [
-                {"page": page, "enabled": True, "audience": "everyone"}
-                for page in GUEST_VISIBLE_PAGES
+                {"page": page, "enabled": True}
+                | ({"audience": "everyone"} if page in GUEST_VISIBLE_PAGES else {})
+                for page in ALL_PAGES
             ]
         },
     )
+    print(f"  on: {', '.join(ALL_PAGES)}")
     print(f"  opened to guests: {', '.join(GUEST_VISIBLE_PAGES)}")
 
 

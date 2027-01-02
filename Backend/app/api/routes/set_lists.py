@@ -1,6 +1,9 @@
 """Set lists: named, admin-ordered lists of a group's pieces, opened as the
 full-screen performance view.
 
+They live on the Tracks page, so turning that page off shuts members out
+with a 403. The group page also reads that 403 as "Tracks is off".
+
 Any member may read them; only an admin of the group may create, rename,
 reorder, or delete one. A member never sees an item whose piece is archived
 or not yet distributed to the group (the piece itself would 404 for them),
@@ -14,6 +17,7 @@ from app.api.deps import get_current_user
 from app.api.schemas import SetListCreate, SetListItemOut, SetListOut, SetListUpdate
 from app.db.models import (
     Distribution,
+    GroupPage,
     GroupRole,
     OwnerType,
     Piece,
@@ -25,6 +29,7 @@ from app.db.models import (
 from app.db.session import get_db
 from app.services.common import get_or_404
 from app.services.groups import get_group_or_404, group_role, require_admin, require_member
+from app.services.pages import require_member_page_access
 
 router = APIRouter(tags=["set-lists"])
 
@@ -106,6 +111,7 @@ def list_set_lists(
 ) -> list[SetListOut]:
     get_group_or_404(group_id, db)
     require_member(group_id, current_user, db)
+    require_member_page_access(group_id, GroupPage.tracks, current_user.id, db)
     set_lists = (
         db.query(SetList).filter(SetList.group_id == group_id).order_by(SetList.created_at.desc()).all()
     )
@@ -137,6 +143,7 @@ def get_set_list(
 ) -> SetListOut:
     set_list = _set_list_or_404(set_list_id, db)
     require_member(set_list.group_id, current_user, db)
+    require_member_page_access(set_list.group_id, GroupPage.tracks, current_user.id, db)
     return _to_out([set_list], set_list.group_id, current_user, db)[0]
 
 

@@ -197,7 +197,7 @@ class PageMinIdentity(str, enum.Enum):
 
 class GroupPageSettings(Base):
     """B12: generalizes the old `Group.guest_homework_visible` boolean into
-    a per-(group, page) row across all 5 pages. `enabled=False` makes a page
+    a per-(group, page) row for each built-in page. `enabled=False` makes a page
     unreachable via its routes for everyone but the group's admins;
     `audience` only matters while `enabled` is true, and controls whether
     the unauthenticated guest routes can reach it too (`everyone`) or it's

@@ -106,9 +106,9 @@ def create_group(
             if attempt == _JOIN_CODE_CREATE_ATTEMPTS - 1:
                 raise
     db.add(GroupMembership(group_id=group.id, user_id=current_user.id, role=GroupRole.admin))
-    # B12: seed all 5 pages' settings up front so every group has a full
-    # set of rows from creation, matching today's pre-B12 behavior — no
-    # separate "does this group have settings yet" branch anywhere else.
+    # B12: seed every page's settings up front so each group has a full set
+    # of rows from creation, with no separate "does this group have settings
+    # yet" branch anywhere else.
     seed_default_page_settings(group.id, db)
     db.commit()
     db.refresh(group)
@@ -347,7 +347,7 @@ def get_page_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[GroupPageSettings]:
-    """B12: admin-only view of all 5 pages' `enabled`/`audience` settings."""
+    """B12: admin-only view of every page's `enabled`/`audience` settings."""
     get_group_or_404(group_id, db)
     _require_admin(group_id, current_user, db)
     return (
@@ -365,9 +365,11 @@ def update_page_settings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[GroupPageSettings]:
-    """B12: admin-only update of one or more pages' `enabled`/`audience` —
-    every group already has all 5 rows (seeded at creation / backfilled),
-    so this always updates existing rows rather than creating them."""
+    """B12: admin-only update of one or more pages' settings. Only the
+    fields sent change (see `GroupPageSettingUpdate`). Turning a page off
+    hides it and leaves its content alone. Every group already has a row per
+    page (seeded at creation / backfilled), so this normally updates
+    existing rows rather than creating them."""
     get_group_or_404(group_id, db)
     _require_admin(group_id, current_user, db)
     rows_by_page = {
@@ -382,10 +384,10 @@ def update_page_settings(
             row = GroupPageSettings(group_id=group_id, page=update.page)
             db.add(row)
             rows_by_page[update.page] = row
-        row.enabled = update.enabled
-        row.audience = update.audience
-        # B19: applied only when the caller sent it, so an existing PUT
-        # payload that omits `min_identity` leaves the page's floor as-is.
+        if update.enabled is not None:
+            row.enabled = update.enabled
+        if update.audience is not None:
+            row.audience = update.audience
         if update.min_identity is not None:
             row.min_identity = update.min_identity
     db.commit()

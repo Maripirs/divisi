@@ -94,6 +94,28 @@ def test_members_read_only_and_outsiders_shut_out(client):
     assert client.get(url, headers=admin).status_code == 404
 
 
+def test_turning_tracks_off_shuts_members_out_but_not_admins(client):
+    admin, member, group_id = _setup(client)
+    set_list = _create(client, admin, group_id, "Concert")
+    urls = [f"/groups/{group_id}/set-lists", f"/set-lists/{set_list['id']}"]
+
+    def statuses(headers):
+        return [client.get(url, headers=headers).status_code for url in urls]
+
+    def set_tracks(enabled):
+        client.put(
+            f"/groups/{group_id}/page-settings",
+            json={"pages": [{"page": "tracks", "enabled": enabled}]},
+            headers=admin,
+        )
+
+    set_tracks(False)
+    assert statuses(member) == [403, 403]
+    assert statuses(admin) == [200, 200]
+    set_tracks(True)
+    assert statuses(member) == [200, 200]
+
+
 def test_rejects_blank_name_and_foreign_pieces(client):
     admin, _member, group_id = _setup(client)
     other_group = client.post("/groups", json={"name": "Other"}, headers=admin).json()["id"]

@@ -2,6 +2,8 @@
 more roles. A role's own `mode` is `interest` (member self-signup, the
 default) or `roster` (admin-maintained list of names, no self-signup)."""
 
+from tests.page_helpers import enable_pages
+
 
 def _register_and_login(client, email, name="Name", password="hunter22"):
     client.post("/auth/register", json={"email": email, "name": name, "password": password})
@@ -11,7 +13,9 @@ def _register_and_login(client, email, name="Name", password="hunter22"):
 
 
 def _make_group(client, admin_headers, name="G"):
-    return client.post("/groups", json={"name": name}, headers=admin_headers).json()
+    group = client.post("/groups", json={"name": name}, headers=admin_headers).json()
+    enable_pages(client, admin_headers, group["id"])
+    return group
 
 
 def _add_member(client, admin_headers, group_id, email):
@@ -79,11 +83,11 @@ def test_admin_can_create_team_with_contact_and_roles(client):
 
 def test_group_creation_seeds_teams_page_settings(client):
     admin_headers = _register_and_login(client, "team-admin2@example.com")
-    group = _make_group(client, admin_headers)
+    group = client.post("/groups", json={"name": "G"}, headers=admin_headers).json()
 
     settings = client.get("/groups/" + group["id"] + "/page-settings", headers=admin_headers).json()
     teams_setting = next(p for p in settings if p["page"] == "teams")
-    assert teams_setting["enabled"] is True
+    assert teams_setting["enabled"] is False
     assert teams_setting["audience"] == "members"
 
 

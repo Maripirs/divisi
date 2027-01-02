@@ -1,3 +1,7 @@
+from app.db.models import GroupPage
+from scripts.seed_demo import GUEST_VISIBLE_PAGES, seed_page_settings
+
+
 def _register_and_login(client, email, name="Name", password="hunter22"):
     client.post("/auth/register", json={"email": email, "name": name, "password": password})
     login = client.post("/auth/login", json={"email": email, "password": password})
@@ -171,8 +175,8 @@ def test_group_created_with_default_page_settings(client):
         "carpool",
         "teams",
     }
+    assert {page for page, row in by_page.items() if row["enabled"]} == {"homework", "tracks", "members", "about"}
     for page, row in by_page.items():
-        assert row["enabled"] is True
         expected_audience = "everyone" if page == "tracks" else "members"
         assert row["audience"] == expected_audience
 
@@ -214,6 +218,70 @@ def test_admin_can_toggle_page_settings(client):
         headers=admin_headers,
     ).json()
     assert {row["page"]: row["enabled"] for row in disabled}["tracks"] is False
+
+
+def test_page_setting_update_changes_only_the_fields_sent(client):
+    admin_headers = _register_and_login(client, "pg-partial@example.com")
+    group_id = client.post("/groups", json={"name": "G"}, headers=admin_headers).json()["id"]
+    url = f"/groups/{group_id}/page-settings"
+
+    def put(**page):
+        rows = client.put(url, json={"pages": [page]}, headers=admin_headers).json()
+        row = next(r for r in rows if r["page"] == page["page"])
+        return row["enabled"], row["audience"]
+
+    # An audience-only save leaves the page on or off as it was...
+    assert put(page="homework", audience="everyone") == (True, "everyone")
+    assert put(page="carpool", audience="everyone") == (False, "everyone")
+    # ...and turning a page off and on keeps its audience.
+    assert put(page="homework", enabled=False) == (False, "everyone")
+    assert put(page="homework", enabled=True) == (True, "everyone")
+
+
+def test_page_turned_off_and_on_again_keeps_its_content(client):
+    admin_headers = _register_and_login(client, "pg-keep@example.com")
+    member_headers = _register_and_login(client, "pg-keep-member@example.com")
+    group_id = client.post("/groups", json={"name": "G"}, headers=admin_headers).json()["id"]
+    client.post(f"/groups/{group_id}/members", json={"email": "pg-keep-member@example.com"}, headers=admin_headers)
+    notes_url = f"/groups/{group_id}/weekly-notes"
+
+    def set_enabled(enabled):
+        res = client.put(
+            f"/groups/{group_id}/page-settings",
+            json={"pages": [{"page": "weekly_notes", "enabled": enabled}]},
+            headers=admin_headers,
+        )
+        assert res.status_code == 200
+
+    # Off in a new group, until an admin adds it.
+    assert client.get(notes_url, headers=member_headers).status_code == 403
+    set_enabled(True)
+    created = client.post(
+        notes_url, json={"title": "Week 1", "note_date": "2026-09-01T00:00:00Z"}, headers=admin_headers
+    )
+    assert created.status_code == 201
+    before = client.get(notes_url, headers=member_headers).json()
+    assert [note["id"] for note in before] == [created.json()["id"]]
+
+    set_enabled(False)
+    assert client.get(notes_url, headers=member_headers).status_code == 403
+    set_enabled(True)
+    assert client.get(notes_url, headers=member_headers).json() == before
+
+
+def test_demo_group_keeps_every_page_on(client):
+    admin_headers = _register_and_login(client, "pg-demo@example.com")
+    group_id = client.post("/groups", json={"name": "G"}, headers=admin_headers).json()["id"]
+
+    class Api:
+        def _write(self, method, path, *, ok_statuses, dry_result, json):
+            response = client.request(method, path, json=json, headers=admin_headers)
+            assert response.status_code in ok_statuses
+
+    seed_page_settings(Api(), group_id)
+    rows = client.get(f"/groups/{group_id}/page-settings", headers=admin_headers).json()
+    assert {row["page"] for row in rows if row["enabled"]} == {page.value for page in GroupPage}
+    assert {row["page"] for row in rows if row["audience"] == "everyone"} == {"tracks", *GUEST_VISIBLE_PAGES}
 
 
 def test_disabled_members_page_blocks_members_but_not_admin(client):

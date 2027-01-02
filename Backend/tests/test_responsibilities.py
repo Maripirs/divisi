@@ -1,5 +1,7 @@
 """B13: schedules/roles/dates/signups, and the guest coverage-only view."""
 
+from tests.page_helpers import enable_pages
+
 
 def _register_and_login(client, email, name="Name", password="hunter22"):
     client.post("/auth/register", json={"email": email, "name": name, "password": password})
@@ -9,7 +11,9 @@ def _register_and_login(client, email, name="Name", password="hunter22"):
 
 
 def _make_group(client, admin_headers, name="G"):
-    return client.post("/groups", json={"name": name}, headers=admin_headers).json()["id"]
+    group = client.post("/groups", json={"name": name}, headers=admin_headers).json()
+    enable_pages(client, admin_headers, group["id"])
+    return group["id"]
 
 
 def _add_member(client, admin_headers, group_id, email):
@@ -283,6 +287,7 @@ def test_guest_sees_signup_names_but_not_email_or_user_id(client):
 def test_guest_responsibilities_hidden_by_default(client):
     admin_headers = _register_and_login(client, "resp-admin11@example.com")
     group = client.post("/groups", json={"name": "Default Choir"}, headers=admin_headers).json()
+    enable_pages(client, admin_headers, group["id"])
     _make_schedule(client, admin_headers, group["id"])
 
     response = client.get(f"/guest/{group['join_code']}/responsibilities/dates")

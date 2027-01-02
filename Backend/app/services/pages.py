@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from app.db.models import GroupPage, GroupPageSettings, GroupRole, PageAudience, PageMinIdentity
 from app.services.groups import group_role
 
-# Matches today's pre-B12 behavior exactly, so seeding a brand-new group and
+# Audiences match the pre-B12 behavior exactly, so seeding a brand-new group and
 # backfilling an existing one (see the B12 migration) agree on defaults:
 # homework was members-only-visible by default (old `guest_homework_visible`
 # default False), tracks were always guest-visible unconditionally, and
@@ -44,16 +44,21 @@ DEFAULT_AUDIENCE: dict[GroupPage, PageAudience] = {
     GroupPage.teams: PageAudience.members,
 }
 
+# The pages a brand-new group starts with. An admin adds the rest from the
+# group page's "Add page" menu.
+STARTER_PAGES = frozenset({GroupPage.homework, GroupPage.tracks, GroupPage.members, GroupPage.about})
+
 
 def seed_default_page_settings(group_id: str, db: Session) -> None:
-    """Called once at group creation (`app/api/routes/groups.py`) — the
-    migration's own backfill covers groups that already existed."""
+    """Called once at group creation (`app/api/routes/groups.py`): a row for
+    every page, with only `STARTER_PAGES` turned on. Groups that already
+    existed got their rows from the migrations' own backfills."""
     for page, audience in DEFAULT_AUDIENCE.items():
         db.add(
             GroupPageSettings(
                 group_id=group_id,
                 page=page,
-                enabled=True,
+                enabled=page in STARTER_PAGES,
                 audience=audience,
                 min_identity=PageMinIdentity.anyone,
             )
