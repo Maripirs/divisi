@@ -206,6 +206,8 @@ class GuestPieceOut(BaseModel):
 class GuestGroupOut(BaseModel):
     group_name: str
     pieces: list[GuestPieceOut]
+    # False when Tracks is closed to guests but another page is open.
+    tracks_visible: bool = True
     # B20: true only for the one group `Settings.demo_join_code` names (the
     # public demo choir) — tells the Frontend whether to offer "Preview
     # Admin" at all, so it never needs its own copy of that join code.

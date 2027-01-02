@@ -31,6 +31,7 @@ export interface GuestTabEntry {
 /** What `/join/[code]`'s own resolved `GuestJoinResult` has on hand to
  * compute this list. */
 export interface GuestTabData {
+	tracksVisible: boolean;
 	homeworkVisible: boolean;
 	weeklyNotesVisible: boolean;
 	responsibilitiesVisible: boolean;
@@ -42,7 +43,7 @@ export interface GuestTabData {
  * same idea (ordered, filtered, labeled tabs). */
 export function computeGuestTabs(data: GuestTabData): GuestTabEntry[] {
 	const builtins: { key: GuestBuiltinTabKey; visible: boolean; label: string }[] = [
-		{ key: 'tracks', visible: true, label: m.tracks_tab_title() },
+		{ key: 'tracks', visible: data.tracksVisible, label: m.tracks_tab_title() },
 		{ key: 'homework', visible: data.homeworkVisible, label: m.homework_tab_title() },
 		{ key: 'weeklyNotes', visible: data.weeklyNotesVisible, label: m.weekly_notes_tab_title() },
 		{ key: 'responsibilities', visible: data.responsibilitiesVisible, label: m.responsibilities_tab_title() },

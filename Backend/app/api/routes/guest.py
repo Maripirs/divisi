@@ -80,7 +80,7 @@ from app.db.models import (
 from app.db.session import get_db
 from app.rendering.pipeline import RenderError, is_midi_file, render_file_path, render_manifest
 from app.services.carpool import list_events_ordered, serialize_posts
-from app.services.pages import require_guest_page_access
+from app.services.pages import guest_can_access, require_guest_page_access
 from app.services.participants import find_guest_matches
 from app.services.responsibilities import role_coverage, signup_display_name
 from app.services.teams import team_out
@@ -322,16 +322,28 @@ def get_guest_name_matches(join_code: str, name: str, db: Session = Depends(get_
     return out
 
 
+# The pages the guest tab strip can show besides Tracks (see `get_guest_tabs`).
+_GUEST_TAB_PAGES = (
+    GroupPage.homework,
+    GroupPage.weekly_notes,
+    GroupPage.responsibilities,
+    GroupPage.carpool,
+    GroupPage.about,
+)
+
+
 @router.get("/{join_code}", response_model=GuestGroupOut)
 def resolve_join_code(
     join_code: str, password: str | None = None, token: str | None = None, db: Session = Depends(get_db)
 ) -> GuestGroupOut:
     group = _get_group_by_join_code_or_404(join_code, db)
     _authorize_guest(group, password, token)
-    # B12: this route *is* the guest-facing "tracks" page (a group's
-    # distributed pieces) — gated the same way homework is below, replacing
-    # the old unconditional-for-guests behavior.
-    require_guest_page_access(group.id, GroupPage.tracks, db)
+    # The join link works while any page is open to guests. With Tracks
+    # itself closed it just carries no pieces; with everything closed it is
+    # the usual 404.
+    tracks_visible = guest_can_access(group.id, GroupPage.tracks, db)
+    if not any(guest_can_access(group.id, page, db) for page in _GUEST_TAB_PAGES):
+        require_guest_page_access(group.id, GroupPage.tracks, db)
 
     distributed_rows = (
         db.query(Distribution, PieceVersion, Piece)
@@ -340,6 +352,8 @@ def resolve_join_code(
         .filter(Distribution.group_id == group.id, Piece.archived_at.is_(None))
         .order_by(Distribution.distributed_at.desc())
         .all()
+        if tracks_visible
+        else []
     )
     seen_piece_ids: set[str] = set()
     pieces: list[GuestPieceOut] = []
@@ -367,7 +381,12 @@ def resolve_join_code(
     admin_preview_available = bool(settings.demo_join_code) and normalize_join_code(join_code) == normalize_join_code(
         settings.demo_join_code
     )
-    return GuestGroupOut(group_name=group.name, pieces=pieces, admin_preview_available=admin_preview_available)
+    return GuestGroupOut(
+        group_name=group.name,
+        pieces=pieces,
+        tracks_visible=tracks_visible,
+        admin_preview_available=admin_preview_available,
+    )
 
 
 @router.get("/{join_code}/homework", response_model=list[HomeworkOut])

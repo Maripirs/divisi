@@ -137,6 +137,11 @@ def require_guest_page_access(group_id: str, page: GroupPage, db: Session) -> No
         )
 
 
+def guest_can_access(group_id: str, page: GroupPage, db: Session) -> bool:
+    enabled, audience, _min_identity, _label = _effective(group_id, page, db)
+    return enabled and audience == PageAudience.everyone
+
+
 def require_saved_identity(group_id: str, page: GroupPage, db: Session) -> None:
     """B19 gate for a *write* by an anonymous participant: if the page's
     `min_identity` is `saved`, a local-only client must run "Save across

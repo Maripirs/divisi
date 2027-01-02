@@ -83,8 +83,8 @@
 	// its own `pages/[slug]` route (`joinTabs.ts`'s `GuestBuiltinTabKey`), so
 	// `Tab` just cycles through the five of them, no separate slug-addressed
 	// state to carry. A stale/missing `?tab=` (or one not actually visible
-	// once `result` resolves) falls through to the tracks content below, the
-	// same safe default a fresh visit gets. A returning guest on a group's
+	// once `result` resolves) falls back to the first visible tab (`shownTab`
+	// in the markup). A returning guest on a group's
 	// clean URL (`/sfcc/carpool`, rerouted here by `src/hooks.ts`) gets
 	// that tab from the address bar the same way.
 	let tab = $state<Tab>(
@@ -320,6 +320,8 @@
 		{:else if result.error === 'server'}
 			{@render serverErrorCard()}
 		{:else if result.group}
+			{@const tabs = computeGuestTabs(result)}
+			{@const shownTab = tabs.some((t) => t.key === tab) ? tab : (tabs[0]?.key ?? 'tracks')}
 			{@const knownNames = collectKnownNames({
 				responsibilities: result.responsibilities,
 				carpoolPosts: result.carpoolPosts
@@ -348,20 +350,20 @@
 			     account, see `SettingsDrawer.svelte`. The gear icon in
 			     `AppHeader` is the one, quieter way in now. -->
 
-			{#if result.homeworkVisible || result.responsibilitiesVisible || result.weeklyNotesVisible || result.carpoolVisible || result.aboutVisible}
+			{#if tabs.length > 1 || !result.tracksVisible}
 				<!-- F31/B31: same shared-tab-list shape the member side uses
 				     (`groupTabs.ts`'s `computeGroupTabs`) — every entry is a
 				     plain `<button>` now that carpool dropped its own
 				     `pages/[slug]` route (`joinTabs.ts`). F38: `.tab-strip`
 				     keeps this one row on mobile instead of wrapping. -->
 				<div class="tabs tab-strip" role="tablist">
-					{#each computeGuestTabs(result) as t (t.key)}
-						<button class="tab" class:active={tab === t.key} onclick={() => (tab = t.key)}>{t.label}</button>
+					{#each tabs as t (t.key)}
+						<button class="tab" class:active={shownTab === t.key} onclick={() => (tab = t.key)}>{t.label}</button>
 					{/each}
 				</div>
 			{/if}
 
-			{#if tab === 'homework' && result.homeworkVisible}
+			{#if shownTab === 'homework' && result.homeworkVisible}
 				{#if result.homework.length === 0}
 					<p class="empty">{m.join_no_homework()}</p>
 				{:else}
@@ -379,7 +381,7 @@
 					} = groupHomeworkByDueDate(
 						result.homework.map((hw) => ({
 							...hw,
-							pieceHref: hw.pieceId ? guestPieceLink(hw.pieceId, result.group.pieces) : null
+							pieceHref: hw.pieceId && result.tracksVisible ? guestPieceLink(hw.pieceId, result.group.pieces) : null
 						})),
 						(hw) => hw.dueDate,
 						m.home_no_due_date()
@@ -413,7 +415,7 @@
 						</details>
 					{/if}
 				{/if}
-			{:else if tab === 'weeklyNotes' && result.weeklyNotesVisible}
+			{:else if shownTab === 'weeklyNotes' && result.weeklyNotesVisible}
 				{#if result.weeklyNotes.length === 0}
 					<p class="empty">{m.join_no_weekly_notes()}</p>
 				{:else}
@@ -433,7 +435,7 @@
 					{/each}
 					</div>
 				{/if}
-			{:else if tab === 'responsibilities' && result.responsibilitiesVisible}
+			{:else if shownTab === 'responsibilities' && result.responsibilitiesVisible}
 				<!-- Guest coverage view: same signup names a member sees, just
 				     never an email or account id (see the Backend's
 				     `ResponsibilityGuestRoleCoverageOut`), plus F23's
@@ -608,7 +610,7 @@
 					{/if}
 				{/if}
 				</div>
-			{:else if tab === 'carpool' && result.carpoolVisible}
+			{:else if shownTab === 'carpool' && result.carpoolVisible}
 				<!-- B31/F36: carpool as a plain guest tab, same `CarpoolBoard`
 				     the member/admin route renders (`groups/[id]/tabs/
 				     CarpoolTab.svelte`), just fed from this page's own
@@ -629,7 +631,7 @@
 					form={null}
 					guest={{ code: data.code }}
 				/>
-			{:else if tab === 'about' && result.aboutVisible && result.about}
+			{:else if shownTab === 'about' && result.aboutVisible && result.about}
 				<!-- B33/F39: read-only guest counterpart to the member Info/About
 				     tab (`groups/[id]/tabs/AboutTab.svelte`'s own non-admin
 				     branch) — same two pieces of content, none of the editors,

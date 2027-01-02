@@ -138,6 +138,7 @@ def test_guest_sees_no_pieces_for_a_group_with_nothing_distributed(client):
     assert response.json() == {
         "group_name": "Empty Choir",
         "pieces": [],
+        "tracks_visible": True,
         "admin_preview_available": False,
     }
 
@@ -562,6 +563,22 @@ def test_guest_join_code_404s_when_tracks_page_disabled(client):
 
     assert client.get(f"/guest/{group['join_code']}").status_code == 404
     assert client.get(f"/guest/{group['join_code']}/pieces/{piece_id}/manifest").status_code == 404
+
+
+def test_guest_join_code_still_opens_other_pages_when_tracks_is_closed(client):
+    admin_headers = _register_and_login(client, "pg-guest-other@example.com")
+    group, piece_id, _ = _create_group_with_distributed_midi_piece(client, admin_headers, title="Foo")
+    url = "/groups/" + group["id"] + "/page-settings"
+    client.put(url, json={"pages": [{"page": "homework", "audience": "everyone"}]}, headers=admin_headers)
+
+    for closed in ({"enabled": False}, {"enabled": True, "audience": "members"}):
+        client.put(url, json={"pages": [{"page": "tracks"} | closed]}, headers=admin_headers)
+        res = client.get(f"/guest/{group['join_code']}")
+        assert res.status_code == 200
+        assert res.json()["pieces"] == []
+        assert res.json()["tracks_visible"] is False
+        assert client.get(f"/guest/{group['join_code']}/homework").status_code == 200
+        assert client.get(f"/guest/{group['join_code']}/pieces/{piece_id}/manifest").status_code == 404
 
 
 def _create_group_with_distributed_pdf_only_piece(client, admin_headers, title="Score Only"):

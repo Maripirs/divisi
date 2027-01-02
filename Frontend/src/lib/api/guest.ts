@@ -30,6 +30,8 @@ export interface GuestPiece {
 export interface GuestGroup {
 	groupName: string;
 	pieces: GuestPiece[];
+	/** False when Tracks is closed to guests but another page is open. */
+	tracksVisible: boolean;
 	/** B20: true only for the one group `Settings.demo_join_code` names on
 	 * the Backend (the public demo choir). Gates the Settings drawer's
 	 * "Preview Admin" entry point (F24). `false` for every other group. */
@@ -183,6 +185,7 @@ interface GuestPieceResponse {
 interface GuestGroupResponse {
 	group_name: string;
 	pieces: GuestPieceResponse[];
+	tracks_visible?: boolean;
 	admin_preview_available: boolean;
 }
 
@@ -325,6 +328,7 @@ export async function resolveJoinCode(code: string, { password, token, fetchFn =
 			hasMusic: p.has_music,
 			hasPdf: p.has_pdf
 		})),
+		tracksVisible: body.tracks_visible ?? true,
 		adminPreviewAvailable: body.admin_preview_available
 	};
 }

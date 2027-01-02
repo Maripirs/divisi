@@ -78,6 +78,7 @@ export type GuestJoinResult =
 	| {
 			error: null;
 			group: GuestGroup;
+			tracksVisible: boolean;
 			homework: GuestHomework[];
 			homeworkVisible: boolean;
 			responsibilities: GuestResponsibilityDate[];
@@ -146,6 +147,7 @@ export async function loadGuestJoin(
 		return {
 			error: null,
 			group,
+			tracksVisible: group.tracksVisible,
 			homework: homeworkResult.data,
 			homeworkVisible: homeworkResult.visible,
 			responsibilities: responsibilitiesResult.data,
