@@ -6,8 +6,8 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 (Cloudflare Workers). The iOS app is paused, recoverable from tag
 `pre-cleanup-audit-20260914`; keep pure-algorithm code platform-free.
 
-**Current milestone:** Page list and Add page (M7), then M8 and M9. PDF to
-score (M1) waits on a real scan.
+**Current milestone:** Page builder (M9). M7 and M8 are released and await
+approval; PDF to score (M1) waits on a real scan.
 
 ## Handoff
 
@@ -249,9 +249,8 @@ Human-only checks on real devices and accounts.
 
 Decided 2027-01-02. Admins see only the pages that are on, and add the rest
 when they want them. "On" is the existing `GroupPageSettings.enabled`;
-removing a page turns it off and never deletes its data. Built on `main`, not
-pushed. Release order: backend first, then frontend (the old API rejects the
-new partial page-settings updates).
+removing a page turns it off and never deletes its data. Released
+2027-01-02.
 
 **Acceptance criteria:**
 - [x] Admin and member views list the same pages; no off page shows in either
@@ -272,9 +271,8 @@ new partial page-settings updates).
 
 Decided 2027-01-02. `User.is_superadmin`, set only in the database, never
 accepted or changed by any API. Accounts are handed over with a single-use
-set-password link, never a temporary password. After the migration runs on
-prod, set the flag once: `UPDATE users SET is_superadmin = true WHERE email =
-'<owner, lowercase>';`
+set-password link, never a temporary password. Released
+2027-01-02, with the owner's account flagged on prod.
 
 **Acceptance criteria:**
 - [x] `/admin` lists every group; anyone but a superadmin gets a 404, in the page and in every route behind it
@@ -294,9 +292,10 @@ prod, set the flag once: `UPDATE users SET is_superadmin = true WHERE email =
 - [x] Admin routes and `/admin` page (groups, admins, requests)
 
 **Tasks (Human):**
-- [ ] Confirm the owner account before the flag is set on prod
+- [x] Confirm the owner account before the flag is set on prod
+- [ ] Delete a throwaway group from `/admin` on prod (object storage cleanup was only tested on local disk)
 
-### M9 Page builder [ ]
+### M9 Page builder [~]
 
 Decided 2027-01-02. A custom page is a title plus an ordered stack of
 blocks. v1 blocks: Text, Checklist (ticks stay in the browser), Sign-up
