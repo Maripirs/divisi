@@ -11,6 +11,28 @@ approved 2027-01-02.
 
 ## Handoff
 
+- State on 2027-01-02: M7, M8, M9, the demo group changes and the rate limits
+  are all live. Code on prod is `d29d271` (backend and frontend); any later
+  commit on local `main` only touches this file and isn't pushed yet.
+- Next, offered to the owner and not answered yet: three small fixes from the
+  Backlog. (1) Home lists a removed page's homework and responsibilities for
+  admins. (2) Custom pages can't be reordered. (3) The `carpool_events.group_id`
+  foreign key migration: look for orphan rows on prod before adding it, and
+  check it from scratch on a throwaway Postgres. After those: Sing timing on
+  the piece page (M3), then the shared `ui/` primitives (M4).
+- Rate limits (`Backend/app/core/rate_limit.py`): per visitor. The frontend
+  server sends the visitor's address with a shared secret, `CLIENT_IP_SECRET`,
+  set on both Render and the Cloudflare Worker; to rotate it, change both. It
+  is added in `handleFetch` (`Frontend/src/hooks.server.ts`), so server code
+  must call the backend with SvelteKit's `fetch`, never the global one. Per
+  minute: 300 guest, 20 guest password, 10 login or register; group requests 5
+  per 10 minutes. People on one Wi-Fi share these, so raise the login limit
+  before a whole choir registers at once.
+- Demo group (`DEMOSATB`, `Backend/app/services/demo.py`): dates are worked out
+  on read, so homework and rehearsals are always upcoming and the two weekly
+  notes are one and two weeks old. Sign-ups on Responsibilities stay in the
+  visitor's page and the server refuses to save them. Not covered: Carpool (if
+  turned on there) and Sign-up or Poll blocks, which would still save.
 - M1 shipped 2026-12-31: backend `0dd3fd7` live on Render (migration
   `d4a8c2e6f1b3` ran on prod Neon), `OMR_WORKER_URL` and `OMR_WORKER_TOKEN`
   set on Render (via the Render API with the CLI's key; the CLI can't set
