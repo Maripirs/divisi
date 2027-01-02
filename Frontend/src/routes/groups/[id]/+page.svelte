@@ -110,13 +110,6 @@
 		if (!data.gate && !visible.includes(tab)) tab = pickInitialTab(null, visible, hasActiveHomework);
 	});
 
-	// One-time confirmation right after `/groups/new` creates this group —
-	// UX_WIREFRAME.md's Create Group Flow wants a "created" screen with the
-	// join code and quick next actions; shown as a dismissable banner here
-	// rather than a separate route, since a brand-new group is otherwise
-	// just this same admin view.
-	let showCreatedBanner = $state(page.url.searchParams.get('created') === '1');
-
 	/** Tab strip click. On a nicknamed group this also rewrites the address
 	 * bar to that tab's clean URL (`/sfcc/carpool`), shallow, no navigation
 	 * or reload, so a member can copy and share exactly what they're
@@ -148,30 +141,6 @@
 	     element boundary), so this file's own template reads stay on the
 	     equivalent `!`. -->
 	<AppHeader title={data.group!.name} />
-
-	{#if showCreatedBanner}
-		<section class="card card--highlight">
-			<p class="card-eyebrow">{m.groups_created({ name: data.group!.name })}</p>
-			<div class="list-row"><span>{m.groups_join_code()}</span><span class="dim">{data.group!.join_code}</span></div>
-			<p class="card-note">{m.groups_share_join_code()}</p>
-			<div class="btn-row">
-				<button
-					type="button"
-					class="btn btn-outline"
-					onclick={() => {
-						tab = 'members';
-						showCreatedBanner = false;
-					}}
-				>
-					{m.groups_invite_members()}
-				</button>
-				<a class="btn btn-outline" href={lh(`/groups/${data.group!.id}/admin/new-homework`)}>{m.groups_create_homework()}</a>
-				<button type="button" class="btn btn-primary" onclick={() => (showCreatedBanner = false)}>
-					{m.groups_view_group()}
-				</button>
-			</div>
-		</section>
-	{/if}
 
 	{#if isAdmin}
 		<RoleSwitch {mode} onSwitch={switchMode} />

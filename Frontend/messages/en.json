@@ -389,12 +389,8 @@
 	"weekday_sundays": "Sundays",
 	"rehearsal_schedule_label": "{weekday} at {time}",
 
-	"groups_created": "{name} created",
 	"groups_join_code": "Join code",
-	"groups_share_join_code": "Share the join code so singers can view rehearsal tracks with no login.",
 	"groups_invite_members": "Invite members",
-	"groups_create_homework": "Create homework",
-	"groups_view_group": "View group",
 	"groups_viewing_as": "Viewing as {role}",
 	"groups_role_admin": "Admin",
 	"groups_role_member": "Member",

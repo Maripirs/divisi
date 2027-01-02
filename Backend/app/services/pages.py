@@ -50,7 +50,7 @@ STARTER_PAGES = frozenset({GroupPage.homework, GroupPage.tracks, GroupPage.membe
 
 
 def seed_default_page_settings(group_id: str, db: Session) -> None:
-    """Called once at group creation (`app/api/routes/groups.py`): a row for
+    """Called once at group creation (`create_group` in `group_admin.py`): a row for
     every page, with only `STARTER_PAGES` turned on. Groups that already
     existed got their rows from the migrations' own backfills."""
     for page, audience in DEFAULT_AUDIENCE.items():

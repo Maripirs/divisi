@@ -389,12 +389,8 @@
 	"weekday_sundays": "los domingos",
 	"rehearsal_schedule_label": "{weekday} a las {time}",
 
-	"groups_created": "{name} creado",
 	"groups_join_code": "Código de grupo",
-	"groups_share_join_code": "Comparte el código para que los cantantes vean las pistas de ensayo sin necesidad de iniciar sesión.",
 	"groups_invite_members": "Invitar miembros",
-	"groups_create_homework": "Crear tarea",
-	"groups_view_group": "Ver grupo",
 	"groups_viewing_as": "Viendo como {role}",
 	"groups_role_admin": "Administrador/a",
 	"groups_role_member": "Miembro",
