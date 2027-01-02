@@ -21,6 +21,8 @@ export interface NicknameGuestAccess {
 	join_code: string;
 	token: string | null;
 	piece_id: string | null;
+	/** The requested slug, when it names a custom page open to guests. */
+	page_slug: string | null;
 }
 
 function nicknamePath(nickname: string): string {
@@ -65,6 +67,24 @@ export function fetchMemberPieceId(
 	);
 }
 
+/** The group to open `/<nickname>/<slug>` in, when the slug is one of its
+ * custom pages and the caller a member. */
+export function fetchMemberPageGroupId(
+	nickname: string,
+	slug: string,
+	token: string,
+	fetchFn: typeof fetch
+): Promise<string | null> {
+	return orNull(
+		backendJson<{ group_id: string }>(
+			token,
+			`${nicknamePath(nickname)}/pages/${encodeURIComponent(slug.toLowerCase())}`,
+			undefined,
+			fetchFn
+		).then((r) => r.group_id)
+	);
+}
+
 /** The unauthenticated lookup: group name and whether it has a guest
  * password, nothing else. `status` is the Backend's answer when there is
  * no info (404 unknown nickname, 503 unreachable, 429 throttled). */
@@ -85,7 +105,7 @@ export async function fetchNicknamePublic(
  * when there are no guest cookies at all (the common logged-out case). */
 export async function resumeGuestAccess(
 	nickname: string,
-	pieceSlug: string | null,
+	slug: string | null,
 	cookies: Cookies,
 	fetchFn: typeof fetch
 ): Promise<NicknameGuestAccess | null> {
@@ -95,7 +115,7 @@ export async function resumeGuestAccess(
 		backendJson<NicknameGuestAccess>(
 			null,
 			`${nicknamePath(nickname)}/guest-resume`,
-			{ method: 'POST', body: JSON.stringify({ tokens, piece_slug: pieceSlug }) },
+			{ method: 'POST', body: JSON.stringify({ tokens, piece_slug: slug }) },
 			fetchFn
 		)
 	);
@@ -107,14 +127,14 @@ export async function resumeGuestAccess(
 export async function authenticateGuest(
 	nickname: string,
 	password: string,
-	pieceSlug: string | null,
+	slug: string | null,
 	fetchFn: typeof fetch
 ): Promise<{ access: NicknameGuestAccess } | { status: number }> {
 	try {
 		const res = await fetchFn(`${PUBLIC_API_BASE_URL}${nicknamePath(nickname)}/guest-auth`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ password, piece_slug: pieceSlug }),
+			body: JSON.stringify({ password, piece_slug: slug }),
 			signal: AbortSignal.timeout(20_000)
 		});
 		if (res.ok) return { access: (await res.json()) as NicknameGuestAccess };
@@ -127,11 +147,12 @@ export async function authenticateGuest(
 /** Where `reroute` should send a clean path, or `null` to leave it on the
  * `[nickname]` gate routes:
  *
- *  - a signed-in member: `/groups/{id}` for the bare URL or a tab (the
- *    group page reads the tab back out of the address bar), `/piece/{id}`
- *    for a piece slug
+ *  - a signed-in member: `/groups/{id}` for the bare URL, a tab or a custom
+ *    page (the group page reads which out of the address bar),
+ *    `/piece/{id}` for a piece slug
  *  - a returning guest of a password group (holds a guest-token cookie
  *    for it): `/join/{code}`, the guest view, still under the clean URL,
+ *    tabs and custom pages open to guests included,
  *    or `/piece/{id}` for one of the guest view's pieces. The guest player
  *    doesn't get its join code from this answer (a reroute target can't
  *    carry a query string): `routes/piece/[id]/+page.server.ts` sees the
@@ -151,23 +172,22 @@ export async function resolveCleanPath(
 	cookies: Cookies,
 	fetchFn: typeof fetch
 ): Promise<string | null> {
-	const wantsPiece = clean.segment !== null && !isTabSegment(clean.segment);
+	const slug = isTabSegment(clean.segment) ? null : clean.segment;
 	if (token) {
-		if (wantsPiece) {
-			const pieceId = await fetchMemberPieceId(clean.nickname, clean.segment!, token, fetchFn);
+		if (slug !== null) {
+			const pieceId = await fetchMemberPieceId(clean.nickname, slug, token, fetchFn);
 			if (pieceId) return `/piece/${pieceId}`;
+			const groupId = await fetchMemberPageGroupId(clean.nickname, slug, token, fetchFn);
+			if (groupId) return `/groups/${groupId}`;
 		} else {
 			const groupId = await fetchMembershipGroupId(clean.nickname, token, fetchFn);
 			if (groupId) return `/groups/${groupId}`;
 		}
 	}
-	if (wantsPiece) {
-		if (token) return null;
-		const access = await resumeGuestAccess(clean.nickname, clean.segment, cookies, fetchFn);
-		return access?.piece_id ? `/piece/${access.piece_id}` : null;
-	}
-	const access = await resumeGuestAccess(clean.nickname, null, cookies, fetchFn);
-	return access ? `/join/${access.join_code}` : null;
+	const access = await resumeGuestAccess(clean.nickname, slug, cookies, fetchFn);
+	if (!access) return null;
+	if (slug === null || access.page_slug) return `/join/${access.join_code}`;
+	return access.piece_id && !token ? `/piece/${access.piece_id}` : null;
 }
 
 /** The guest player's join code for a logged-out visit to a clean piece

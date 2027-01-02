@@ -59,6 +59,25 @@ export interface GroupPageSettingOut {
 	min_identity: PageMinIdentity;
 }
 
+/** One block of a custom page. `config`'s shape belongs to its `type`, see
+ * `$lib/blocks/registry.ts`; `{}` for a type the Backend doesn't know. */
+export interface PageBlockOut {
+	id: string;
+	type: string;
+	config: Record<string, unknown>;
+}
+
+/** A page an admin built from blocks (M9). Same shape for guests. */
+export interface CustomPageOut {
+	id: string;
+	group_id: string;
+	title: string;
+	slug: string;
+	audience: PageAudience;
+	min_identity: PageMinIdentity;
+	blocks: PageBlockOut[];
+}
+
 /** One distinct free-text guest name pulled from a group's Responsibility
  * signups or Carpool posts/claims/interests (never a real member's own
  * account name), with how many rows across the group carry it. */

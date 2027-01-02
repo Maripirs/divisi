@@ -4,6 +4,7 @@ import { selectDefaultCarpoolEventId } from '$lib/utils/carpool';
 import type { CarpoolPostOut, KnownNameOut, LibraryEntryOut, ResponsibilityScheduleOut, SetListOut } from '$lib/server/backendTypes';
 import type { Actions, PageServerLoad } from './$types';
 import { groupActions } from './actions/group';
+import { customPageActions } from './actions/customPages';
 import { memberActions } from './actions/members';
 import { trackActions } from './actions/tracks';
 import { homeworkActions } from './actions/homework';
@@ -152,6 +153,7 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 // (`./actions/_shared.ts`) for its Backend-error-to-`fail` tail.
 export const actions: Actions = {
 	...groupActions,
+	...customPageActions,
 	...memberActions,
 	...trackActions,
 	...homeworkActions,

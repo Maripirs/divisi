@@ -17,7 +17,8 @@ import {
 	memberTabFromPath,
 	parseCleanPath,
 	pieceHref,
-	segmentForMemberTab
+	segmentForMemberTab,
+	segmentFromPath
 } from './cleanUrls';
 
 const routesDir = new URL('../routes', import.meta.url);
@@ -162,6 +163,14 @@ describe('link builders', () => {
 		expect(cleanTabUrl(current, 'sfcc', 'carpool')).toBe('/sfcc/carpool?view=admin');
 		expect(cleanTabUrl(new URL('https://x/sfcc'), 'sfcc', 'primary')).toBe('/sfcc/homework');
 		expect(cleanTabUrl(current, null, 'carpool')).toBeNull();
+	});
+
+	it('gives a custom page its slug as the address, or as ?tab=', () => {
+		expect(cleanTabUrl(new URL('https://x/sfcc/about?view=admin'), 'sfcc', 'page:picnic')).toBe('/sfcc/picnic?view=admin');
+		expect(groupTabHref(named, 'page:picnic')).toBe('/sfcc/picnic');
+		expect(groupTabHref(plain, 'page:picnic')).toBe('/groups/g1?tab=picnic');
+		expect(segmentFromPath('/sfcc/picnic')).toBe('picnic');
+		expect(segmentFromPath('/groups/abc')).toBeNull();
 	});
 });
 

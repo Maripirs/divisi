@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import EditableCard from '$lib/components/EditableCard.svelte';
+	import { pageWrite } from '$lib/blocks/pageWrite';
 	import { withSubmitting } from '$lib/utils/enhance';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -107,6 +109,39 @@
 	let audienceDraft = $state<Partial<Record<GroupPage, PageAudience>>>(
 		Object.fromEntries(data.pageSettings.map((s) => [s.page, s.audience]))
 	);
+
+	// Custom pages, by id: one made after this tab opened has no draft yet.
+	let customAudienceDraft = $state<Record<string, PageAudience>>({});
+	let deletingPageId = $state<string | null>(null);
+	let deletingPage = $state(false);
+	let deletePageError = $state<string | null>(null);
+	let pageDeleted = $state(false);
+
+	const submitDeletePage: SubmitFunction = (input) => {
+		pageDeleted = false;
+		const settle = pageWrite({
+			busy: (v) => (deletingPage = v),
+			error: (e) => (deletePageError = e),
+			refreshOnFailure: true
+		})(input);
+		return async (settled) => {
+			if (settled.result.type === 'success') {
+				// Not a plain reload: this visit may have started at the page's own
+				// clean URL, which no longer opens anything. The address bar is
+				// already on this tab.
+				await goto(window.location.pathname + window.location.search, {
+					replaceState: true,
+					invalidateAll: true,
+					noScroll: true,
+					keepFocus: true
+				});
+				deletingPage = false;
+				deletingPageId = null;
+				pageDeleted = true;
+				pagesCard?.focus({ preventScroll: true });
+			} else if (typeof settle === 'function') await settle(settled);
+		};
+	};
 
 	const submitRemovePage: SubmitFunction = () => {
 		removingPage = true;
@@ -425,7 +460,54 @@
 				};
 			}}
 		>
-			{#each pagesOn as p (p.page)}
+			{#snippet audienceOptions()}
+				<option value="members">{m.groups_members_only()}</option>
+				<option value="everyone">{m.groups_everyone_guests_too()}</option>
+			{/snippet}
+			{#each pagesOn as p (p.key)}
+				{#if 'customPage' in p}
+					{@const custom = p.customPage}
+					<div class="page-setting-row">
+						<span class="page-name">{p.label}</span>
+						<select
+							name="custom_audience_{custom.id}"
+							aria-label={m.groups_page_audience_label({ page: p.label })}
+							bind:value={
+								() => customAudienceDraft[custom.id] ?? custom.audience, (v) => (customAudienceDraft[custom.id] = v)
+							}
+						>
+							{@render audienceOptions()}
+						</select>
+						<button
+							type="button"
+							class="text-link text-link--danger"
+							aria-label={m.custom_page_delete_label({ page: p.label })}
+							aria-expanded={deletingPageId === custom.id}
+							onclick={() => {
+								deletePageError = null;
+								deletingPageId = deletingPageId === custom.id ? null : custom.id;
+							}}>{m.groups_delete()}</button
+						>
+					</div>
+					{#if deletingPageId === custom.id}
+						<div class="delete-page">
+							<p class="error">{m.custom_page_delete_confirm({ page: p.label })}</p>
+							<div class="btn-row">
+								<button type="button" class="btn btn-outline" onclick={() => (deletingPageId = null)}>
+									{m.action_cancel()}
+								</button>
+								<button
+									type="submit"
+									form="delete-custom-page"
+									class="btn btn-danger"
+									name="pageId"
+									value={custom.id}
+									disabled={deletingPage}>{m.custom_page_delete_yes()}</button
+								>
+							</div>
+						</div>
+					{/if}
+				{:else}
 				<div class="page-setting-row">
 					<span>{p.label}</span>
 					<select
@@ -433,8 +515,7 @@
 						aria-label={m.groups_page_audience_label({ page: p.label })}
 						bind:value={() => audienceDraft[p.page] ?? 'members', (v) => (audienceDraft[p.page] = v)}
 					>
-						<option value="members">{m.groups_members_only()}</option>
-						<option value="everyone">{m.groups_everyone_guests_too()}</option>
+						{@render audienceOptions()}
 					</select>
 					<!-- About has no Remove: these settings live there. -->
 					{#if p.page !== 'about'}
@@ -449,6 +530,7 @@
 						>
 					{/if}
 				</div>
+				{/if}
 			{/each}
 
 			{#if form?.form === 'pageSettings' && form?.error}
@@ -466,6 +548,14 @@
 		<!-- Its buttons are in the rows above, tied in by `form="remove-page"`:
 		     a form can't nest, and removing must not submit unsaved audiences. -->
 		<form id="remove-page" method="POST" action="?/removePage" use:enhance={submitRemovePage}></form>
+		<!-- Same trick for deleting a custom page. -->
+		<form id="delete-custom-page" method="POST" action="?/deleteCustomPage" use:enhance={submitDeletePage}></form>
+		{#if deletePageError}
+			<p class="error" role="alert">{deletePageError}</p>
+		{/if}
+		{#if pageDeleted}
+			<p class="success" role="status">{m.custom_page_deleted()}</p>
+		{/if}
 		{#if form?.form === 'removePage' && form?.error}
 			<p class="error" role="alert">{form.error}</p>
 		{/if}
@@ -651,6 +741,17 @@
 		align-items: center;
 		gap: 0.35rem 0.75rem;
 		padding: 0.35rem 0;
+	}
+
+	.page-name {
+		overflow-wrap: anywhere;
+	}
+
+	.delete-page {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		padding-bottom: 0.5rem;
 	}
 
 	.page-setting-row .text-link {

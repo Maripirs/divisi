@@ -19,6 +19,7 @@ import {
 	type GuestResponsibilityDate,
 	type GuestWeeklyNote
 } from '$lib/api/guest';
+import type { CustomPageOut } from '$lib/server/backendTypes';
 import { selectDefaultCarpoolEventId } from '$lib/utils/carpool';
 
 async function loadVisible<T>(visible: boolean, fallback: T, load: () => Promise<T>): Promise<{ visible: boolean; data: T }> {
@@ -104,6 +105,8 @@ export type GuestJoinResult =
 			// the `about` page's settings rather than one of its own) — always
 			// `[]` when `aboutVisible` is `false`.
 			groupResources: GuestGroupResource[];
+			// Came with the tab list itself: no request per page.
+			customPages: CustomPageOut[];
 	  };
 
 /** Runs every guest fetch and resolves (never rejects) to a `GuestJoinResult`
@@ -160,7 +163,8 @@ export async function loadGuestJoin(
 			carpoolPosts: carpoolResult.posts,
 			aboutVisible: aboutResult.visible,
 			about: aboutResult.data,
-			groupResources: groupResourcesResult.data
+			groupResources: groupResourcesResult.data,
+			customPages: tabs.customPages
 		};
 	} catch (err) {
 		if (err instanceof JoinCodeNotFoundError) return { error: 'not-found' };

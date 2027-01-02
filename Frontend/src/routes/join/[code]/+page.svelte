@@ -25,8 +25,10 @@
 		forgetResponsibilitySignup
 	} from '$lib/utils/responsibilitySignupOwnership';
 	import { clearDemoPreviewGuest, setDemoPreviewGuest } from '$lib/demoPreview';
-	import { computeGuestTabs, type GuestBuiltinTabKey } from './joinTabs';
-	import { guestCleanNickname, guestPieceHref, guestTabFromPath } from '$lib/cleanUrls';
+	import { computeGuestTabs } from './joinTabs';
+	import { guestCleanNickname, guestPieceHref, guestTabFromPath, segmentFromPath } from '$lib/cleanUrls';
+	import { customTabKey, findRequestedTab } from '$lib/pageTabs';
+	import BlockStack from '$lib/blocks/BlockStack.svelte';
 	import { deLocalizeHref } from '$lib/paraglide/runtime';
 	import { formatRehearsalSchedule } from '../../groups/[id]/rehearsalSchedule';
 	import '$lib/styles/shell.css';
@@ -78,17 +80,14 @@
 		};
 	});
 
-	type Tab = GuestBuiltinTabKey;
-	// B31/F36: every guest tab is a plain built-in now that carpool dropped
-	// its own `pages/[slug]` route (`joinTabs.ts`'s `GuestBuiltinTabKey`), so
-	// `Tab` just cycles through the five of them, no separate slug-addressed
-	// state to carry. A stale/missing `?tab=` (or one not actually visible
-	// once `result` resolves) falls back to the first visible tab (`shownTab`
-	// in the markup). A returning guest on a group's
-	// clean URL (`/sfcc/carpool`, rerouted here by `src/hooks.ts`) gets
-	// that tab from the address bar the same way.
-	let tab = $state<Tab>(
-		(page.url.searchParams.get('tab') as Tab | null) ?? guestTabFromPath(deLocalizeHref(page.url.pathname)) ?? 'tracks'
+	// The tab asked for: a tab key, or a custom page's slug straight from the
+	// URL. Anything not actually visible once `result` resolves falls back to
+	// the first visible tab (`shownTab` in the markup). A returning guest on
+	// a group's clean URL (`/sfcc/carpool`, rerouted here by `src/hooks.ts`)
+	// gets that tab from the address bar the same way.
+	const cleanPath = deLocalizeHref(page.url.pathname);
+	let tab = $state<string>(
+		page.url.searchParams.get('tab') ?? guestTabFromPath(cleanPath) ?? segmentFromPath(cleanPath) ?? 'tracks'
 	);
 
 	// Piece links stay on the clean URL (`/sfcc/der-abend`) only for a
@@ -321,7 +320,8 @@
 			{@render serverErrorCard()}
 		{:else if result.group}
 			{@const tabs = computeGuestTabs(result)}
-			{@const shownTab = tabs.some((t) => t.key === tab) ? tab : (tabs[0]?.key ?? 'tracks')}
+			{@const shownTab = findRequestedTab(tab, tabs.map((t) => t.key)) ?? tabs[0]?.key ?? 'tracks'}
+			{@const customPage = result.customPages.find((p) => customTabKey(p.slug) === shownTab)}
 			{@const knownNames = collectKnownNames({
 				responsibilities: result.responsibilities,
 				carpoolPosts: result.carpoolPosts
@@ -363,7 +363,9 @@
 				</div>
 			{/if}
 
-			{#if shownTab === 'homework' && result.homeworkVisible}
+			{#if customPage}
+				<BlockStack page={customPage} />
+			{:else if shownTab === 'homework' && result.homeworkVisible}
 				{#if result.homework.length === 0}
 					<p class="empty">{m.join_no_homework()}</p>
 				{:else}

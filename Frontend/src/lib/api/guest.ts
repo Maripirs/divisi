@@ -3,6 +3,7 @@ import { m } from '$lib/paraglide/messages';
 import { ApiError, fetchOr503 } from './client';
 import type { VoicePart } from '$lib/midi/types';
 import { parsePartScope } from '$lib/notes/sections';
+import type { CustomPageOut } from '$lib/server/backendTypes';
 
 /** Mirrors the Backend's `GuestPieceOut`/`GuestGroupOut` (B6) — one of a
  * group's currently-distributed pieces, as seen by an unauthenticated guest
@@ -480,6 +481,8 @@ export interface GuestTabs {
 	responsibilitiesVisible: boolean;
 	carpoolVisible: boolean;
 	aboutVisible: boolean;
+	/** The custom pages open to guests, blocks included. */
+	customPages: CustomPageOut[];
 	/** The group's own name, for a guest tab's `AppHeader` (same field
 	 * `GuestGroup.groupName` carries on the join landing page). */
 	groupName: string;
@@ -491,6 +494,7 @@ interface GuestTabsResponse {
 	responsibilities_visible: boolean;
 	carpool_visible: boolean;
 	about_visible: boolean;
+	custom_pages: CustomPageOut[];
 	group_name: string;
 }
 
@@ -508,6 +512,7 @@ export async function getGuestTabs(
 		responsibilitiesVisible: body.responsibilities_visible,
 		carpoolVisible: body.carpool_visible,
 		aboutVisible: body.about_visible,
+		customPages: body.custom_pages,
 		groupName: body.group_name
 	};
 }

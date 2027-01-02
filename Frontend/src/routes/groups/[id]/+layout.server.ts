@@ -7,6 +7,7 @@ import { m } from '$lib/paraglide/messages';
 import { lh } from '$lib/i18n';
 import type {
 	CarpoolEventOut,
+	CustomPageOut,
 	GroupMemberOut,
 	GroupOut,
 	GroupPageSettingOut,
@@ -147,7 +148,8 @@ export const load: LayoutServerLoad = async ({ parent, locals, fetch, params, ur
 					teamsEnabled: false,
 					groupResources: [],
 					groupResourcesEnabled: false,
-					pageSettings: []
+					pageSettings: [],
+					customPages: []
 				};
 			}
 		}
@@ -184,7 +186,8 @@ export const load: LayoutServerLoad = async ({ parent, locals, fetch, params, ur
 			carpoolEventsResult,
 			teamsResult,
 			groupResourcesResult,
-			pageSettings
+			pageSettings,
+			customPages
 		] = await Promise.all([
 			fetchPageOrDisabled(backendJson<HomeworkOut[]>(locals.token, `/groups/${group.id}/homework`, undefined, fetch), []),
 			fetchPageOrDisabled(backendJson<GroupMemberOut[]>(locals.token, `/groups/${group.id}/members`, undefined, fetch), []),
@@ -223,7 +226,9 @@ export const load: LayoutServerLoad = async ({ parent, locals, fetch, params, ur
 			// above are already accurate for them.
 			isAdmin
 				? backendJson<GroupPageSettingOut[]>(locals.token, `/groups/${group.id}/page-settings`, undefined, fetch)
-				: Promise.resolve<GroupPageSettingOut[]>([])
+				: Promise.resolve<GroupPageSettingOut[]>([]),
+			// Blocks included, so opening one costs no request of its own.
+			backendJson<CustomPageOut[]>(locals.token, `/groups/${group.id}/custom-pages`, undefined, fetch)
 		]);
 
 		return {
@@ -257,7 +262,8 @@ export const load: LayoutServerLoad = async ({ parent, locals, fetch, params, ur
 			teamsEnabled: teamsResult.enabled,
 			groupResources: groupResourcesResult.data,
 			groupResourcesEnabled: groupResourcesResult.enabled,
-			pageSettings
+			pageSettings,
+			customPages
 		};
 	} catch (err) {
 		if (err instanceof BackendApiError) throw error(err.status, err.message);

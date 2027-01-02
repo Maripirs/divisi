@@ -1,20 +1,32 @@
 import { m } from '$lib/paraglide/messages';
-import type { GroupOut, GroupPage, GroupPageSettingOut } from '$lib/server/backendTypes';
+import { customTabKey, findRequestedTab, type CustomTabKey } from '$lib/pageTabs';
+import type { CustomPageOut, GroupOut, GroupPage, GroupPageSettingOut } from '$lib/server/backendTypes';
 import type { SessionUser } from '../../+layout.server';
 
 /** The eight built-in tabs. `+page.svelte` switches between these with local
  * `$state` (zero navigation). */
 export type BuiltinTabKey = 'primary' | 'tracks' | 'weeklyNotes' | 'members' | 'responsibilities' | 'carpool' | 'teams' | 'about';
 
-export interface GroupTabEntry {
+/** Any tab of the group page: a built-in one or a custom page (M9). */
+export type GroupTabKey = BuiltinTabKey | CustomTabKey;
+
+export interface BuiltinTabEntry {
 	key: BuiltinTabKey;
 	/** The Backend page this tab shows, as `page-settings` names it. */
 	page: GroupPage;
 	label: string;
 }
 
-/** One row of the admin's "Add page" menu. */
-export interface AddablePage extends GroupTabEntry {
+export interface CustomTabEntry {
+	key: CustomTabKey;
+	customPage: CustomPageOut;
+	label: string;
+}
+
+export type GroupTabEntry = BuiltinTabEntry | CustomTabEntry;
+
+/** One built-in page in the admin's "Add page" menu. */
+export interface AddablePage extends BuiltinTabEntry {
 	description: string;
 }
 
@@ -35,6 +47,8 @@ export interface GroupTabData {
 	 * always read `true` because the Backend lets an admin's request through
 	 * regardless of a page's real setting. */
 	pageSettings: GroupPageSettingOut[];
+	/** In display order. Always on, for members too. */
+	customPages: CustomPageOut[];
 }
 
 /** Every page that can be added or removed, in strip order. About isn't
@@ -125,11 +139,13 @@ export function assertUngated<T extends { group?: GroupOut; user?: SessionUser |
 	}
 }
 
-/** The group page's tab list: every page that is on, in order, then About.
+/** The group page's tab list: every built-in page that is on, in order, then
+ * the group's own pages, then About.
  * The same for a member and for an admin in either view. */
 export function computeGroupTabs(data: GroupTabData): GroupTabEntry[] {
 	return [
 		...OPTIONAL_PAGES.filter((p) => isOn(data, p)).map(({ key, page, label }) => ({ key, page, label: label() })),
+		...data.customPages.map((p) => ({ key: customTabKey(p.slug), customPage: p, label: p.title })),
 		{ key: 'about', page: 'about', label: m.groups_about_tab_title() }
 	];
 }
@@ -153,10 +169,10 @@ export function computeAddablePages(data: GroupTabData): AddablePage[] {
  * when Tracks is hidden too. */
 export function pickInitialTab(
 	requested: string | null,
-	visible: readonly BuiltinTabKey[],
+	visible: readonly GroupTabKey[],
 	hasActiveHomework: boolean
-): BuiltinTabKey {
-	const match = visible.find((key) => key === requested);
+): GroupTabKey {
+	const match = findRequestedTab(requested, visible);
 	if (match) return match;
 	if (hasActiveHomework && visible.includes('primary')) return 'primary';
 	return visible.includes('tracks') ? 'tracks' : (visible[0] ?? 'about');

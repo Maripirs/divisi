@@ -4,10 +4,12 @@ import { m } from '$lib/paraglide/messages';
 import { setGuestCookie } from '$lib/server/guestSession';
 import {
 	authenticateGuest,
+	fetchMemberPageGroupId,
 	fetchMemberPieceId,
 	fetchMembershipGroupId,
 	fetchNicknamePublic,
-	resumeGuestAccess
+	resumeGuestAccess,
+	type NicknameGuestAccess
 } from '$lib/server/cleanUrls';
 import { guestTabForSegment, isTabSegment, memberTabForSegment, type NicknameGateData } from '$lib/cleanUrls';
 
@@ -52,25 +54,30 @@ function guestPieceFallback(pieceId: string, joinCode: string): string {
  * player's own code lookup doesn't cover. Either way the old
  * `/piece/{id}?code=...` redirect still works, and the visitor has already
  * passed this group's password, so the code in it is theirs to see. */
-function guestDestination(joinCode: string, segment: string | null, pieceId: string | null): string | null {
-	if (segment !== null && !isTabSegment(segment)) return pieceId ? guestPieceFallback(pieceId, joinCode) : null;
-	const tab = guestTabForSegment(segment);
-	return `/join/${joinCode}${tab ? `?tab=${tab}` : ''}`;
+function guestDestination(access: NicknameGuestAccess, segment: string | null): string | null {
+	if (access.piece_id) return guestPieceFallback(access.piece_id, access.join_code);
+	if (segment !== null && !isTabSegment(segment) && !access.page_slug) return null;
+	const tab = access.page_slug ?? guestTabForSegment(segment);
+	return `/join/${access.join_code}${tab ? `?tab=${tab}` : ''}`;
 }
 
 export async function loadNicknameGate(ctx: GateContext): Promise<{ gate: NicknameGateData }> {
 	const { nickname, segment, token, cookies, fetch } = ctx;
-	const wantsPiece = segment !== null && !isTabSegment(segment);
+	// A piece or custom page; the two share one namespace.
+	const slug = isTabSegment(segment) ? null : segment;
 
 	if (token) {
 		const groupId = await fetchMembershipGroupId(nickname, token, fetch);
 		if (groupId) {
-			if (!wantsPiece) {
+			if (slug === null) {
 				const tab = memberTabForSegment(segment);
 				throw redirect(303, lh(`/groups/${groupId}${tab ? `?tab=${tab}` : ctx.search}`));
 			}
-			const pieceId = await fetchMemberPieceId(nickname, segment!, token, fetch);
+			const pieceId = await fetchMemberPieceId(nickname, slug, token, fetch);
 			if (pieceId) throw redirect(303, lh(`/piece/${pieceId}${ctx.search}`));
+			if (await fetchMemberPageGroupId(nickname, slug, token, fetch)) {
+				throw redirect(303, lh(`/groups/${groupId}?tab=${slug}`));
+			}
 			throw error(404, m.clean_url_piece_not_found());
 		}
 	}
@@ -82,9 +89,9 @@ export async function loadNicknameGate(ctx: GateContext): Promise<{ gate: Nickna
 	}
 
 	if (info.guest_password_required) {
-		const access = await resumeGuestAccess(nickname, wantsPiece ? segment : null, cookies, fetch);
+		const access = await resumeGuestAccess(nickname, slug, cookies, fetch);
 		if (access) {
-			const destination = guestDestination(access.join_code, segment, access.piece_id);
+			const destination = guestDestination(access, segment);
 			if (!destination) throw error(404, m.clean_url_piece_not_found());
 			throw redirect(303, lh(destination));
 		}
@@ -107,14 +114,15 @@ export async function loadNicknameGate(ctx: GateContext): Promise<{ gate: Nickna
  * before it had a guest cookie, and a full load always asks again. On
  * success the per-group guest cookie is set exactly as `/join/{code}/auth`
  * would, then:
- *  - group URL or a tab: back to the same clean URL, which `reroute` now
- *    serves as the guest view (`/join/{code}`), tab included
+ *  - group URL, a tab or a custom page open to guests: back to the same
+ *    clean URL, which `reroute` now serves as the guest view
+ *    (`/join/{code}`), on that tab
  *  - piece URL: back to the same clean URL too, which `reroute` now serves
  *    as the guest player (`/piece/{id}`, code looked up server-side by its
  *    load, never in the address bar). A signed-in non-member, or a
  *    response with no token to put in the cookie, goes to
  *    `/piece/{id}?code=...` instead (see `guestPieceFallback`). A slug that
- *    isn't one of the group's shared pieces lands on the group.
+ *    guests can't open lands on the group.
  *
  * History works out as it does for a tab URL: the player sits on the
  * same clean URL the gate was on, and any later load of it (cookie now
@@ -129,9 +137,9 @@ export async function unlockNicknameGate(
 ) {
 	const form = await request.formData();
 	const password = String(form.get('password') ?? '');
-	const wantsPiece = segment !== null && !isTabSegment(segment);
+	const slug = isTabSegment(segment) ? null : segment;
 
-	const result = await authenticateGuest(nickname, password, wantsPiece ? segment : null, fetchFn);
+	const result = await authenticateGuest(nickname, password, slug, fetchFn);
 	if ('status' in result) {
 		if (result.status === 401) return fail(401, { unlockError: 'wrong' as const });
 		if (result.status === 429) return fail(429, { unlockError: 'throttled' as const });
@@ -143,9 +151,10 @@ export async function unlockNicknameGate(
 	const { access } = result;
 	if (access.token) setGuestCookie(cookies, access.join_code, access.token);
 	const groupPath = `/${nickname.toLowerCase()}`;
-	if (wantsPiece && access.piece_id) {
+	if (access.piece_id) {
 		if (access.token && !token) throw redirect(303, lh(`${groupPath}/${segment!.toLowerCase()}`));
 		throw redirect(303, lh(guestPieceFallback(access.piece_id, access.join_code)));
 	}
-	throw redirect(303, lh(`${groupPath}${segment && !wantsPiece ? `/${segment.toLowerCase()}` : ''}`));
+	const opens = segment !== null && (slug === null || access.page_slug);
+	throw redirect(303, lh(`${groupPath}${opens ? `/${segment.toLowerCase()}` : ''}`));
 }

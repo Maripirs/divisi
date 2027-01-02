@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { memberTabFromPath } from '$lib/cleanUrls';
-import type { GroupPage } from '$lib/server/backendTypes';
+import type { CustomPageOut, GroupPage } from '$lib/server/backendTypes';
 import { computeAddablePages, computeGroupTabs, pickInitialTab, type GroupTabData } from './groupTabs';
 
 const allEnabled: GroupTabData = {
@@ -11,8 +11,19 @@ const allEnabled: GroupTabData = {
 	responsibilitiesEnabled: true,
 	carpoolEnabled: true,
 	teamsEnabled: true,
-	pageSettings: []
+	pageSettings: [],
+	customPages: []
 };
+
+const customPage = (title: string, slug: string): CustomPageOut => ({
+	id: `id-${slug}`,
+	group_id: 'g1',
+	title,
+	slug,
+	audience: 'members',
+	min_identity: 'anyone',
+	blocks: []
+});
 
 const ALL_PAGES: GroupPage[] = [
 	'homework',
@@ -72,6 +83,15 @@ describe('computeGroupTabs', () => {
 		expect(computeGroupTabs(admin)).toEqual(computeGroupTabs(member));
 	});
 
+	it('puts custom pages after the built-in ones and before About, in the order given, for everyone', () => {
+		const customPages = [customPage('Tour', 'tour'), customPage('Picnic', 'picnic')];
+		const member = computeGroupTabs({ ...allEnabled, teamsEnabled: false, customPages });
+		expect(keys(member).slice(-4)).toEqual(['carpool', 'page:tour', 'page:picnic', 'about']);
+		expect(member.at(-2)).toEqual({ key: 'page:picnic', customPage: customPages[1], label: 'Picnic' });
+		const admin = computeGroupTabs({ ...adminData(['homework']), customPages });
+		expect(keys(admin)).toEqual(['primary', 'page:tour', 'page:picnic', 'about']);
+	});
+
 	it('always keeps About, even if its setting is off', () => {
 		expect(keys(computeGroupTabs(adminData([])))).toEqual(['about']);
 	});
@@ -96,6 +116,14 @@ describe('pickInitialTab', () => {
 	it('opens a requested tab the viewer can see', () => {
 		expect(pickInitialTab('carpool', visible, true)).toBe('carpool');
 		expect(pickInitialTab(memberTabFromPath('/sfcc/weekly-notes'), visible, false)).toBe('weeklyNotes');
+	});
+
+	it('opens a custom page by its slug, and never mistakes one for a built-in tab', () => {
+		const withPages = [...visible, 'page:picnic', 'page:primary'] as const;
+		expect(pickInitialTab('picnic', withPages, true)).toBe('page:picnic');
+		expect(pickInitialTab('PICNIC', withPages, true)).toBe('page:picnic');
+		expect(pickInitialTab('primary', withPages, false)).toBe('primary');
+		expect(pickInitialTab('deleted-page', withPages, false)).toBe('tracks');
 	});
 
 	it('falls back to the landing tab for a hidden, unknown, or missing request', () => {

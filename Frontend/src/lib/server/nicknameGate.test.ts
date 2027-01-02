@@ -20,6 +20,8 @@ interface Group {
 	members: string[];
 	pieces: Record<string, string>;
 	guestPieces: Record<string, string>;
+	pages: string[];
+	guestPages: string[];
 }
 
 const sfcc: Group = {
@@ -29,7 +31,9 @@ const sfcc: Group = {
 	password: 's3cret',
 	members: ['member-token'],
 	pieces: { 'der-abend': 'piece-1', 'old-song': 'piece-archived' },
-	guestPieces: { 'der-abend': 'piece-1' }
+	guestPieces: { 'der-abend': 'piece-1' },
+	pages: ['picnic', 'private'],
+	guestPages: ['picnic']
 };
 
 /** A stand-in for the Backend's `/nicknames/...` routes, with the same
@@ -49,6 +53,7 @@ function fakeBackend(group: Group) {
 		if (!match || match[1] !== group.nickname) return respond(404);
 		const [, , rest] = match;
 		const pieceFor = (slug: string | null | undefined) => (slug ? (group.guestPieces[slug] ?? null) : null);
+		const pageFor = (slug: string | null | undefined) => (slug && group.guestPages.includes(slug) ? slug : null);
 		if (rest === 'public') {
 			return respond(200, { group_name: group.name, nickname: group.nickname, guest_password_required: group.password !== null });
 		}
@@ -59,15 +64,19 @@ function fakeBackend(group: Group) {
 			const pieceId = group.pieces[rest.slice('pieces/'.length)];
 			return auth && group.members.includes(auth) && pieceId ? respond(200, { group_id: group.id, piece_id: pieceId }) : respond(404);
 		}
+		if (rest.startsWith('pages/')) {
+			const known = group.pages.includes(rest.slice('pages/'.length));
+			return auth && group.members.includes(auth) && known ? respond(200, { group_id: group.id }) : respond(404);
+		}
 		if (rest === 'guest-auth') {
 			if (group.password === null) return respond(403);
 			if (body.password !== group.password) return respond(401);
-			return respond(200, { join_code: JOIN_CODE, token: 'fresh-guest-token', piece_id: pieceFor(body.piece_slug) });
+			return respond(200, { join_code: JOIN_CODE, token: 'fresh-guest-token', piece_id: pieceFor(body.piece_slug), page_slug: pageFor(body.piece_slug) });
 		}
 		if (rest === 'guest-resume') {
 			if (group.password === null) return respond(403);
 			if (!(body.tokens as string[]).includes('valid-guest-token')) return respond(401);
-			return respond(200, { join_code: JOIN_CODE, token: null, piece_id: pieceFor(body.piece_slug) });
+			return respond(200, { join_code: JOIN_CODE, token: null, piece_id: pieceFor(body.piece_slug), page_slug: pageFor(body.piece_slug) });
 		}
 		return respond(404);
 	}) as typeof fetch;
@@ -314,6 +323,38 @@ describe('resolveCleanPath (the reroute answer)', () => {
 		const { cookies } = cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' });
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: null }, null, cookies, fetchFn)).toBeNull();
 		expect(await resolveCleanPath({ nickname: 'sfcc', segment: null }, 'member-token', cookies, fetchFn)).toBe('/groups/group-1');
+	});
+});
+
+describe('custom pages on a clean URL', () => {
+	const guestCookies = () => cookieJar({ divisi_guest_ABCD2345: 'valid-guest-token' }).cookies;
+	const at = (segment: string) => ({ nickname: 'sfcc', segment });
+
+	it('reroutes members to the group and returning guests to the guest view', async () => {
+		const { fetchFn } = fakeBackend(group);
+		const none = cookieJar().cookies;
+		expect(await resolveCleanPath(at('private'), 'member-token', none, fetchFn)).toBe('/groups/group-1');
+		expect(await resolveCleanPath(at('picnic'), null, guestCookies(), fetchFn)).toBe(`/join/${JOIN_CODE}`);
+		expect(await resolveCleanPath(at('picnic'), 'someone-else', guestCookies(), fetchFn)).toBe(`/join/${JOIN_CODE}`);
+		expect(await resolveCleanPath(at('private'), null, guestCookies(), fetchFn)).toBeNull();
+		expect(await resolveCleanPath(at('picnic'), null, none, fetchFn)).toBeNull();
+	});
+
+	it('the gate sends whoever has access to the page, by ?tab=', async () => {
+		const { fetchFn } = fakeBackend(group);
+		const gate = (segment: string, token: string | null, cookies: Cookies) =>
+			thrown(loadNicknameGate({ nickname: 'sfcc', segment, token, cookies, fetch: fetchFn, search: '' }));
+		expect(await gate('private', 'member-token', cookieJar().cookies)).toMatchObject({ location: '/groups/group-1?tab=private' });
+		expect(await gate('picnic', null, guestCookies())).toMatchObject({ location: `/join/${JOIN_CODE}?tab=picnic` });
+		expect((await gate('private', null, guestCookies())).status).toBe(404);
+	});
+
+	it('unlocking goes back to the page, or to the group for one guests cannot open', async () => {
+		const { fetchFn } = fakeBackend(group);
+		const unlock = (segment: string) =>
+			thrown(unlockNicknameGate('sfcc', segment, passwordRequest('s3cret'), cookieJar().cookies, fetchFn));
+		expect(await unlock('picnic')).toMatchObject({ location: '/sfcc/picnic' });
+		expect(await unlock('private')).toMatchObject({ location: '/sfcc' });
 	});
 });
 

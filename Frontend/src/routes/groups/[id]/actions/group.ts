@@ -12,9 +12,15 @@ function putPageSettings(
 	token: string | null,
 	groupId: string,
 	pages: { page: GroupPage; enabled?: boolean; audience?: PageAudience }[],
-	fetch: typeof globalThis.fetch
+	fetch: typeof globalThis.fetch,
+	customPages: { id: string; audience: PageAudience }[] = []
 ) {
-	return backendFetch(token, `/groups/${groupId}/page-settings`, { method: 'PUT', body: JSON.stringify({ pages }) }, fetch);
+	return backendFetch(
+		token,
+		`/groups/${groupId}/page-settings`,
+		{ method: 'PUT', body: JSON.stringify({ pages, custom_pages: customPages }) },
+		fetch
+	);
 }
 
 export const groupActions = {
@@ -72,18 +78,23 @@ export const groupActions = {
 	// `audience_*` select per page that is on, and only the audience is sent,
 	// so this can't turn a page on or off. About is the exception: it can't
 	// be removed, so saving also repairs a group whose About was turned off
-	// back when that was possible.
+	// back when that was possible. Custom pages are `custom_audience_*`.
 	updatePageSettings: async ({ request, locals, fetch, params }) => {
 		const form = await request.formData();
-		const pages = [...form.entries()]
-			.filter(([key]) => key.startsWith('audience_'))
-			.map(([key, value]) => {
-				const page = key.slice('audience_'.length) as GroupPage;
-				const audience: PageAudience = value === 'everyone' ? 'everyone' : 'members';
-				return page === 'about' ? { page, audience, enabled: true } : { page, audience };
-			});
+		const audiences = (prefix: string) =>
+			[...form.entries()]
+				.filter(([key]) => key.startsWith(prefix))
+				.map(([key, value]) => {
+					const audience: PageAudience = value === 'everyone' ? 'everyone' : 'members';
+					return { name: key.slice(prefix.length), audience };
+				});
+		const pages = audiences('audience_').map(({ name, audience }) => {
+			const page = name as GroupPage;
+			return page === 'about' ? { page, audience, enabled: true } : { page, audience };
+		});
+		const customPages = audiences('custom_audience_').map(({ name, audience }) => ({ id: name, audience }));
 
-		return runAction('pageSettings', () => putPageSettings(locals.token, params.id, pages, fetch));
+		return runAction('pageSettings', () => putPageSettings(locals.token, params.id, pages, fetch, customPages));
 	},
 
 	// Admin-only: turn one page on or off. Its audience and its content stay

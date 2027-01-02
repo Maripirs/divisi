@@ -13,20 +13,23 @@
 	import CarpoolTab from './tabs/CarpoolTab.svelte';
 	import TeamsTab from './tabs/TeamsTab.svelte';
 	import AboutTab from './tabs/AboutTab.svelte';
-	import { computeAddablePages, computeGroupTabs, pickInitialTab, type BuiltinTabKey } from './groupTabs';
+	import { computeAddablePages, computeGroupTabs, pickInitialTab, type GroupTabKey } from './groupTabs';
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
 	import { deLocalizeHref } from '$lib/paraglide/runtime';
-	import { cleanTabUrl, memberTabFromPath } from '$lib/cleanUrls';
+	import { cleanTabUrl, memberTabFromPath, segmentFromPath } from '$lib/cleanUrls';
+	import { customTabKey } from '$lib/pageTabs';
+	import BlockStack from '$lib/blocks/BlockStack.svelte';
+	import PageEditor from '$lib/blocks/PageEditor.svelte';
 	import { isPastDueDate } from '$lib/utils/dates';
 	import type { ActionData, PageData } from './$types';
 
 	let { data, form }: { data: PageData; form: ActionData } = $props();
 
-	// The seven built-in tabs switch with local `$state` (zero navigation) —
-	// see `groupTabs.ts`.
-	type Tab = BuiltinTabKey;
+	// Every tab switches with local `$state` (zero navigation), see
+	// `groupTabs.ts`.
+	type Tab = GroupTabKey;
 
 	// Admin mode is a *view* of this same group page, not a separate
 	// destination (UX_WIREFRAME.md's Admin Experience) — reachable via the
@@ -74,7 +77,8 @@
 	// The pages that are on, the same list in member and admin view, and the
 	// ones an admin can add. See `groupTabs.ts`.
 	const tabs = $derived(data.gate ? [] : computeGroupTabs(data));
-	const addable = $derived(isAdmin && mode === 'admin' ? computeAddablePages(data) : []);
+	const canAddPages = $derived(isAdmin && mode === 'admin');
+	const addable = $derived(canAddPages ? computeAddablePages(data) : []);
 	const hasActiveHomework = $derived(data.homework.some((hw) => hw.due_date === null || !isPastDueDate(hw.due_date)));
 
 	// Homework (the "primary" tab) is the default landing tab only while
@@ -88,9 +92,11 @@
 	// the requested tab is actually reachable.
 	// Clean URLs: `/sfcc/carpool` renders this route (see `src/hooks.ts`'s
 	// `reroute`) with the address bar left on the clean URL, so the tab
-	// segment is read back from it. An explicit `?tab=` still wins.
+	// segment, or a custom page's slug, is read back from it. An explicit
+	// `?tab=` still wins.
+	const cleanPath = deLocalizeHref(page.url.pathname);
 	const requestedTab =
-		(page.url.searchParams.get('tab') as Tab | null) ?? memberTabFromPath(deLocalizeHref(page.url.pathname));
+		page.url.searchParams.get('tab') ?? memberTabFromPath(cleanPath) ?? segmentFromPath(cleanPath);
 	// The initial tab only: later tab changes are the strip's own clicks.
 	// svelte-ignore state_referenced_locally
 	let tab = $state<Tab>(
@@ -102,6 +108,8 @@
 					hasActiveHomework
 				)
 	);
+
+	const customPage = $derived(data.customPages.find((p) => customTabKey(p.slug) === tab));
 
 	// The open tab can drop out of the strip later: its page was removed, here
 	// or by another admin. Land where a fresh visit would.
@@ -149,12 +157,21 @@
 	<GroupTabStrip
 		{tabs}
 		active={tab}
+		canAdd={canAddPages}
 		{addable}
 		error={form?.form === 'addPage' && 'error' in form ? form.error : undefined}
 		onSelect={selectTab}
 	/>
 
-	{#if tab === 'primary'}
+	{#if customPage}
+		{#if isAdmin && mode === 'admin'}
+			{#key customPage.id}
+				<PageEditor page={customPage} />
+			{/key}
+		{:else}
+			<BlockStack page={customPage} />
+		{/if}
+	{:else if tab === 'primary'}
 		<HomeworkTab {data} {form} {mode} />
 	{:else if tab === 'tracks'}
 		<TracksTab {data} {form} {mode} />

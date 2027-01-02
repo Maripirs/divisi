@@ -1,8 +1,10 @@
-import type { BuiltinTabKey } from '../routes/groups/[id]/groupTabs';
+import { customTabSlug } from './pageTabs';
+import type { BuiltinTabKey, GroupTabKey } from '../routes/groups/[id]/groupTabs';
 import type { GuestBuiltinTabKey } from '../routes/join/[code]/joinTabs';
 
 /** Clean URLs: a group's optional nickname (`/sfcc`), its tab deep links
- * (`/sfcc/carpool`), and its pieces' short names (`/sfcc/der-abend`).
+ * (`/sfcc/carpool`), and the short names of its pieces and custom pages
+ * (`/sfcc/der-abend`), which share one namespace.
  *
  * The Backend owns every rule about which nicknames and slugs are allowed
  * (`Backend/app/services/clean_urls.py`); this module only needs to know
@@ -111,8 +113,8 @@ export function guestTabForSegment(segment: string | null): GuestBuiltinTabKey |
 	return GROUP_TAB_SEGMENTS.find((t) => t.segment === segment.toLowerCase())?.guest ?? null;
 }
 
-export function segmentForMemberTab(tab: BuiltinTabKey): string {
-	return GROUP_TAB_SEGMENTS.find((t) => t.member === tab)?.segment ?? 'tracks';
+export function segmentForMemberTab(tab: GroupTabKey): string {
+	return customTabSlug(tab) ?? GROUP_TAB_SEGMENTS.find((t) => t.member === tab)?.segment ?? 'tracks';
 }
 
 /** The member tab a de-localized pathname deep-links to (`/sfcc/carpool`
@@ -125,6 +127,12 @@ export function memberTabFromPath(pathname: string): BuiltinTabKey | null {
 
 export function guestTabFromPath(pathname: string): GuestBuiltinTabKey | null {
 	return guestTabForSegment(parseCleanPath(pathname)?.segment ?? null);
+}
+
+/** The second segment itself (`/sfcc/picnic` -> `picnic`), for a page whose
+ * tab list decides whether it names a custom page. */
+export function segmentFromPath(pathname: string): string | null {
+	return parseCleanPath(pathname)?.segment ?? null;
 }
 
 /** What the `[nickname=nickname]` gate pages render from (built by
@@ -156,8 +164,8 @@ export function groupHref(group: GroupLinkTarget, query = ''): string {
 
 /** A group page tab: `/sfcc/carpool`, or `/groups/{id}?tab=carpool`, with
  * `query` (`?view=admin`) merged in either way. */
-export function groupTabHref(group: GroupLinkTarget, tab: BuiltinTabKey, query = ''): string {
-	const base = group.nickname ? `/${group.nickname}/${segmentForMemberTab(tab)}` : `/groups/${group.id}?tab=${tab}`;
+export function groupTabHref(group: GroupLinkTarget, tab: GroupTabKey, query = ''): string {
+	const base = group.nickname ? `/${group.nickname}/${segmentForMemberTab(tab)}` : `/groups/${group.id}?tab=${customTabSlug(tab) ?? tab}`;
 	return withQuery(base, query);
 }
 
@@ -211,7 +219,7 @@ export function guestPieceHref(
  * group's page: `/sfcc/<segment>` with any other query params (`view`,
  * `event`) kept and a stale `?tab=` dropped. `null` when the group has no
  * nickname (the page then leaves the URL alone). Unlocalized. */
-export function cleanTabUrl(current: URL, nickname: string | null | undefined, tab: BuiltinTabKey): string | null {
+export function cleanTabUrl(current: URL, nickname: string | null | undefined, tab: GroupTabKey): string | null {
 	if (!nickname) return null;
 	const params = new URLSearchParams(current.search);
 	params.delete('tab');
