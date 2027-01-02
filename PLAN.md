@@ -11,15 +11,14 @@ approved 2027-01-02.
 
 ## Handoff
 
-- State on 2027-01-02: M7, M8, M9, the demo group changes and the rate limits
-  are all live. Code on prod is `d29d271` (backend and frontend); any later
-  commit on local `main` only touches this file and isn't pushed yet.
-- Next, offered to the owner and not answered yet: three small fixes from the
-  Backlog. (1) Home lists a removed page's homework and responsibilities for
-  admins. (2) Custom pages can't be reordered. (3) The `carpool_events.group_id`
-  foreign key migration: look for orphan rows on prod before adding it, and
-  check it from scratch on a throwaway Postgres. After those: Sing timing on
-  the piece page (M3), then the shared `ui/` primitives (M4).
+- State on 2027-01-02: M7, M8, M9, the demo group changes, the rate limits,
+  Home without removed pages and reordering custom pages are all live. Code on
+  prod is `0adc0c1` (backend and frontend).
+- Next: push migration `f2b6d8a4c1e9` (`carpool_events.group_id` foreign key,
+  one unique `join_code` index). Committed on local `main`, not pushed: a push
+  runs it on prod. Prod had no orphan rows on 2027-01-02, and it passed on a
+  throwaway Postgres, up and down, with `alembic check` clean. After that: Sing
+  timing on the piece page (M3), then the shared `ui/` primitives (M4).
 - Rate limits (`Backend/app/core/rate_limit.py`): per visitor. The frontend
   server sends the visitor's address with a shared secret, `CLIENT_IP_SECRET`,
   set on both Render and the Cloudflare Worker; to rotate it, change both. It
@@ -309,7 +308,7 @@ set-password link, never a temporary password. Released
 **Tasks (Claude):**
 - [x] Migration and `require_superadmin` dependency
 - [x] Set-password link on `PasswordResetToken` with its own expiry; the raw token is never logged
-- [x] Group deletion service covering every table that points at a group (`carpool_events.group_id` has no FK on prod, see Backlog) and stored files
+- [x] Group deletion service covering every table that points at a group and stored files
 - [x] `group_requests` table, public request route and form
 - [x] Admin routes and `/admin` page (groups, admins, requests)
 
@@ -352,10 +351,8 @@ on each side, with no migration:**
 
 ## Backlog
 
-- Page builder leftovers: reordering pages, a minimum identity control in the UI (API only today), a browser check of the demo admin preview's read-only blocks.
+- Page builder leftovers: a minimum identity control in the UI (API only today), a browser check of the demo admin preview's read-only blocks.
 - Forgot-password still logs its raw reset link (needed until email sending exists).
-- Home still lists homework and responsibilities from a removed page for admins (the backend always lets admins through).
-- Schema drift older than M1, found by `alembic check` on a fresh Postgres (2026-12-31): `carpool_events.group_id` has no foreign key to `groups.id` in the migrations (the model declares one), and `groups.join_code` is a unique constraint plus a plain index where the model wants one unique index. Uniqueness holds either way; the missing FK allows orphan carpool events. Fix with one migration, checked from scratch
 - Repeats: all modes play written order; expand repeats together (engine `measurePlayOrder` plus a play-order clock).
 - Sing-along S4 pitch-line overlay: geometry in `practice/pitchLine.ts` exists, unused.
 - `assignVoiceParts`: all-unnumbered or colliding voice numbers still use mean-pitch order.
