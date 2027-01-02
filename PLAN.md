@@ -245,22 +245,25 @@ Human-only checks on real devices and accounts.
 - [ ] Carpool board and guest posting; carpool map once a Google Maps API key is set
 - [ ] Lyric generation on "The Challenge of Thor": generate, review, AI-edit spot fixes, approve
 
-### M7 Page list and Add page [~]
+### M7 Page list and Add page [?]
 
 Decided 2027-01-02. Admins see only the pages that are on, and add the rest
 when they want them. "On" is the existing `GroupPageSettings.enabled`;
-removing a page turns it off and never deletes its data.
+removing a page turns it off and never deletes its data. Built on `main`, not
+pushed. Release order: backend first, then frontend (the old API rejects the
+new partial page-settings updates).
 
 **Acceptance criteria:**
-- [ ] Admin and member views list the same pages; no off page shows in either
-- [ ] "+ Add page" at the end of the admin tab strip offers every built-in page that is off; adding one opens it
-- [ ] A page can be removed from Settings, and adding it back restores its content
-- [ ] A new group starts with Homework, Tracks, Members and About; existing groups keep what they have on
-- [ ] Backend pytest and frontend `check` / `test` / `build` green
+- [x] Admin and member views list the same pages; no off page shows in either
+- [x] "+ Add page" at the end of the admin tab strip offers every built-in page that is off; adding one opens it
+- [x] A page can be removed from Settings, and adding it back restores its content
+- [x] A new group starts with Homework, Tracks, Members and About; existing groups keep what they have on
+- [x] Backend pytest and frontend `check` / `test` / `build` green
 
 **Tasks (Claude):**
-- [ ] Backend: seed all 8 rows, only the 4 starters enabled; demo seed keeps every page on; tests
-- [ ] Frontend: drop the admin bypass and "Show only active pages" (`adminPagesPref.ts`); Add page menu; Pages card with audience and Remove; en and es strings
+- [x] Backend: seed all 8 rows, only the 4 starters enabled; demo seed keeps every page on; tests
+- [x] Frontend: drop the admin bypass and "Show only active pages" (`adminPagesPref.ts`); Add page menu; Pages card with audience and Remove; en and es strings
+- [x] Guest join link keeps working when Tracks is closed but another page is open
 
 **Tasks (Human):**
 - [ ] Remove Teams from the groups that don't use it
@@ -326,6 +329,7 @@ on each side, with no migration:**
 
 ## Backlog
 
+- Home still lists homework and responsibilities from a removed page for admins (the backend always lets admins through).
 - Schema drift older than M1, found by `alembic check` on a fresh Postgres (2026-12-31): `carpool_events.group_id` has no foreign key to `groups.id` in the migrations (the model declares one), and `groups.join_code` is a unique constraint plus a plain index where the model wants one unique index. Uniqueness holds either way; the missing FK allows orphan carpool events. Fix with one migration, checked from scratch
 - Repeats: all modes play written order; expand repeats together (engine `measurePlayOrder` plus a play-order clock).
 - Sing-along S4 pitch-line overlay: geometry in `practice/pitchLine.ts` exists, unused.
