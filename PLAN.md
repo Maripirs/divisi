@@ -330,7 +330,6 @@ on each side, with no migration:**
 
 ## Backlog
 
-- Prod `uploads` bucket: 43,009 leftover test files deleted 2027-01-02 (backup in `~/divisi-backups/storage-orphans-2027-01-02`; tests have been kept off prod storage since `0186767`). 13 unreferenced real scores were kept on purpose, listed as the files over 20 KB in the backup's `manifest.json`; decide whether to delete them.
 - Rate limits see the frontend server's IP in prod, so login and the group request form likely share one limit across all visitors; forward the real client IP.
 - Forgot-password still logs its raw reset link (needed until email sending exists).
 - Home still lists homework and responsibilities from a removed page for admins (the backend always lets admins through).
