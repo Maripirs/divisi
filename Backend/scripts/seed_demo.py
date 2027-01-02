@@ -352,9 +352,11 @@ def ensure_group(api: ApiClient) -> dict[str, Any]:
     return created
 
 
-# Must list every `GroupPage` (`tests/test_groups.py` checks it): the demo
-# shows all of them.
-ALL_PAGES = ("homework", "tracks", "weekly_notes", "members", "responsibilities", "carpool", "teams", "about")
+# Between them, these two must list every `GroupPage`
+# (`tests/test_groups.py` checks it).
+DEMO_PAGES = ("homework", "tracks", "weekly_notes", "members", "responsibilities", "carpool", "about")
+# Left out of the demo on purpose.
+OFF_PAGES = ("teams",)
 
 # Pages the demo opens to unauthenticated guests. `tracks` is already
 # `everyone` by default (see `app/services/pages.py`'s `DEFAULT_AUDIENCE`);
@@ -364,7 +366,7 @@ GUEST_VISIBLE_PAGES = ("homework", "weekly_notes", "responsibilities", "about")
 
 
 def seed_page_settings(api: ApiClient, group_id: str) -> None:
-    """Turn every page on (a new group starts with only a few), and open
+    """Turn `DEMO_PAGES` on and `OFF_PAGES` off, and open
     `GUEST_VISIBLE_PAGES` to guests with `audience=everyone`. The other
     pages keep their audience. Safe to re-run."""
     print("\n== page visibility ==")
@@ -375,11 +377,12 @@ def seed_page_settings(api: ApiClient, group_id: str) -> None:
             "pages": [
                 {"page": page, "enabled": True}
                 | ({"audience": "everyone"} if page in GUEST_VISIBLE_PAGES else {})
-                for page in ALL_PAGES
+                for page in DEMO_PAGES
             ]
+            + [{"page": page, "enabled": False} for page in OFF_PAGES]
         },
     )
-    print(f"  on: {', '.join(ALL_PAGES)}")
+    print(f"  on: {', '.join(DEMO_PAGES)}")
     print(f"  opened to guests: {', '.join(GUEST_VISIBLE_PAGES)}")
 
 

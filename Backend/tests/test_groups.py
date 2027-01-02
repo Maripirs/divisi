@@ -1,5 +1,5 @@
 from app.db.models import GroupPage
-from scripts.seed_demo import GUEST_VISIBLE_PAGES, seed_page_settings
+from scripts.seed_demo import DEMO_PAGES, GUEST_VISIBLE_PAGES, OFF_PAGES, seed_page_settings
 
 
 def _register_and_login(client, email, name="Name", password="hunter22"):
@@ -269,7 +269,7 @@ def test_page_turned_off_and_on_again_keeps_its_content(client):
     assert client.get(notes_url, headers=member_headers).json() == before
 
 
-def test_demo_group_keeps_every_page_on(client):
+def test_demo_group_page_settings(client):
     admin_headers = _register_and_login(client, "pg-demo@example.com")
     group_id = client.post("/groups", json={"name": "G"}, headers=admin_headers).json()["id"]
 
@@ -280,7 +280,8 @@ def test_demo_group_keeps_every_page_on(client):
 
     seed_page_settings(Api(), group_id)
     rows = client.get(f"/groups/{group_id}/page-settings", headers=admin_headers).json()
-    assert {row["page"] for row in rows if row["enabled"]} == {page.value for page in GroupPage}
+    assert {*DEMO_PAGES, *OFF_PAGES} == {page.value for page in GroupPage}
+    assert {row["page"] for row in rows if row["enabled"]} == set(DEMO_PAGES)
     assert {row["page"] for row in rows if row["audience"] == "everyone"} == {"tracks", *GUEST_VISIBLE_PAGES}
 
 
