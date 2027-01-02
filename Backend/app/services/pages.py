@@ -11,8 +11,9 @@ B23 briefly extended the three gate functions below to also accept a
 `GroupCustomPage` row in place of a `GroupPage` enum member, so a custom
 page carried its own `status`/`audience`/`min_identity` directly instead
 of a separate `GroupPageSettings` row. B31 dropped `GroupCustomPage`
-entirely (carpool, its only template, is now a built-in `GroupPage`), so
-these gates are back down to the single `GroupPage`-only code path.
+entirely (carpool, its only template, is now a built-in `GroupPage`). M9's
+custom pages go through the gates again, as `AnyPage`: a `CustomPage` is
+always on and carries its own `audience`/`min_identity`.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from sqlalchemy.orm import Session
 
 from app.db.models import CustomPage, GroupPage, GroupPageSettings, GroupRole, PageAudience, PageMinIdentity
 from app.services.groups import group_role
+
+AnyPage = GroupPage | CustomPage
 
 # Audiences match the pre-B12 behavior exactly, so seeding a brand-new group and
 # backfilling an existing one (see the B12 migration) agree on defaults:
@@ -115,9 +118,11 @@ def _get_settings(group_id: str, page: GroupPage, db: Session) -> GroupPageSetti
     )
 
 
-def _effective(group_id: str, page: GroupPage, db: Session) -> tuple[bool, PageAudience, PageMinIdentity, str]:
-    """`(enabled, audience, min_identity, label)` for a built-in page,
-    looked up via `GroupPageSettings`."""
+def _effective(group_id: str, page: AnyPage, db: Session) -> tuple[bool, PageAudience, PageMinIdentity, str]:
+    """`(enabled, audience, min_identity, label)`: a built-in page's via
+    `GroupPageSettings`, a custom page's from its own row."""
+    if isinstance(page, CustomPage):
+        return True, page.audience, page.min_identity, "Page"
     settings = _get_settings(group_id, page, db)
     if settings is None:
         # Every group should have a row per built-in page (seeded at
@@ -136,7 +141,7 @@ def _effective_settings(group_id: str, page: GroupPage, db: Session) -> tuple[bo
     return enabled, audience
 
 
-def require_guest_page_access(group_id: str, page: GroupPage, db: Session) -> None:
+def require_guest_page_access(group_id: str, page: AnyPage, db: Session) -> None:
     """Gate for the unauthenticated `/guest/*` routes: the page must be
     both enabled and audience=everyone. Same generic 404 the pre-B12
     `guest_homework_visible` check used — nothing here should tell an
@@ -148,7 +153,7 @@ def require_guest_page_access(group_id: str, page: GroupPage, db: Session) -> No
         )
 
 
-def guest_can_access(group_id: str, page: GroupPage, db: Session) -> bool:
+def guest_can_access(group_id: str, page: AnyPage, db: Session) -> bool:
     enabled, audience, _min_identity, _label = _effective(group_id, page, db)
     return enabled and audience == PageAudience.everyone
 
@@ -164,7 +169,7 @@ def guest_can_access_any(group_id: str, db: Session) -> bool:
     )
 
 
-def require_saved_identity(group_id: str, page: GroupPage, db: Session) -> None:
+def require_saved_identity(group_id: str, page: AnyPage, db: Session) -> None:
     """B19 gate for a *write* by an anonymous participant: if the page's
     `min_identity` is `saved`, a local-only client must run "Save across
     devices" first. The 403 detail starts with `SAVE_REQUIRED:` so the
@@ -178,7 +183,7 @@ def require_saved_identity(group_id: str, page: GroupPage, db: Session) -> None:
         )
 
 
-def require_member_page_access(group_id: str, page: GroupPage, user_id: str, db: Session) -> None:
+def require_member_page_access(group_id: str, page: AnyPage, user_id: str, db: Session) -> None:
     """Gate for authenticated member routes. Admins always pass regardless
     of the page's settings (per B12's acceptance criteria); everyone else
     just needs the page enabled — `audience` doesn't restrict members

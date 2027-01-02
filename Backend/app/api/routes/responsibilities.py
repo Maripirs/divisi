@@ -46,6 +46,7 @@ from app.db.models import (
 from app.db.session import get_db
 from app.services.actors import (
     authorize_page_write_actor,
+    claim_guest_match,
     is_group_admin,
     resolve_existing_actor,
     resolve_or_mint_actor,
@@ -53,11 +54,7 @@ from app.services.actors import (
 from app.services.common import get_or_404
 from app.services.groups import get_group_or_404, group_role, require_admin, require_member
 from app.services.pages import require_member_page_access
-from app.services.participants import (
-    find_guest_matches,
-    merge_participant,
-    set_participant_cookie,
-)
+from app.services.participants import set_participant_cookie
 from app.services.responsibilities import role_coverage, signup_display_name
 
 router = APIRouter(tags=["responsibilities"])
@@ -663,26 +660,7 @@ def create_signup(
         payload.display_name,
     )
 
-    if actor.is_anonymous and payload.claim_user_id:
-        # B21 "is this you?" confirm: re-validate the claim server-side
-        # (never trust the client's confirmation blind) against the same
-        # `find_guest_matches` the name-matches endpoint used, then fold
-        # this call's actor into that existing guest row. The safety
-        # boundary lives entirely in `find_guest_matches`: it only ever
-        # returns another *guest* already in this exact group, so this can
-        # never claim a real member/admin account.
-        claim_name = payload.display_name or actor.name
-        matches = find_guest_matches(db, group_id, claim_name)
-        if not any(u.id == payload.claim_user_id for u in matches):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="That participant isn't a guest match for this name in this group",
-            )
-        target = db.get(User, payload.claim_user_id)
-        assert target is not None
-        if actor.id != target.id:
-            merge_participant(db, source=actor, target=target)
-        actor = target
+    actor = claim_guest_match(group_id, actor, payload.claim_user_id, payload.display_name, db)
 
     is_admin = authorize_page_write_actor(group_id, GroupPage.responsibilities, actor, db)
 

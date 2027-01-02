@@ -318,6 +318,28 @@ class PageBlock(Base):
     )
 
 
+class BlockResponse(Base):
+    """One person's answer to one item of a `PageBlock`: a name on a sign-up,
+    a vote. Shared by every block type that takes answers. `item_id` is an id
+    inside the block's `config`, and `value` whatever the type's own schema
+    validated (empty when naming the item says it all). Written only while
+    holding the block's row lock (`app.services.block_responses`)."""
+
+    __tablename__ = "block_responses"
+    # Also the index for reading a block's responses.
+    __table_args__ = (UniqueConstraint("block_id", "item_id", "user_id", name="uq_block_response"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    block_id: Mapped[str] = mapped_column(String, ForeignKey("page_blocks.id"), nullable=False)
+    item_id: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=False)
+    value: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now, nullable=False
+    )
+
+
 class OwnerType(str, enum.Enum):
     user = "user"
     group = "group"

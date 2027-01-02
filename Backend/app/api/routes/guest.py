@@ -19,7 +19,7 @@ check a visitor's entered member password before letting them in with the
 code.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -49,6 +49,8 @@ from app.api.schemas import (
     WeeklyNoteOut,
 )
 from app.api.deps import get_optional_participant
+from app.api.schemas.custom_pages import GuestBlockResponseIn, PageBlockOut
+from app.blocks.base import Viewer
 from app.core.config import get_settings
 from app.core.join_codes import normalize_join_code
 from app.core.rate_limit import rate_limit_guest
@@ -58,6 +60,7 @@ from app.db.models import (
     CarpoolPost,
     CarpoolPostDirection,
     CarpoolPostStatus,
+    CustomPage,
     Distribution,
     Group,
     GroupMembership,
@@ -79,10 +82,17 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.rendering.pipeline import RenderError, is_midi_file, render_file_path, render_manifest
+from app.services import block_responses
+from app.services.actors import (
+    authorize_page_write_actor,
+    claim_guest_match,
+    resolve_existing_actor,
+    resolve_or_mint_actor,
+)
 from app.services.carpool import list_events_ordered, serialize_posts
-from app.services.custom_pages import custom_pages_out
+from app.services.custom_pages import custom_pages_out, get_custom_page_or_404
 from app.services.pages import guest_can_access, guest_can_access_any, require_guest_page_access
-from app.services.participants import find_guest_matches
+from app.services.participants import find_guest_matches, set_participant_cookie
 from app.services.responsibilities import role_coverage, signup_display_name
 from app.services.teams import team_out
 from app.storage.files import resolve_existing_source_path
@@ -463,9 +473,18 @@ def list_guest_group_resources(
     )
 
 
+def _guest_viewer(participant: User | None) -> Viewer:
+    """Never an admin, whoever the cookie belongs to."""
+    return Viewer(user_id=participant.id if participant else None, is_admin=False)
+
+
 @router.get("/{join_code}/tabs", response_model=GuestTabsOut)
 def get_guest_tabs(
-    join_code: str, password: str | None = None, token: str | None = None, db: Session = Depends(get_db)
+    join_code: str,
+    password: str | None = None,
+    token: str | None = None,
+    db: Session = Depends(get_db),
+    maybe_participant: User | None = Depends(get_optional_participant),
 ) -> GuestTabsOut:
     """F31 fast-follow: `pages/[slug]/+page.server.ts` needs to know which
     of homework/weekly_notes/responsibilities/carpool are guest-visible to
@@ -480,7 +499,8 @@ def get_guest_tabs(
     `CarpoolEvent` query at all), one call instead of several.
 
     M9: also returns the custom pages open to guests, blocks included, so
-    any number of them costs a guest no request at all.
+    any number of them costs a guest no request at all. `maybe_participant`
+    (the `divisi_participant` cookie) marks their own answers.
 
     B31: carpool joined this list as a built-in `GroupPage` once the
     generic `GroupCustomPage` system (and the `custom_pages` field this
@@ -501,9 +521,59 @@ def get_guest_tabs(
         responsibilities_visible=_visible(GroupPage.responsibilities),
         carpool_visible=_visible(GroupPage.carpool),
         about_visible=_visible(GroupPage.about),
-        custom_pages=custom_pages_out(group.id, db, guest=True),
+        custom_pages=custom_pages_out(group.id, _guest_viewer(maybe_participant), db, guest=True),
         group_name=group.name,
     )
+
+
+def _guest_custom_page_or_404(join_code: str, page_id: str, db: Session = Depends(get_db)) -> CustomPage:
+    page = get_custom_page_or_404(_get_group_by_join_code_or_404(join_code, db).id, page_id, db)
+    require_guest_page_access(page.group_id, page, db)
+    return page
+
+
+@router.put("/{join_code}/custom-pages/{page_id}/blocks/{block_id}/items/{item_id}/response", response_model=PageBlockOut)
+def respond_as_guest(
+    block_id: str,
+    item_id: str,
+    payload: GuestBlockResponseIn,
+    response: Response,
+    page: CustomPage = Depends(_guest_custom_page_or_404),
+    db: Session = Depends(get_db),
+    maybe_participant: User | None = Depends(get_optional_participant),
+) -> PageBlockOut:
+    """The guest side of `custom_pages.respond`, with the identity flow every
+    guest write shares: this device's participant, or one minted here, or the
+    earlier guest they say they are (`claim_user_id`)."""
+    actor = resolve_or_mint_actor(db, None, maybe_participant, payload.local_id, payload.display_name)
+    actor = claim_guest_match(page.group_id, actor, payload.claim_user_id, payload.display_name, db)
+    authorize_page_write_actor(page.group_id, page, actor, db)
+    viewer = _guest_viewer(actor)
+    block = block_responses.lock_block_or_404(page, block_id, db)
+    block_responses.respond(block, item_id, actor, payload.value, viewer, db)
+    db.commit()
+    if actor.is_anonymous:
+        set_participant_cookie(response, actor, payload.local_id)
+    return block_responses.block_out(block, viewer, db)
+
+
+@router.delete(
+    "/{join_code}/custom-pages/{page_id}/blocks/{block_id}/items/{item_id}/response", response_model=PageBlockOut
+)
+def withdraw_response_as_guest(
+    block_id: str,
+    item_id: str,
+    local_id: str | None = None,
+    page: CustomPage = Depends(_guest_custom_page_or_404),
+    db: Session = Depends(get_db),
+    maybe_participant: User | None = Depends(get_optional_participant),
+) -> PageBlockOut:
+    actor = resolve_existing_actor(local_id, None, maybe_participant, db)
+    authorize_page_write_actor(page.group_id, page, actor, db)
+    block = block_responses.lock_block_or_404(page, block_id, db)
+    block_responses.withdraw(block, item_id, actor, db)
+    db.commit()
+    return block_responses.block_out(block, _guest_viewer(actor), db)
 
 
 def _get_guest_carpool_event_or_404(group_id: str, event_id: str, db: Session) -> CarpoolEvent:

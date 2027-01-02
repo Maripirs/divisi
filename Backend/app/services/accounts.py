@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.db.models import (
     Annotation,
     AnnotationShare,
+    BlockResponse,
     CarpoolEvent,
     CarpoolPost,
     CarpoolRiderInterest,
@@ -46,6 +47,7 @@ from app.db.models import (
 DELETED_USER_ROWS = (
     ResponsibilitySignup.user_id,
     TeamSignup.user_id,
+    BlockResponse.user_id,
     PieceMarkupMark.user_id,
     OmrJob.user_id,
     PasswordResetToken.user_id,
@@ -75,6 +77,7 @@ ACTIVITY_MODELS = (
     ResponsibilitySignup,
     Annotation,
     TeamSignup,
+    BlockResponse,
     CarpoolPost,
     CarpoolSeatClaim,
     CarpoolRiderInterest,
@@ -145,8 +148,8 @@ def delete_user_and_owned_data(db: Session, user: User) -> None:
     - `CarpoolPost`s: deleted, after every `CarpoolSeatClaim` /
       `CarpoolRiderInterest` on them (by anyone). Their own claims and
       interests on other people's posts are deleted as well.
-    - Everything in `DELETED_USER_ROWS` (signups, team signups, personal
-      markup, OMR jobs, reset tokens, OAuth links, memberships): deleted.
+    - Everything in `DELETED_USER_ROWS` (signups, team signups, answers
+      on custom pages, personal markup, OMR jobs, reset tokens, OAuth links, memberships): deleted.
     - Everything in `NULLED_USER_COLUMNS` (created_by/reviewed_by on
       group content): nulled, the row survives.
     """

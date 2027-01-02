@@ -39,6 +39,7 @@ from app.core.security import (
 )
 from app.db.models import (
     Annotation,
+    BlockResponse,
     CarpoolPost,
     CarpoolRiderInterest,
     CarpoolSeatClaim,
@@ -168,6 +169,7 @@ def claim_participant(
         ],
         responsibility_signups=count(ResponsibilitySignup),
         team_signups=count(TeamSignup),
+        block_responses=count(BlockResponse),
         carpool_posts=count(CarpoolPost),
         carpool_seat_claims=count(CarpoolSeatClaim),
         carpool_rider_interests=count(CarpoolRiderInterest),

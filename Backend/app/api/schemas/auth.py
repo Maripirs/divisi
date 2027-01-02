@@ -144,6 +144,7 @@ class ParticipantClaimOut(BaseModel):
     group_ids: list[str] = []
     responsibility_signups: int = 0
     team_signups: int = 0
+    block_responses: int = 0
     carpool_posts: int = 0
     carpool_seat_claims: int = 0
     carpool_rider_interests: int = 0

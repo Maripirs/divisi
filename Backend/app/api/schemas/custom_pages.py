@@ -11,6 +11,10 @@ class PageBlockOut(BaseModel):
     id: str
     type: str
     config: dict[str, Any]
+    # What this caller may see of the answers, as the type's handler decided.
+    # `None` for a type nobody answers.
+    responses: dict[str, Any] | None = None
+    response_count: int = 0
 
 
 class CustomPageOut(BaseModel):
@@ -44,7 +48,26 @@ class PageBlockCreate(BaseModel):
 
 
 class PageBlockUpdate(BaseModel):
+    """`remove_responses` is how many answers the admin agreed to lose by
+    removing what they answered. With more at stake the save is refused."""
+
     config: dict[str, Any]
+    remove_responses: int = 0
+
+
+class BlockResponseIn(BaseModel):
+    """`value` is checked against the type's own schema, and empty for most."""
+
+    value: dict[str, Any] = {}
+
+
+class GuestBlockResponseIn(BlockResponseIn):
+    """The same identity fields every guest write carries, see
+    `ResponsibilitySignupCreate`."""
+
+    local_id: str | None = None
+    display_name: str | None = None
+    claim_user_id: str | None = None
 
 
 class BlockOrderUpdate(BaseModel):

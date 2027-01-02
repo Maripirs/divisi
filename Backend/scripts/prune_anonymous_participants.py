@@ -9,7 +9,7 @@ deletes the ones that are:
 
   - older than `--days` (default 30), and
   - carry no real activity: zero `ResponsibilitySignup`, `Annotation`,
-    `TeamSignup`, `CarpoolPost`, `CarpoolSeatClaim`, or
+    `TeamSignup`, `BlockResponse`, `CarpoolPost`, `CarpoolSeatClaim`, or
     `CarpoolRiderInterest` rows.
 
 A participant with any of those is kept untouched (that is real work

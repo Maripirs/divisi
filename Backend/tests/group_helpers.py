@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.db.models import (
     Annotation,
     AnnotationShare,
+    BlockResponse,
     CarpoolEvent,
     CarpoolPost,
     CarpoolPostKind,
@@ -77,7 +78,10 @@ def populate_group(db, name, admin, member, guest, version_file=None, pdf_file=N
     seed_default_page_settings(group.id, db)
     add(db, GroupResource(group_id=group.id, label="Drive", url="https://example.com"))
     page = add(db, CustomPage(group_id=group.id, title="Picnic", slug="picnic", position=0))
-    add(db, PageBlock(page_id=page.id, type="text", position=0, config={"text": "Bring a dish"}))
+    dishes = {"title": "", "items": [{"id": "pie", "text": "Pie", "limit": None}]}
+    block = add(db, PageBlock(page_id=page.id, type="signup", position=0, config=dishes))
+    for user in (member, guest):
+        add(db, BlockResponse(block_id=block.id, item_id="pie", user_id=user.id, value={}))
 
     piece = add(db, Piece(title=f"{name} piece", owner_type=OwnerType.group, owner_id=group.id, slug="piece"))
     version = add(

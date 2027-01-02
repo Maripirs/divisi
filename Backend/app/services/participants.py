@@ -59,6 +59,7 @@ from app.db.models import (
     User,
     WeeklyNote,
 )
+from app.services.block_responses import merge_responses
 from app.services.common import as_utc
 
 
@@ -181,6 +182,8 @@ def merge_participant(db: Session, source: User, target: User) -> None:
     - `TeamSignup`: repointed, dropping a `source` row that would collide
       on `(role_id, user_id)` (its `text_value`/`contact` fill in `target`'s
       only where `target`'s are empty).
+    - `BlockResponse`: repointed, `target`'s own answer winning where only one
+      can stay (see `merge_responses`).
     - `CarpoolPost`: repointed, `display_name` kept as typed (it's
       captured-at-post-time history by design, see the model).
     - `CarpoolSeatClaim` / `CarpoolRiderInterest`: repointed. Neither has
@@ -290,6 +293,8 @@ def merge_participant(db: Session, source: User, target: User) -> None:
         if not tgt_t.contact and src_t.contact:
             tgt_t.contact = src_t.contact
         db.delete(src_t)
+
+    merge_responses(source, target, db)
 
     # Carpool posts, repointed with their typed `display_name` intact.
     db.query(CarpoolPost).filter(CarpoolPost.user_id == source.id).update(

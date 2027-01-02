@@ -11,13 +11,22 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException, status
-from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.schemas.custom_pages import CustomPageOut, PageBlockOut
+from app.blocks.base import Viewer
 from app.blocks.registry import BLOCK_TYPES
 from app.db.models import CustomPage, PageAudience, PageBlock
+from app.services.block_responses import (
+    blocks_out,
+    delete_block_responses,
+    invalid,
+    lock_block_or_404,
+    lock_blocks,
+    reconfigure,
+    validated,
+)
 from app.services.clean_urls import unique_page_slug
 
 MAX_PAGES_PER_GROUP = 20
@@ -25,41 +34,23 @@ MAX_BLOCKS_PER_PAGE = 30
 PAGE_TITLE_MAX_LENGTH = 60
 
 
-def _invalid(detail: str) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
-
-
 def _clean_title(raw: str) -> str:
     title = " ".join(raw.split())
     if not title:
-        raise _invalid("Give the page a title")
+        raise invalid("Give the page a title")
     if len(title) > PAGE_TITLE_MAX_LENGTH:
-        raise _invalid(f"A page title can be up to {PAGE_TITLE_MAX_LENGTH} characters long")
+        raise invalid(f"A page title can be up to {PAGE_TITLE_MAX_LENGTH} characters long")
     return title
 
 
 def _clean_config(block_type: str, config: dict[str, Any]) -> dict[str, Any]:
     handler = BLOCK_TYPES.get(block_type)
     if handler is None:
-        raise _invalid("Unknown block type")
-    try:
-        return handler.config.model_validate(config).model_dump(mode="json")
-    except ValidationError as exc:
-        error = exc.errors()[0]
-        if error["type"] == "value_error":
-            raise _invalid(str(error["ctx"]["error"])) from exc
-        where = ".".join(map(str, error["loc"]))
-        raise _invalid(f"{where}: {error['msg']}") from exc
+        raise invalid("Unknown block type")
+    return validated(handler.config, config)
 
 
-def block_out(block: PageBlock) -> PageBlockOut:
-    """A type this version doesn't know (written by a newer one) is listed,
-    so reordering still works, but its config is held back: only its handler
-    would know who may see it."""
-    return PageBlockOut(id=block.id, type=block.type, config=block.config if block.type in BLOCK_TYPES else {})
-
-
-def page_out(page: CustomPage, blocks: list[PageBlock]) -> CustomPageOut:
+def page_out(page: CustomPage, blocks: list[PageBlockOut]) -> CustomPageOut:
     return CustomPageOut(
         id=page.id,
         group_id=page.group_id,
@@ -67,24 +58,27 @@ def page_out(page: CustomPage, blocks: list[PageBlock]) -> CustomPageOut:
         slug=page.slug,
         audience=page.audience,
         min_identity=page.min_identity,
-        blocks=[block_out(block) for block in blocks],
+        blocks=blocks,
     )
 
 
-def custom_pages_out(group_id: str, db: Session, guest: bool = False) -> list[CustomPageOut]:
+def custom_pages_out(group_id: str, viewer: Viewer, db: Session, guest: bool = False) -> list[CustomPageOut]:
     """The group's pages with their blocks, in order. With `guest`, only the
     ones open to everyone."""
     query = db.query(CustomPage).filter(CustomPage.group_id == group_id)
     if guest:
         query = query.filter(CustomPage.audience == PageAudience.everyone)
     pages = query.order_by(CustomPage.position, CustomPage.id).all()
-    blocks: dict[str, list[PageBlock]] = {page.id: [] for page in pages}
-    if pages:
-        for block in (
-            db.query(PageBlock).filter(PageBlock.page_id.in_(blocks)).order_by(PageBlock.position, PageBlock.id)
-        ):
-            blocks[block.page_id].append(block)
-    return [page_out(page, blocks[page.id]) for page in pages]
+    blocks = (
+        db.query(PageBlock)
+        .filter(PageBlock.page_id.in_([page.id for page in pages]))
+        .order_by(PageBlock.position, PageBlock.id)
+        .all()
+    )
+    by_page: dict[str, list[PageBlockOut]] = {page.id: [] for page in pages}
+    for block, out in zip(blocks, blocks_out(blocks, viewer, db), strict=True):
+        by_page[block.page_id].append(out)
+    return [page_out(page, by_page[page.id]) for page in pages]
 
 
 def get_custom_page_or_404(group_id: str, page_id: str, db: Session, lock: bool = False) -> CustomPage:
@@ -106,13 +100,6 @@ def page_blocks(page: CustomPage, db: Session) -> list[PageBlock]:
         .order_by(PageBlock.position, PageBlock.id)
         .all()
     )
-
-
-def _get_block_or_404(page: CustomPage, block_id: str, db: Session) -> PageBlock:
-    block = db.query(PageBlock).filter(PageBlock.id == block_id, PageBlock.page_id == page.id).first()
-    if block is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Block not found")
-    return block
 
 
 def create_page(group_id: str, title: str, db: Session) -> CustomPage:
@@ -140,8 +127,12 @@ def rename_page(page: CustomPage, title: str) -> None:
     page.title = _clean_title(title)
 
 
-def delete_page(page: CustomPage, db: Session) -> None:
-    db.query(PageBlock).filter(PageBlock.page_id == page.id).delete(synchronize_session=False)
+def delete_page(page: CustomPage, confirmed: int, db: Session) -> None:
+    """`confirmed`, here and below, is how many answers the admin agreed to
+    lose, see `block_responses`."""
+    blocks = db.query(PageBlock).filter(PageBlock.page_id == page.id)
+    delete_block_responses([block.id for block in lock_blocks(blocks, db)], confirmed, db)
+    blocks.delete(synchronize_session=False)
     db.delete(page)
 
 
@@ -161,14 +152,16 @@ def add_block(page: CustomPage, block_type: str, config: dict[str, Any], db: Ses
     return block
 
 
-def update_block(page: CustomPage, block_id: str, config: dict[str, Any], db: Session) -> PageBlock:
-    block = _get_block_or_404(page, block_id, db)
-    block.config = _clean_config(block.type, config)
+def update_block(page: CustomPage, block_id: str, config: dict[str, Any], confirmed: int, db: Session) -> PageBlock:
+    block = lock_block_or_404(page, block_id, db)
+    reconfigure(block, _clean_config(block.type, config), confirmed, db)
     return block
 
 
-def delete_block(page: CustomPage, block_id: str, db: Session) -> None:
-    db.delete(_get_block_or_404(page, block_id, db))
+def delete_block(page: CustomPage, block_id: str, confirmed: int, db: Session) -> None:
+    block = lock_block_or_404(page, block_id, db)
+    delete_block_responses([block.id], confirmed, db)
+    db.delete(block)
 
 
 def reorder_blocks(page: CustomPage, block_ids: list[str], db: Session) -> list[PageBlock]:

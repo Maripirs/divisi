@@ -77,6 +77,7 @@ HANDLED_USER_FKS = {
     ("carpool_seat_claims", "user_id"),
     ("carpool_rider_interests", "user_id"),
     ("team_signups", "user_id"),
+    ("block_responses", "user_id"),
 }
 
 
