@@ -330,6 +330,7 @@ on each side, with no migration:**
 
 ## Backlog
 
+- Prod `uploads` bucket holds about 43,000 objects (239 MB) and the database uses under 100. Nearly all are 8 to 1,025 byte files from August and September 2026, which look like test runs writing to prod storage; none of that volume since. Clean up by listing what no `piece_versions` or `omr_jobs` row references, and make `tests/conftest.py` force local storage so it can't recur.
 - Rate limits see the frontend server's IP in prod, so login and the group request form likely share one limit across all visitors; forward the real client IP.
 - Forgot-password still logs its raw reset link (needed until email sending exists).
 - Home still lists homework and responsibilities from a removed page for admins (the backend always lets admins through).
