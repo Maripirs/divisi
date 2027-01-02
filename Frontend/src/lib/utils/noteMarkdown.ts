@@ -20,7 +20,7 @@ function escapeHtml(text: string): string {
 		.replace(/'/g, '&#39;');
 }
 
-const LINK_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
+export const LINK_SCHEME_RE = /^(?:https?:\/\/|mailto:)/i;
 
 // **bold** and [text](url) — the only inline styling supported. Both run
 // after escaping, so their marker characters (`**`, `[`, `]`, `(`, `)`) are
