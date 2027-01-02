@@ -9,7 +9,9 @@ reimplementing (and risking drifting from) library.py's rules.
 
 from __future__ import annotations
 
+import logging
 import shutil
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +31,7 @@ from app.db.models import (
     OwnerType,
     Piece,
     PieceMarkupMark,
+    PieceRehearsalNote,
     PieceVersion,
     SetListItem,
     VersionSource,
@@ -41,6 +44,8 @@ from app.services.clean_urls import unique_piece_slug
 from app.services.common import get_or_404
 from app.services.groups import group_role  # noqa: F401  (re-exported for existing `from app.services.pieces import group_role` call sites; home is now app/services/groups.py)
 from app.storage.files import delete_file, load_file, save_file
+
+logger = logging.getLogger("divisi.pieces")
 
 # Lyric text only exists as a MusicXML construct in this codebase -- a
 # MIDI file (or anything else) never carries `has_lyrics=True`.
@@ -394,58 +399,87 @@ def publish_version(version: PieceVersion, user, db: Session) -> PieceVersion:
     return version
 
 
-def delete_piece(piece: Piece, db: Session) -> None:
-    """F5 edit panel: delete a track entirely, not just one of its files —
-    a harder, less-reversible action than anything else in this module, so
-    the route calling this gates it behind `_require_review_authority`
-    (group admin, or the owner for a personal piece), same as
-    approve/reject/default-tempo.
+@dataclass
+class DeletedPieceFiles:
+    """What `delete_piece_rows` left behind in storage, for
+    `reclaim_piece_files` to delete once the rows are really gone."""
+
+    paths: set[str] = field(default_factory=set)
+    version_ids: list[str] = field(default_factory=list)
+    job_ids: list[str] = field(default_factory=list)
+
+
+def delete_piece_rows(piece_ids: list[str], db: Session) -> DeletedPieceFiles:
+    """Delete these pieces and every row that hangs off them, without
+    committing or touching storage.
 
     No `ondelete="CASCADE"` on any of these FKs (this codebase keeps DB
-    constraints minimal, per `models.py`'s own comments) — so every child
+    constraints minimal, per `models.py`'s own comments), so every child
     row needs an explicit delete here, ordered leaves-first so nothing
     trips its own FK on the way out. `Homework.piece_id` is the one
-    exception: nullable by design ("an assignment can exist before a piece
-    is picked" — see `Homework`'s doc comment), so a homework entry
-    survives its piece being deleted, just pointing at nothing again.
-    Storage files (`file_path`/`pdf_file_path`) are reclaimed via
-    `delete_file` for every version being removed, best-effort — see its
-    own doc comment for why a storage-cleanup failure never blocks this.
-    """
-    versions = db.query(PieceVersion).filter(PieceVersion.piece_id == piece.id).all()
-    version_ids = [v.id for v in versions]
-    annotation_ids = [a.id for a in db.query(Annotation.id).filter(Annotation.piece_id == piece.id)]
+    exception: nullable by design (an assignment can exist before a piece
+    is picked), so a homework entry survives its piece being deleted."""
+    files = DeletedPieceFiles()
+    if not piece_ids:
+        return files
+    versions = db.query(PieceVersion).filter(PieceVersion.piece_id.in_(piece_ids)).all()
+    files.version_ids = [v.id for v in versions]
+    for version in versions:
+        files.paths.update(p for p in (version.file_path, version.pdf_file_path) if p)
+    # "Generate music from PDF" jobs: their result may already have been
+    # imported as a version or not yet; either way nothing reads the
+    # uploaded scan or the output once the piece is gone.
+    jobs = db.query(OmrJob).filter(OmrJob.piece_id.in_(piece_ids)).all()
+    files.job_ids = [j.id for j in jobs]
+    files.paths.update(j.source_file_path for j in jobs if j.source_file_path)
 
+    annotation_ids = [a.id for a in db.query(Annotation.id).filter(Annotation.piece_id.in_(piece_ids))]
     if annotation_ids:
         db.query(AnnotationShare).filter(AnnotationShare.annotation_id.in_(annotation_ids)).delete(
             synchronize_session=False
         )
-    db.query(Annotation).filter(Annotation.piece_id == piece.id).delete(synchronize_session=False)
-    db.query(PieceMarkupMark).filter(PieceMarkupMark.piece_id == piece.id).delete(synchronize_session=False)
-    db.query(SetListItem).filter(SetListItem.piece_id == piece.id).delete(synchronize_session=False)
-    if version_ids:
-        db.query(Distribution).filter(Distribution.piece_version_id.in_(version_ids)).delete(
+    if files.version_ids:
+        db.query(Distribution).filter(Distribution.piece_version_id.in_(files.version_ids)).delete(
             synchronize_session=False
         )
-    for version in versions:
-        delete_file(version.file_path)
-        delete_file(version.pdf_file_path)
-    db.query(PieceVersion).filter(PieceVersion.piece_id == piece.id).delete(synchronize_session=False)
-    # "Generate music from PDF" jobs tagged with this piece — their derived
-    # result may already have been imported as a version (deleted just
-    # above) or not yet; either way the job row FK's `pieces.id`, so it
-    # goes before the piece does. Their uploaded scan and output dir go
-    # too (best-effort, like the version files): nothing reads them once
-    # the row is gone.
-    jobs = db.query(OmrJob).filter(OmrJob.piece_id == piece.id).all()
-    storage_dir = Path(get_settings().storage_dir)
-    for job in jobs:
-        delete_file(job.source_file_path)
-        # Same layout as `app/jobs/omr_jobs.py`'s `_job_output_dir`.
-        shutil.rmtree(storage_dir / "omr_jobs" / job.id, ignore_errors=True)
-    db.query(OmrJob).filter(OmrJob.piece_id == piece.id).delete(synchronize_session=False)
-    db.query(Homework).filter(Homework.piece_id == piece.id).update(
+    for model in (Annotation, PieceMarkupMark, SetListItem, PieceRehearsalNote, PieceVersion, OmrJob):
+        db.query(model).filter(model.piece_id.in_(piece_ids)).delete(synchronize_session=False)
+    db.query(Homework).filter(Homework.piece_id.in_(piece_ids)).update(
         {Homework.piece_id: None}, synchronize_session=False
     )
-    db.delete(piece)
+    db.query(Piece).filter(Piece.id.in_(piece_ids)).delete(synchronize_session=False)
+    return files
+
+
+def reclaim_piece_files(files: DeletedPieceFiles, db: Session) -> None:
+    """Delete the stored files of already-deleted pieces. Call only after
+    the commit, so a rolled-back delete never loses a file. A path any
+    surviving version or job still points at is kept, and `delete_file`
+    never touches bundled fixtures. Never raises: the rows are gone, and
+    a leftover file is not worth failing the request over."""
+    try:
+        in_use: set[str] = set()
+        if files.paths:
+            for column in (PieceVersion.file_path, PieceVersion.pdf_file_path, OmrJob.source_file_path):
+                in_use.update(row[0] for row in db.query(column).filter(column.in_(files.paths)))
+        for path in files.paths - in_use:
+            delete_file(path)
+        storage_dir = Path(get_settings().storage_dir)
+        for job_id in files.job_ids:
+            # Same layout as `app/jobs/omr_jobs.py`'s `_job_output_dir`.
+            shutil.rmtree(storage_dir / "omr_jobs" / job_id, ignore_errors=True)
+        for version_id in files.version_ids:
+            discard_render_cache(version_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("Failed to reclaim storage for deleted pieces", exc_info=True)
+
+
+def delete_piece(piece: Piece, db: Session) -> None:
+    """F5 edit panel: delete a track entirely, not just one of its files, a
+    harder, less-reversible action than anything else in this module, so
+    the route calling this gates it behind `_require_review_authority`
+    (group admin, or the owner for a personal piece), same as
+    approve/reject/default-tempo."""
+    files = delete_piece_rows([piece.id], db)
     db.commit()
+    reclaim_piece_files(files, db)
