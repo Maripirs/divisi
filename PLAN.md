@@ -331,7 +331,6 @@ on each side, with no migration:**
 ## Backlog
 
 - Page builder leftovers: reordering pages, a minimum identity control in the UI (API only today), a browser check of the demo admin preview's read-only blocks.
-- Rate limits see the frontend server's IP in prod, so login and the group request form likely share one limit across all visitors; forward the real client IP.
 - Forgot-password still logs its raw reset link (needed until email sending exists).
 - Home still lists homework and responsibilities from a removed page for admins (the backend always lets admins through).
 - Schema drift older than M1, found by `alembic check` on a fresh Postgres (2026-12-31): `carpool_events.group_id` has no foreign key to `groups.id` in the migrations (the model declares one), and `groups.join_code` is a unique constraint plus a plain index where the model wants one unique index. Uniqueness holds either way; the missing FK allows orphan carpool events. Fix with one migration, checked from scratch
