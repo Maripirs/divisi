@@ -254,7 +254,7 @@ removing a page turns it off and never deletes its data. Released
 
 **Acceptance criteria:**
 - [x] Admin and member views list the same pages; no off page shows in either
-- [x] "+ Add page" at the end of the admin tab strip offers every built-in page that is off; adding one opens it
+- [x] "+ Add page" in the Settings tab's Pages card (moved there from the tab strip at the owner's request) offers every built-in page that is off; adding one puts it in the list, and a blank page opens
 - [x] A page can be removed from Settings, and adding it back restores its content
 - [x] A new group starts with Homework, Tracks, Members and About; existing groups keep what they have on
 - [x] Backend pytest and frontend `check` / `test` / `build` green
