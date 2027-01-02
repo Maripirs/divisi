@@ -12,13 +12,14 @@ approved 2027-01-02.
 ## Handoff
 
 - State on 2027-01-02: M7, M8, M9, the demo group changes, the rate limits,
-  Home without removed pages and reordering custom pages are all live. Code on
-  prod is `0adc0c1` (backend and frontend).
-- Next: push migration `f2b6d8a4c1e9` (`carpool_events.group_id` foreign key,
-  one unique `join_code` index). Committed on local `main`, not pushed: a push
-  runs it on prod. Prod had no orphan rows on 2027-01-02, and it passed on a
-  throwaway Postgres, up and down, with `alembic check` clean. After that: Sing
-  timing on the piece page (M3), then the shared `ui/` primitives (M4).
+  Home without removed pages, reordering custom pages and migration
+  `f2b6d8a4c1e9` (carpool foreign key, one join code index) are all live.
+  Backend on prod is `e0c8bd5`, frontend `0adc0c1` (no frontend change since).
+- Next: Sing timing (M3), waiting on the owner's choice of how a fix appears.
+  The measuring (`practice/game/timing.ts`) and a one-tap "Fix timing" notice
+  are built and shared by the piece page, but hidden since 2026-12-24 behind
+  `SING_TIMING_VISIBLE` (`Frontend/src/lib/features.ts`). Then the shared `ui/`
+  primitives (M4).
 - Rate limits (`Backend/app/core/rate_limit.py`): per visitor. The frontend
   server sends the visitor's address with a shared secret, `CLIENT_IP_SECRET`,
   set on both Render and the Cloudflare Worker; to rotate it, change both. It
@@ -201,7 +202,7 @@ scoring was superseded by the sing game. Device checks live in M6.
 - [ ] `npm run check` / `test` / `build` green
 
 **Tasks (Claude):**
-- [ ] Sing automatic latency calibration (S6): the game offers a one-tap fix after a run; the piece page has nothing yet
+- [ ] Sing automatic latency calibration (S6): measuring and a one-tap fix are built but hidden everywhere by `SING_TIMING_VISIBLE`
 - [ ] Score note colouring through the engine's `setNoteColors`, if still wanted (ask first)
 
 **Tasks (Human):**
