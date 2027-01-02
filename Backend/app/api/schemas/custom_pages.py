@@ -40,6 +40,12 @@ class CustomPageUpdate(BaseModel):
     min_identity: PageMinIdentity | None = None
 
 
+class CustomPageOrderUpdate(BaseModel):
+    """Every custom page id of the group, in the new order."""
+
+    page_ids: list[str]
+
+
 class PageBlockCreate(BaseModel):
     """`config` is checked against the type's own schema (`app/blocks`)."""
 

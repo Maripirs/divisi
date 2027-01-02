@@ -51,6 +51,9 @@ class Choir:
             f"{self.url}/{page['id']}/blocks/order", json={"block_ids": ids}, headers=self.admin
         )
 
+    def reorder_pages(self, ids):
+        return self.client.put(f"{self.url}/order", json={"page_ids": ids}, headers=self.admin)
+
     def piece(self, title):
         res = self.client.post(
             "/library/pieces",

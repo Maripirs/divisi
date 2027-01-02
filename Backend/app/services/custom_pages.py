@@ -1,8 +1,8 @@
 """Custom pages and their blocks. Nothing here or in the routes knows one
 block type from another: what differs lives in `app/blocks`.
 
-Every change to a page's blocks first locks the page row, and adding a page
-locks the group's, so two admins working at once can't end up with the same
+Every change to a page's blocks first locks the page row, and adding or
+reordering pages locks the group's, so two admins working at once can't end up with the same
 position or squeeze past a limit.
 """
 
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.api.schemas.custom_pages import CustomPageOut, PageBlockOut
 from app.blocks.base import Viewer
 from app.blocks.registry import BLOCK_TYPES
-from app.db.models import CustomPage, PageAudience, PageBlock
+from app.db.models import CustomPage, Group, PageAudience, PageBlock
 from app.services.block_responses import (
     blocks_out,
     delete_block_responses,
@@ -120,6 +120,22 @@ def create_page(group_id: str, title: str, db: Session) -> CustomPage:
     db.add(page)
     db.flush()
     return page
+
+
+def reorder_pages(group_id: str, page_ids: list[str], db: Session) -> None:
+    """`page_ids` must be exactly the group's custom pages, see
+    `reorder_blocks`. The pages are locked too, so one being deleted right
+    now is either gone from the list or waits its turn."""
+    db.query(Group.id).filter(Group.id == group_id).with_for_update(key_share=True).first()
+    query = db.query(CustomPage).filter(CustomPage.group_id == group_id).order_by(CustomPage.id)
+    pages = {page.id: page for page in query.with_for_update(key_share=True)}
+    if sorted(page_ids) != sorted(pages):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Someone else just changed this group's pages. Check the latest version and try again.",
+        )
+    for position, page_id in enumerate(page_ids):
+        pages[page_id].position = position
 
 
 def rename_page(page: CustomPage, title: str) -> None:

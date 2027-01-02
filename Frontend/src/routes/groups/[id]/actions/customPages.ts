@@ -57,6 +57,18 @@ export const customPageActions = {
 			throw err;
 		}
 	},
+	// `pageIds` is the whole new order, comma separated, like `reorderBlocks`.
+	reorderCustomPages: async ({ request, locals, fetch, params }) => {
+		const pageIds = String((await request.formData()).get('pageIds') ?? '').split(',');
+		return runAction('reorderCustomPages', () =>
+			backendFetch(
+				locals.token,
+				`/groups/${params.id}/custom-pages/order`,
+				{ method: 'PUT', body: JSON.stringify({ page_ids: pageIds }) },
+				fetch
+			)
+		);
+	},
 	renameCustomPage: (event) =>
 		pageWrite(event, 'renameCustomPage', 'PATCH', (form) => ({ body: { title: String(form.get('title') ?? '') } })),
 	deleteCustomPage: (event) => pageWrite(event, 'deleteCustomPage', 'DELETE', (form) => ({ path: removeQuery(form) })),

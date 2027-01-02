@@ -233,6 +233,23 @@ def test_reorder_needs_exactly_the_pages_blocks(client, choir):
     assert [x["id"] for x in choir.pages()[0]["blocks"]] == [c, b, d]
 
 
+def test_reorder_pages_needs_exactly_the_groups_pages(client, choir):
+    a, b, c = (choir.page(title, audience="everyone")["id"] for title in ("A", "B", "C"))
+    foreign = Choir(client, "other").page()["id"]
+    assert choir.reorder_pages([c, a, b]).status_code == 204
+    for stale in ([a, b], [a, b, c, foreign], [a, b, foreign], [a, b, b], [a, b, c, c], []):
+        res = choir.reorder_pages(stale)
+        assert res.status_code == 409
+        assert "Someone else" in res.json()["detail"]
+    guest = client.get(f"/guest/{choir.code}/tabs").json()["custom_pages"]
+    for pages in (choir.pages(), choir.pages(choir.member), guest):
+        assert [p["id"] for p in pages] == [c, a, b]
+    # A later page goes last, after a delete in the middle too.
+    client.delete(f"{choir.url}/{a}", headers=choir.admin)
+    d = choir.page("D")["id"]
+    assert [p["id"] for p in choir.pages()] == [c, b, d]
+
+
 def test_limits_on_pages_and_blocks(client, choir, monkeypatch):
     monkeypatch.setattr(service, "MAX_PAGES_PER_GROUP", 2)
     monkeypatch.setattr(service, "MAX_BLOCKS_PER_PAGE", 2)
@@ -267,7 +284,11 @@ def test_only_admins_write_and_only_members_read(client, choir):
     block = choir.block(page)
     before = choir.pages()
     outsider = login(client, "outsider@example.com")
-    writes = [("POST", choir.url, {"title": "Hacked"}), *_writes(choir, page, block)]
+    writes = [
+        ("POST", choir.url, {"title": "Hacked"}),
+        ("PUT", f"{choir.url}/order", {"page_ids": [page["id"]]}),
+        *_writes(choir, page, block),
+    ]
     for headers, expected in ((choir.member, 403), (outsider, 403), ({}, 401)):
         for method, url, body in writes:
             assert client.request(method, url, json=body, headers=headers).status_code == expected, (method, url)

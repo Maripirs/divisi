@@ -25,6 +25,16 @@ describe('custom page actions', () => {
 		expect(await run('createCustomPage', { title: 'Picnic' })).toMatchObject({ success: true, slug: 'picnic' });
 	});
 
+	it('reordering pages sends the whole new order', async () => {
+		await run('reorderCustomPages', { pageIds: 'p2,p1' });
+		const [, url, init] = backendFetch.mock.calls[0];
+		expect([url, init.method, JSON.parse(init.body)]).toEqual([
+			'/groups/g1/custom-pages/order',
+			'PUT',
+			{ page_ids: ['p2', 'p1'] }
+		]);
+	});
+
 	// A made-up type and config: these actions must not know the real ones.
 	it.each<[Action, Record<string, string>, string, string, unknown]>([
 		['renameCustomPage', { title: 'Tour' }, 'PATCH', '', { title: 'Tour' }],

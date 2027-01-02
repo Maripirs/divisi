@@ -1,10 +1,12 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import EditableCard from '$lib/components/EditableCard.svelte';
 	import { latestBlock } from '$lib/blocks/answers';
+	import { movedId } from '$lib/blocks/blockOrder';
 	import { pageWrite } from '$lib/blocks/pageWrite';
 	import { withSubmitting } from '$lib/utils/enhance';
 	import { m } from '$lib/paraglide/messages';
@@ -151,6 +153,35 @@
 				pagesCard?.focus({ preventScroll: true });
 			} else if (typeof settle === 'function') await settle(settled);
 		};
+	};
+
+	// Moving a custom page among the group's own ones. Built-in pages always
+	// come first, in a fixed order.
+	const customPageIds = $derived(data.customPages.map((p) => p.id));
+	let movingPage = $state(false);
+	let movePageError = $state<string | null>(null);
+	/** The move just made, for screen readers. */
+	let pageMoved = $state('');
+
+	const submitMovePage: SubmitFunction = (input) => {
+		const button = input.submitter;
+		const { id = '', by } = button?.dataset ?? {};
+		pageMoved = '';
+		return pageWrite({
+			busy: (v) => (movingPage = v),
+			error: (e) => (movePageError = e),
+			refreshOnFailure: true,
+			done: async () => {
+				pageMoved = m.blocks_moved({ position: customPageIds.indexOf(id) + 1, count: customPageIds.length });
+				// The pressed button moved along with its row. At either end it is
+				// disabled, so its twin takes the focus.
+				await tick();
+				const other = by === '1' ? '-1' : '1';
+				const find = (dir?: string) =>
+					pagesCard?.querySelector<HTMLElement>(`[data-id="${id}"][data-by="${dir}"]:not(:disabled)`);
+				(find(by) ?? find(other))?.focus();
+			}
+		})(input);
 	};
 
 	const submitRemovePage: SubmitFunction = () => {
@@ -474,11 +505,36 @@
 				<option value="members">{m.groups_members_only()}</option>
 				<option value="everyone">{m.groups_everyone_guests_too()}</option>
 			{/snippet}
+			{#snippet moveButton(id: string, by: -1 | 1, label: string, icon: string)}
+				{@const order = movedId(customPageIds, id, by)}
+				<button
+					type="submit"
+					form="reorder-custom-pages"
+					class="piece-action piece-action--sm"
+					name="pageIds"
+					value={order?.join(',')}
+					data-id={id}
+					data-by={by}
+					disabled={!order || movingPage}
+					aria-label={label}
+					title={label}
+				>
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+						<path d={icon} />
+					</svg>
+				</button>
+			{/snippet}
 			{#each pagesOn as p (p.key)}
 				{#if 'customPage' in p}
 					{@const custom = p.customPage}
 					<div class="page-setting-row">
-						<span class="page-name">{p.label}</span>
+						<div class="page-name">
+							<span>{p.label}</span>
+							{#if customPageIds.length > 1}
+								{@render moveButton(custom.id, -1, m.blocks_move_up({ block: p.label }), 'M12 19V5M6 11l6-6 6 6')}
+								{@render moveButton(custom.id, 1, m.blocks_move_down({ block: p.label }), 'M12 5v14M6 13l6 6 6-6')}
+							{/if}
+						</div>
 						<select
 							name="custom_audience_{custom.id}"
 							aria-label={m.groups_page_audience_label({ page: p.label })}
@@ -568,6 +624,12 @@
 		<form id="delete-custom-page" method="POST" action="?/deleteCustomPage" use:enhance={submitDeletePage}>
 			<input type="hidden" name="removeResponses" value={deletingAnswers} />
 		</form>
+		<!-- And for moving one. -->
+		<form id="reorder-custom-pages" method="POST" action="?/reorderCustomPages" use:enhance={submitMovePage}></form>
+		<p class="moved" aria-live="polite">{pageMoved}</p>
+		{#if movePageError}
+			<p class="error" role="alert">{movePageError}</p>
+		{/if}
 		{#if deletePageError}
 			<p class="error" role="alert">{deletePageError}</p>
 		{/if}
@@ -762,7 +824,32 @@
 	}
 
 	.page-name {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.page-name span {
+		flex: 0 1 auto;
+		min-width: 0;
+		margin-right: auto;
 		overflow-wrap: anywhere;
+	}
+
+	.page-name .piece-action:disabled {
+		opacity: 0.35;
+		cursor: default;
+	}
+
+	/* Read out, not shown: the page visibly moved. */
+	.moved {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 
 	.delete-page {

@@ -15,6 +15,7 @@ from app.api.schemas.custom_pages import (
     BlockOrderUpdate,
     BlockResponseIn,
     CustomPageCreate,
+    CustomPageOrderUpdate,
     CustomPageOut,
     CustomPageUpdate,
     PageBlockCreate,
@@ -73,6 +74,15 @@ def create_custom_page(
     page = service.create_page(group.id, payload.title, db)
     db.commit()
     return service.page_out(page, [])
+
+
+@router.put("/order", status_code=status.HTTP_204_NO_CONTENT)
+def reorder_custom_pages(
+    payload: CustomPageOrderUpdate, group: Group = Depends(_admin_group), db: Session = Depends(get_db)
+) -> None:
+    """Only among themselves: the built-in pages keep their places."""
+    service.reorder_pages(group.id, payload.page_ids, db)
+    db.commit()
 
 
 @router.patch("/{page_id}", response_model=CustomPageOut)
