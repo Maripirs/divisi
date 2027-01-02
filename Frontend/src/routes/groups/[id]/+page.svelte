@@ -1,10 +1,10 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
 	import AppHeader from '$lib/components/AppHeader.svelte';
 	import RoleSwitch from '$lib/components/RoleSwitch.svelte';
 	import GroupGuestGate from '$lib/components/GroupGuestGate.svelte';
-	import GroupTabStrip from './GroupTabStrip.svelte';
 	import HomeworkTab from './tabs/HomeworkTab.svelte';
 	import TracksTab from './tabs/TracksTab.svelte';
 	import WeeklyNotesTab from './tabs/WeeklyNotesTab.svelte';
@@ -13,7 +13,7 @@
 	import CarpoolTab from './tabs/CarpoolTab.svelte';
 	import TeamsTab from './tabs/TeamsTab.svelte';
 	import AboutTab from './tabs/AboutTab.svelte';
-	import { computeAddablePages, computeGroupTabs, pickInitialTab, type GroupTabKey } from './groupTabs';
+	import { computeGroupTabs, pickInitialTab, type GroupTabKey } from './groupTabs';
 	import '$lib/styles/shell.css';
 	import { m } from '$lib/paraglide/messages';
 	import { lh } from '$lib/i18n';
@@ -74,11 +74,9 @@
 	// inside a ternary.
 	const isAdmin = data.gate ? false : data.group!.role === 'admin';
 
-	// The pages that are on, the same list in member and admin view, and the
-	// ones an admin can add. See `groupTabs.ts`.
+	// The pages that are on, the same list in member and admin view. See
+	// `groupTabs.ts`.
 	const tabs = $derived(data.gate ? [] : computeGroupTabs(data));
-	const canAddPages = $derived(isAdmin && mode === 'admin');
-	const addable = $derived(canAddPages ? computeAddablePages(data) : []);
 	const hasActiveHomework = $derived(data.homework.some((hw) => hw.due_date === null || !isPastDueDate(hw.due_date)));
 
 	// Homework (the "primary" tab) is the default landing tab only while
@@ -133,6 +131,14 @@
 		const next = cleanTabUrl(new URL(window.location.href), data.group?.nickname, key);
 		if (next) replaceState(lh(next), page.state);
 	}
+
+	/** For a page just made in the About tab, which goes away with this. */
+	async function openPage(key: Tab) {
+		selectTab(key);
+		await tick();
+		// Also scrolls the new tab into view.
+		document.querySelector<HTMLElement>('.tab-strip .tab.active')?.focus();
+	}
 </script>
 
 {#if data.gate}
@@ -160,14 +166,21 @@
 		<RoleSwitch {mode} onSwitch={switchMode} />
 	{/if}
 
-	<GroupTabStrip
-		{tabs}
-		active={tab}
-		canAdd={canAddPages}
-		{addable}
-		error={form?.form === 'addPage' && 'error' in form ? form.error : undefined}
-		onSelect={selectTab}
-	/>
+	<!-- F38: `.tab-strip` keeps this one row on mobile (horizontal scroll)
+	     instead of `.tabs`' own wrap, which pushed page content down by a
+	     variable amount as tabs toggled on/off. -->
+	<div class="tabs tab-strip" role="tablist">
+		{#each tabs as t (t.key)}
+			<button
+				type="button"
+				class="tab"
+				class:active={tab === t.key}
+				role="tab"
+				aria-selected={tab === t.key}
+				onclick={() => selectTab(t.key)}>{t.label}</button
+			>
+		{/each}
+	</div>
 
 	{#if customPage}
 		{#if isAdmin && mode === 'admin'}
@@ -192,7 +205,7 @@
 	{:else if tab === 'teams'}
 		<TeamsTab {data} {form} {mode} />
 	{:else}
-		<AboutTab {data} {form} {mode} />
+		<AboutTab {data} {form} {mode} onOpenPage={openPage} />
 	{/if}
 </main>
 {/if}

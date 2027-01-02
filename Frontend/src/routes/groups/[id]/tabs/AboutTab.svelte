@@ -11,18 +11,21 @@
 	import { lh } from '$lib/i18n';
 	import type { GroupPage, PageAudience } from '$lib/server/backendTypes';
 	import { WEEKDAY_LABELS, formatRehearsalSchedule } from '../rehearsalSchedule';
-	import { assertUngated, computeGroupTabs } from '../groupTabs';
+	import AddPage from './AddPage.svelte';
+	import { assertUngated, computeAddablePages, computeGroupTabs, type GroupTabKey } from '../groupTabs';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import type { PageData, ActionData } from '../$types';
 
 	let {
 		data,
 		form,
-		mode
+		mode,
+		onOpenPage
 	}: {
 		data: PageData;
 		form: ActionData;
 		mode: 'member' | 'admin';
+		onOpenPage: (key: GroupTabKey) => void;
 	} = $props();
 	// This tab only ever mounts from `+page.svelte`'s non-gate branch, so
 	// `data.group`/`data.user` are always genuinely defined here: see
@@ -555,6 +558,8 @@
 				{savingPageSettings ? m.reset_password_saving() : m.groups_save_page_settings()}
 			</button>
 		</form>
+
+		<AddPage addable={computeAddablePages(data)} onOpen={onOpenPage} />
 
 		<!-- Its buttons are in the rows above, tied in by `form="remove-page"`:
 		     a form can't nest, and removing must not submit unsaved audiences. -->

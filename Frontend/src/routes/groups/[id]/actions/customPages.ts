@@ -41,7 +41,7 @@ const config = (form: FormData): unknown => JSON.parse(String(form.get('config')
 /** Custom pages and their blocks (M9), all admin-only. Nothing here knows
  * one block type from another. */
 export const customPageActions = {
-	// Not `runAction`: the strip opens the new page by its slug.
+	// Not `runAction`: the new page is opened by its slug.
 	createCustomPage: async ({ request, locals, fetch, params }) => {
 		const title = String((await request.formData()).get('title') ?? '');
 		try {
