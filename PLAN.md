@@ -6,8 +6,8 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 (Cloudflare Workers). The iOS app is paused, recoverable from tag
 `pre-cleanup-audit-20260914`; keep pure-algorithm code platform-free.
 
-**Current milestone:** Page builder (M9). M7 and M8 are released and await
-approval; PDF to score (M1) waits on a real scan.
+**Current milestone:** M7, M8 and M9 are released and await approval. PDF to
+score (M1) waits on a real scan.
 
 ## Handoff
 
@@ -295,7 +295,7 @@ set-password link, never a temporary password. Released
 - [x] Confirm the owner account before the flag is set on prod
 - [ ] Delete a throwaway group from `/admin` on prod (object storage cleanup was only tested on local disk)
 
-### M9 Page builder [~]
+### M9 Page builder [?]
 
 Decided 2027-01-02. A custom page is a title plus an ordered stack of
 blocks. v1 blocks: Text, Checklist (ticks stay in the browser), Sign-up
@@ -315,21 +315,22 @@ on each side, with no migration:**
 
 **Acceptance criteria:**
 - [x] Admin creates a blank page from Add page, then adds, edits, reorders and deletes blocks
-- [ ] Members and, on an open page, guests can sign up and vote; guests reuse the anonymous participant identity
-- [ ] Sign-up limits hold under simultaneous requests
-- [ ] A non-admin's response payload never contains poll voters' names
-- [ ] Rewording an item keeps its responses; deleting one that has responses asks first
-- [ ] Merging or deleting an account, season reset and group deletion all handle responses
+- [x] Members and, on an open page, guests can sign up and vote; guests reuse the anonymous participant identity
+- [x] Sign-up limits hold under simultaneous requests
+- [x] A non-admin's response payload never contains poll voters' names
+- [x] Rewording an item keeps its responses; deleting one that has responses asks first
+- [x] Merging or deleting an account, season reset and group deletion all handle responses
 - [x] A test registers a throwaway block type and runs it through the generic routes, proving the extension point
 
 **Tasks (Claude):**
 - [x] Tables, registry and generic routes, with Text and Checklist
 - [x] Page view and editor, tab strip and Add page entry, clean URLs
-- [ ] Responses, with Sign-up and Poll
-- [ ] Guest access
+- [x] Responses, with Sign-up and Poll
+- [x] Guest access
 
 ## Backlog
 
+- Page builder leftovers: reordering pages, a minimum identity control in the UI (API only today), a browser check of the demo admin preview's read-only blocks.
 - Rate limits see the frontend server's IP in prod, so login and the group request form likely share one limit across all visitors; forward the real client IP.
 - Forgot-password still logs its raw reset link (needed until email sending exists).
 - Home still lists homework and responsibilities from a removed page for admins (the backend always lets admins through).
