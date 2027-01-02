@@ -314,17 +314,17 @@ on each side, with no migration:**
 - Frontend registry, type to label, icon, empty config, View and Editor components. The page and the Add block menu loop over it; an unknown type renders nothing instead of breaking the page.
 
 **Acceptance criteria:**
-- [ ] Admin creates a blank page from Add page, then adds, edits, reorders and deletes blocks
+- [x] Admin creates a blank page from Add page, then adds, edits, reorders and deletes blocks
 - [ ] Members and, on an open page, guests can sign up and vote; guests reuse the anonymous participant identity
 - [ ] Sign-up limits hold under simultaneous requests
 - [ ] A non-admin's response payload never contains poll voters' names
 - [ ] Rewording an item keeps its responses; deleting one that has responses asks first
 - [ ] Merging or deleting an account, season reset and group deletion all handle responses
-- [ ] A test registers a throwaway block type and runs it through the generic routes, proving the extension point
+- [x] A test registers a throwaway block type and runs it through the generic routes, proving the extension point
 
 **Tasks (Claude):**
-- [ ] Tables, registry and generic routes, with Text and Checklist
-- [ ] Page view and editor, tab strip and Add page entry, clean URLs
+- [x] Tables, registry and generic routes, with Text and Checklist
+- [x] Page view and editor, tab strip and Add page entry, clean URLs
 - [ ] Responses, with Sign-up and Poll
 - [ ] Guest access
 
