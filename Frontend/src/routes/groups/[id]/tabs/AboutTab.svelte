@@ -4,6 +4,7 @@
 	import { enhance } from '$app/forms';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
 	import EditableCard from '$lib/components/EditableCard.svelte';
+	import { latestBlock } from '$lib/blocks/answers';
 	import { pageWrite } from '$lib/blocks/pageWrite';
 	import { withSubmitting } from '$lib/utils/enhance';
 	import { m } from '$lib/paraglide/messages';
@@ -114,6 +115,8 @@
 	let customAudienceDraft = $state<Record<string, PageAudience>>({});
 	let deletingPageId = $state<string | null>(null);
 	let deletingPage = $state(false);
+	// How many of people's answers go with it, as last heard.
+	let deletingAnswers = $state(0);
 	let deletePageError = $state<string | null>(null);
 	let pageDeleted = $state(false);
 
@@ -122,7 +125,11 @@
 		const settle = pageWrite({
 			busy: (v) => (deletingPage = v),
 			error: (e) => (deletePageError = e),
-			refreshOnFailure: true
+			refreshOnFailure: true,
+			atStake: (count) => {
+				deletingAnswers = count;
+				deletePageError = m.blocks_answers_grew();
+			}
 		})(input);
 		return async (settled) => {
 			if (settled.result.type === 'success') {
@@ -485,13 +492,17 @@
 							aria-expanded={deletingPageId === custom.id}
 							onclick={() => {
 								deletePageError = null;
+								deletingAnswers = custom.blocks.reduce((sum, b) => sum + latestBlock(b).response_count, 0);
 								deletingPageId = deletingPageId === custom.id ? null : custom.id;
 							}}>{m.groups_delete()}</button
 						>
 					</div>
 					{#if deletingPageId === custom.id}
 						<div class="delete-page">
-							<p class="error">{m.custom_page_delete_confirm({ page: p.label })}</p>
+							<p class="error" aria-live="polite">
+								{m.custom_page_delete_confirm({ page: p.label })}
+								{#if deletingAnswers}{m.blocks_answers_lost({ count: deletingAnswers })}{/if}
+							</p>
 							<div class="btn-row">
 								<button type="button" class="btn btn-outline" onclick={() => (deletingPageId = null)}>
 									{m.action_cancel()}
@@ -549,7 +560,9 @@
 		     a form can't nest, and removing must not submit unsaved audiences. -->
 		<form id="remove-page" method="POST" action="?/removePage" use:enhance={submitRemovePage}></form>
 		<!-- Same trick for deleting a custom page. -->
-		<form id="delete-custom-page" method="POST" action="?/deleteCustomPage" use:enhance={submitDeletePage}></form>
+		<form id="delete-custom-page" method="POST" action="?/deleteCustomPage" use:enhance={submitDeletePage}>
+			<input type="hidden" name="removeResponses" value={deletingAnswers} />
+		</form>
 		{#if deletePageError}
 			<p class="error" role="alert">{deletePageError}</p>
 		{/if}

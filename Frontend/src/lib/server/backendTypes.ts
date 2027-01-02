@@ -65,6 +65,10 @@ export interface PageBlockOut {
 	id: string;
 	type: string;
 	config: Record<string, unknown>;
+	/** What this viewer may see of people's answers, see
+	 * `$lib/blocks/answers.ts`. `null` for a type nobody answers. */
+	responses: Record<string, unknown> | null;
+	response_count: number;
 }
 
 /** A page an admin built from blocks (M9). Same shape for guests. */

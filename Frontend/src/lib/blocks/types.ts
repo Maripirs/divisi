@@ -1,10 +1,14 @@
 import type { Component } from 'svelte';
+import type { BlockAnswers } from './answers';
 
 /** What a block's View gets, wherever it shows: member, guest or editor. */
 export interface BlockViewProps<C> {
 	config: C;
 	groupId: string;
 	blockId: string;
+	/** People's answers and how to change them. Types nobody answers ignore
+	 * it. */
+	answers: BlockAnswers;
 }
 
 /** A block's Editor only edits `config` (bound) in place. The form around

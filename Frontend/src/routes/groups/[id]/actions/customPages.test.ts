@@ -28,10 +28,10 @@ describe('custom page actions', () => {
 	// A made-up type and config: these actions must not know the real ones.
 	it.each<[Action, Record<string, string>, string, string, unknown]>([
 		['renameCustomPage', { title: 'Tour' }, 'PATCH', '', { title: 'Tour' }],
-		['deleteCustomPage', {}, 'DELETE', '', undefined],
+		['deleteCustomPage', { removeResponses: '4' }, 'DELETE', '?remove_responses=4', undefined],
 		['addBlock', { type: 'counter', config: '{"start":3}' }, 'POST', '/blocks', { type: 'counter', config: { start: 3 } }],
-		['updateBlock', { blockId: 'b1', config: '{"start":4}' }, 'PATCH', '/blocks/b1', { config: { start: 4 } }],
-		['deleteBlock', { blockId: '../x' }, 'DELETE', '/blocks/..%2Fx', undefined],
+		['updateBlock', { blockId: 'b1', config: '{"start":4}' }, 'PATCH', '/blocks/b1', { config: { start: 4 }, remove_responses: 0 }],
+		['deleteBlock', { blockId: '../x' }, 'DELETE', '/blocks/..%2Fx?remove_responses=0', undefined],
 		['reorderBlocks', { blockIds: 'b2,b1' }, 'PUT', '/blocks/order', { block_ids: ['b2', 'b1'] }]
 	])('%s writes to its page', async (action, fields, method, path, body) => {
 		await run(action, { pageId: 'p1', ...fields });

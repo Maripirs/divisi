@@ -12,6 +12,7 @@
 	import PieceNotesPanel from '$lib/components/PieceNotesPanel.svelte';
 	import { PIECE_NOTES_VISIBLE } from '$lib/features';
 	import CarpoolBoard from '$lib/components/CarpoolBoard.svelte';
+	import GuestNameMatches, { type NameMatch } from '$lib/components/GuestNameMatches.svelte';
 	import { listGuestGroupNotes } from '$lib/api/pieceNotes';
 	import { getPieceByTitle } from '$lib/pieces/registry';
 	import { pieceAvailability, resourceCount } from '$lib/pieces/availability';
@@ -112,7 +113,6 @@
 	// one threads `claimUserId` into the signup call so the Backend folds
 	// this device into that existing row instead of minting a duplicate.
 	// Declining (or no match at all) proceeds exactly as before.
-	interface NameMatch { userId: string; title: string | null; joinedAt: string }
 	const roleKey = (dateId: string, roleId: string) => `${dateId}:${roleId}`;
 	let promptingKey = $state<string | null>(null);
 	let nameDraft = $state('');
@@ -364,7 +364,12 @@
 			{/if}
 
 			{#if customPage}
-				<BlockStack page={customPage} />
+				<!-- Someone signed in only sees this page when they couldn't join the
+				     group, so they have no answer to give. -->
+				<BlockStack
+					page={customPage}
+					target={page.data.user ? null : { url: `/join/${data.code}/block-responses`, guestCode: data.code }}
+				/>
 			{:else if shownTab === 'homework' && result.homeworkVisible}
 				{#if result.homework.length === 0}
 					<p class="empty">{m.join_no_homework()}</p>
@@ -520,28 +525,12 @@
 											</div>
 										</form>
 									{:else if matchKey === key}
-										<!-- B21: another guest already in this group has the same
-										     name — confirming folds this device into that row
-										     (`claimUserId`) instead of minting a duplicate. -->
-										<div class="name-match-block">
-											<p class="card-note">{m.name_match_title()}</p>
-											{#each matchCandidates as c (c.userId)}
-												<div class="list-row name-match-row">
-													<span>{matchName}</span>
-													{#if c.title}
-														<span class="dim">{c.title}</span>
-													{:else}
-														<span class="dim">{m.name_match_joined({ date: formatEventDate(c.joinedAt) })}</span>
-													{/if}
-													<button type="button" class="btn btn-outline" onclick={() => confirmMatch(c.userId)}>
-														{m.name_match_confirm()}
-													</button>
-												</div>
-											{/each}
-											<button type="button" class="text-link" onclick={declineMatch}>
-												{m.name_match_decline()}
-											</button>
-										</div>
+										<GuestNameMatches
+											name={matchName}
+											matches={matchCandidates}
+											onConfirm={confirmMatch}
+											onDecline={declineMatch}
+										/>
 									{:else}
 										<button
 											type="button"
@@ -866,18 +855,5 @@
 		align-items: center;
 		gap: 0.4rem;
 		flex-wrap: wrap;
-	}
-
-	/* B21 "is this you?" — a short list of guest-match candidates plus a
-	   decline link, same density as the signup form above it. */
-	.name-match-block {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-	}
-
-	.name-match-row {
-		flex-wrap: wrap;
-		gap: 0.5rem;
 	}
 </style>

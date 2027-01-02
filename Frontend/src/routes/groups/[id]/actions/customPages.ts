@@ -29,6 +29,11 @@ async function pageWrite(
 
 const blockPath = (form: FormData) => `/blocks/${encodeURIComponent(String(form.get('blockId') ?? ''))}`;
 
+/** How many of people's answers the admin agreed to lose, see the Backend's
+ * `block_responses.py`. */
+const removeResponses = (form: FormData) => Number(form.get('removeResponses')) || 0;
+const removeQuery = (form: FormData) => `?remove_responses=${removeResponses(form)}`;
+
 /** A block's `config` travels as JSON: its shape is the block type's own
  * business, and the Backend validates it. */
 const config = (form: FormData): unknown => JSON.parse(String(form.get('config') ?? '{}'));
@@ -54,15 +59,18 @@ export const customPageActions = {
 	},
 	renameCustomPage: (event) =>
 		pageWrite(event, 'renameCustomPage', 'PATCH', (form) => ({ body: { title: String(form.get('title') ?? '') } })),
-	deleteCustomPage: (event) => pageWrite(event, 'deleteCustomPage', 'DELETE', () => ({})),
+	deleteCustomPage: (event) => pageWrite(event, 'deleteCustomPage', 'DELETE', (form) => ({ path: removeQuery(form) })),
 	addBlock: (event) =>
 		pageWrite(event, 'addBlock', 'POST', (form) => ({
 			path: '/blocks',
 			body: { type: String(form.get('type') ?? ''), config: config(form) }
 		})),
 	updateBlock: (event) =>
-		pageWrite(event, 'updateBlock', 'PATCH', (form) => ({ path: blockPath(form), body: { config: config(form) } })),
-	deleteBlock: (event) => pageWrite(event, 'deleteBlock', 'DELETE', (form) => ({ path: blockPath(form) })),
+		pageWrite(event, 'updateBlock', 'PATCH', (form) => ({
+			path: blockPath(form),
+			body: { config: config(form), remove_responses: removeResponses(form) }
+		})),
+	deleteBlock: (event) => pageWrite(event, 'deleteBlock', 'DELETE', (form) => ({ path: blockPath(form) + removeQuery(form) })),
 	// `blockIds` is the whole new order, comma separated. The Backend refuses
 	// it if the page's blocks have changed since.
 	reorderBlocks: (event) =>

@@ -109,6 +109,12 @@
 				)
 	);
 
+	// The public demo's admin preview can't write, so there it's only to read.
+	const answerTarget = $derived(
+		page.data.demoPreviewJoinCode && page.data.demoPreviewJoinCode === data.group?.join_code
+			? null
+			: { url: `/groups/${data.group?.id}/block-responses` }
+	);
 	const customPage = $derived(data.customPages.find((p) => customTabKey(p.slug) === tab));
 
 	// The open tab can drop out of the strip later: its page was removed, here
@@ -166,10 +172,10 @@
 	{#if customPage}
 		{#if isAdmin && mode === 'admin'}
 			{#key customPage.id}
-				<PageEditor page={customPage} />
+				<PageEditor page={customPage} target={answerTarget} />
 			{/key}
 		{:else}
-			<BlockStack page={customPage} />
+			<BlockStack page={customPage} target={answerTarget} />
 		{/if}
 	{:else if tab === 'primary'}
 		<HomeworkTab {data} {form} {mode} />

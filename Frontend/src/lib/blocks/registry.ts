@@ -1,4 +1,6 @@
 import { checklist } from './checklist';
+import { poll } from './poll';
+import { signup } from './signup';
 import { text } from './text';
 import type { BlockType } from './types';
 
@@ -7,5 +9,7 @@ import type { BlockType } from './types';
  * module in `Backend/app/blocks`, then list it in both registries. */
 export const BLOCK_TYPES = new Map<string, BlockType<any>>([
 	['text', text],
-	['checklist', checklist]
+	['checklist', checklist],
+	['signup', signup],
+	['poll', poll]
 ]);

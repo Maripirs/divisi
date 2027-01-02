@@ -498,11 +498,22 @@ interface GuestTabsResponse {
 	group_name: string;
 }
 
+/** `participantCookieHeader`: as in `listGuestCarpoolPosts`, so the custom
+ * pages come back with this guest's own answers marked. */
 export async function getGuestTabs(
 	code: string,
-	{ password, token, fetchFn = fetch }: GuestRequestOptions = {}
+	{
+		password,
+		token,
+		fetchFn = fetch,
+		participantCookieHeader
+	}: GuestRequestOptions & { participantCookieHeader?: string } = {}
 ): Promise<GuestTabs> {
-	const res = await guestFetch(guestUrl(`/guest/${encodeURIComponent(code)}/tabs`, { password, token }), fetchFn);
+	const res = await guestFetch(
+		guestUrl(`/guest/${encodeURIComponent(code)}/tabs`, { password, token }),
+		fetchFn,
+		participantCookieHeader ? { Cookie: participantCookieHeader } : undefined
+	);
 	if (!res.ok) throw new GuestApiError(res.status, m.errors_request_failed({ status: res.status }));
 
 	const body: GuestTabsResponse = await res.json();

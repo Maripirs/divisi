@@ -6,13 +6,14 @@
 	import AddBlockMenu from './AddBlockMenu.svelte';
 	import BlockForm from './BlockForm.svelte';
 	import BlockView from './BlockView.svelte';
+	import { latestBlock, type AnswerTarget } from './answers';
 	import { knownBlocks, movedOrder } from './blockOrder';
 	import { pageWrite } from './pageWrite';
 	import { BLOCK_TYPES } from './registry';
 
 	/** A custom page in admin view: rename it, and add, edit, move and delete
 	 * its blocks. Knows nothing about any one block type. */
-	let { page }: { page: CustomPageOut } = $props();
+	let { page, target }: { page: CustomPageOut; target: AnswerTarget | null } = $props();
 
 	const blocks = $derived(knownBlocks(page.blocks));
 
@@ -24,13 +25,20 @@
 	 * time, and the other controls wait, so no draft is lost by accident. */
 	let editing = $state<{ id: string } | { type: string } | null>(null);
 	let deletingId = $state<string | null>(null);
+	/** How many answers go with the block being deleted, as last heard. */
+	let atStake = $state(0);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	/** The move just made, for screen readers. */
 	let moved = $state('');
 
+	function askAgain(count: number) {
+		atStake = count;
+		error = m.blocks_answers_grew();
+	}
+
 	const write = (done?: () => void | Promise<void>) =>
-		pageWrite({ busy: (v) => (busy = v), error: (e) => (error = e), done, refreshOnFailure: true });
+		pageWrite({ busy: (v) => (busy = v), error: (e) => (error = e), done, refreshOnFailure: true, atStake: askAgain });
 
 	async function focus(selector: string) {
 		await tick();
@@ -94,7 +102,7 @@
 	<p class="card-note">
 		{page.audience === 'everyone' ? m.custom_page_open_to_everyone() : m.custom_page_open_to_members()}
 	</p>
-	{#if error}
+	{#if error && !deletingId}
 		<p class="error" role="alert">{error}</p>
 	{/if}
 	<p class="moved" aria-live="polite">{moved}</p>
@@ -122,7 +130,11 @@
 							class="text-link text-link--danger"
 							aria-label={m.blocks_delete({ block: label })}
 							aria-expanded={deletingId === block.id}
-							onclick={() => (deletingId = deletingId === block.id ? null : block.id)}>{m.groups_delete()}</button
+							onclick={() => {
+								atStake = latestBlock(block).response_count;
+								error = null;
+								deletingId = deletingId === block.id ? null : block.id;
+							}}>{m.groups_delete()}</button
 						>
 					</div>
 					{#if deletingId === block.id}
@@ -134,7 +146,14 @@
 						>
 							<input type="hidden" name="pageId" value={page.id} />
 							<input type="hidden" name="blockId" value={block.id} />
-							<p class="error">{m.blocks_delete_confirm()}</p>
+							<input type="hidden" name="removeResponses" value={atStake} />
+							<p class="error" aria-live="polite">
+								{m.blocks_delete_confirm()}
+								{#if atStake}{m.blocks_answers_lost({ count: atStake })}{/if}
+							</p>
+							{#if error}
+								<p class="error" role="alert">{error}</p>
+							{/if}
 							<div class="btn-row">
 								<button type="button" class="btn btn-outline" onclick={() => (deletingId = null)}>{m.action_cancel()}</button>
 								<button type="submit" class="btn btn-danger" disabled={busy}>{m.blocks_delete_yes()}</button>
@@ -142,7 +161,7 @@
 						</form>
 					{/if}
 				{/if}
-				<BlockView {block} groupId={page.group_id} />
+				<BlockView {block} {page} {target} admin />
 			</section>
 		{/if}
 	{/each}

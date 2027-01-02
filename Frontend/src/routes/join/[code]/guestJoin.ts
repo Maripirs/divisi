@@ -123,16 +123,18 @@ export type GuestJoinResult =
  *
  * `requestedEventId` is the guest page's own `?event=` query param (mirrors
  * the member/admin main page's own carpool event selector), threaded down
- * from `./data/+server.ts`. */
+ * from `./data/+server.ts`, as is the participant cookie that marks this
+ * guest's own answers on custom pages. */
 export async function loadGuestJoin(
 	code: string,
 	token: string | undefined,
 	fetch: typeof globalThis.fetch,
-	requestedEventId: string | null = null
+	requestedEventId: string | null = null,
+	participantCookieHeader?: string
 ): Promise<GuestJoinResult> {
 	try {
 		const group = await resolveJoinCode(code, { token, fetchFn: fetch });
-		const tabs = await getGuestTabs(code, { token, fetchFn: fetch });
+		const tabs = await getGuestTabs(code, { token, fetchFn: fetch, participantCookieHeader });
 		const [homeworkResult, responsibilitiesResult, weeklyNotesResult, carpoolResult, aboutResult, groupResourcesResult] =
 			await Promise.all([
 				loadVisible(tabs.homeworkVisible, [] as GuestHomework[], () => listGuestHomework(code, { token, fetchFn: fetch })),
