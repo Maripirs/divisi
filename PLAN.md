@@ -268,28 +268,30 @@ new partial page-settings updates).
 **Tasks (Human):**
 - [ ] Remove Teams from the groups that don't use it
 
-### M8 God admin [~]
+### M8 God admin [?]
 
 Decided 2027-01-02. `User.is_superadmin`, set only in the database, never
 accepted or changed by any API. Accounts are handed over with a single-use
-set-password link, never a temporary password.
+set-password link, never a temporary password. After the migration runs on
+prod, set the flag once: `UPDATE users SET is_superadmin = true WHERE email =
+'<owner, lowercase>';`
 
 **Acceptance criteria:**
-- [ ] `/admin` lists every group; anyone but a superadmin gets a 404, in the page and in every route behind it
-- [ ] Create a group with its first admin by email, without the superadmin becoming a member
-- [ ] Add and remove a group's admins by email; an unknown email creates the account and returns a 7-day single-use link to copy
-- [ ] An email that already has an account gets no link, and its password is untouched
-- [ ] Delete a group after typing its name; no rows or stored files are left behind, other groups and all accounts intact
-- [ ] `POST /groups` is superadmin only; `/groups/new` shows everyone else a request form (group name, their name, email, optional note), no account needed, rate limited
-- [ ] `/admin` lists open requests with a count; approving one prefills the create-group form and ends with the set-password link, dismissing one removes it from the list
-- [ ] Migration checked from scratch on real Postgres
+- [x] `/admin` lists every group; anyone but a superadmin gets a 404, in the page and in every route behind it
+- [x] Create a group with its first admin by email, without the superadmin becoming a member
+- [x] Add and remove a group's admins by email; an unknown email creates the account and returns a 7-day single-use link to copy
+- [x] An email that already has an account gets no link, and its password is untouched
+- [x] Delete a group after typing its name; no rows or stored files are left behind, other groups and all accounts intact
+- [x] `POST /groups` is superadmin only; `/groups/new` shows everyone else a request form (group name, their name, email, optional note), no account needed, rate limited
+- [x] `/admin` lists open requests with a count; approving one prefills the create-group form and ends with the set-password link, dismissing one removes it from the list
+- [x] Migration checked from scratch on real Postgres
 
 **Tasks (Claude):**
-- [ ] Migration and `require_superadmin` dependency
-- [ ] Set-password link on `PasswordResetToken` with its own expiry; the raw token is never logged
-- [ ] Group deletion service covering every table that points at a group (`carpool_events.group_id` has no FK on prod, see Backlog) and stored files
-- [ ] `group_requests` table, public request route and form
-- [ ] Admin routes and `/admin` page (groups, admins, requests)
+- [x] Migration and `require_superadmin` dependency
+- [x] Set-password link on `PasswordResetToken` with its own expiry; the raw token is never logged
+- [x] Group deletion service covering every table that points at a group (`carpool_events.group_id` has no FK on prod, see Backlog) and stored files
+- [x] `group_requests` table, public request route and form
+- [x] Admin routes and `/admin` page (groups, admins, requests)
 
 **Tasks (Human):**
 - [ ] Confirm the owner account before the flag is set on prod
@@ -329,6 +331,8 @@ on each side, with no migration:**
 
 ## Backlog
 
+- Rate limits see the frontend server's IP in prod, so login and the group request form likely share one limit across all visitors; forward the real client IP.
+- Forgot-password still logs its raw reset link (needed until email sending exists).
 - Home still lists homework and responsibilities from a removed page for admins (the backend always lets admins through).
 - Schema drift older than M1, found by `alembic check` on a fresh Postgres (2026-12-31): `carpool_events.group_id` has no foreign key to `groups.id` in the migrations (the model declares one), and `groups.join_code` is a unique constraint plus a plain index where the model wants one unique index. Uniqueness holds either way; the missing FK allows orphan carpool events. Fix with one migration, checked from scratch
 - Repeats: all modes play written order; expand repeats together (engine `measurePlayOrder` plus a play-order clock).
