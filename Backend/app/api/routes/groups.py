@@ -440,7 +440,7 @@ def update_member_role(
     current_user: User = Depends(get_current_user),
 ) -> GroupMemberOut:
     """Admin-only. Demoting the last admin is blocked the same way removing
-    them is (`remaining_admins_excluding`) — promoting has no such risk,
+    them is (`remaining_admins_excluding`). Promoting has no such risk,
     so that direction is always allowed."""
     get_group_or_404(group_id, db)
     _require_admin(group_id, current_user, db)
