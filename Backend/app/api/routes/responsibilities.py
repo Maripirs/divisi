@@ -52,6 +52,7 @@ from app.services.actors import (
     resolve_or_mint_actor,
 )
 from app.services.common import get_or_404
+from app.services.demo import upcoming_dates
 from app.services.groups import get_group_or_404, group_role, require_admin, require_member
 from app.services.pages import require_member_page_access
 from app.services.participants import set_participant_cookie
@@ -535,7 +536,7 @@ def list_group_dates(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[ResponsibilityDateOut]:
-    get_group_or_404(group_id, db)
+    group = get_group_or_404(group_id, db)
     require_member(group_id, current_user, db)
     require_member_page_access(group_id, GroupPage.responsibilities, current_user.id, db)
     dates = (
@@ -553,7 +554,11 @@ def list_group_dates(
     # `distinct()` collapses the fan-out from a date attached to several
     # role sets, so it appears once, with its role sets grouped inside
     # `_date_out`.
-    return [_date_out(date, db) for date in dates]
+    shown_dates = upcoming_dates(group, [date.date for date in dates])
+    return [
+        _date_out(date, db).model_copy(update={"date": shown})
+        for date, shown in zip(dates, shown_dates, strict=True)
+    ]
 
 
 @router.post(

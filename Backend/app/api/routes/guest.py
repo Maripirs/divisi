@@ -67,7 +67,6 @@ from app.db.models import (
     GroupPage,
     GroupResource,
     GroupRole,
-    Homework,
     Piece,
     PieceMarkupMark,
     PieceRehearsalNote,
@@ -78,7 +77,6 @@ from app.db.models import (
     ResponsibilitySchedule,
     Team,
     User,
-    WeeklyNote,
 )
 from app.db.session import get_db
 from app.rendering.pipeline import RenderError, is_midi_file, render_file_path, render_manifest
@@ -91,6 +89,8 @@ from app.services.actors import (
 )
 from app.services.carpool import list_events_ordered, serialize_posts
 from app.services.custom_pages import custom_pages_out, get_custom_page_or_404
+from app.services.demo import upcoming_dates
+from app.services.group_lists import list_homework, list_weekly_notes
 from app.services.pages import guest_can_access, guest_can_access_any, require_guest_page_access
 from app.services.participants import find_guest_matches, set_participant_cookie
 from app.services.responsibilities import role_coverage, signup_display_name
@@ -393,7 +393,7 @@ def resolve_join_code(
 @router.get("/{join_code}/homework", response_model=list[HomeworkOut])
 def list_guest_homework(
     join_code: str, password: str | None = None, token: str | None = None, db: Session = Depends(get_db)
-) -> list[Homework]:
+) -> list[HomeworkOut]:
     """Read-only, same no-auth stance as the rest of this router — a
     homework assignment (title/range/instructions/due date) carries no more
     sensitivity than the piece titles already exposed above, so it's
@@ -404,18 +404,13 @@ def list_guest_homework(
     group = _get_group_by_join_code_or_404(join_code, db)
     _authorize_guest(group, password, token)
     require_guest_page_access(group.id, GroupPage.homework, db)
-    return (
-        db.query(Homework)
-        .filter(Homework.group_id == group.id)
-        .order_by(Homework.due_date.asc().nulls_last(), Homework.created_at.asc())
-        .all()
-    )
+    return list_homework(group, db)
 
 
 @router.get("/{join_code}/weekly-notes", response_model=list[WeeklyNoteOut])
 def list_guest_weekly_notes(
     join_code: str, password: str | None = None, token: str | None = None, db: Session = Depends(get_db)
-) -> list[WeeklyNote]:
+) -> list[WeeklyNoteOut]:
     """Read-only, same no-auth stance as `list_guest_homework` above — a
     weekly note carries no more sensitivity than homework does (`created_by`
     is a bare id, never surfaced as a name), so it reuses `WeeklyNoteOut`
@@ -424,12 +419,7 @@ def list_guest_weekly_notes(
     group = _get_group_by_join_code_or_404(join_code, db)
     _authorize_guest(group, password, token)
     require_guest_page_access(group.id, GroupPage.weekly_notes, db)
-    return (
-        db.query(WeeklyNote)
-        .filter(WeeklyNote.group_id == group.id)
-        .order_by(WeeklyNote.note_date.desc(), WeeklyNote.created_at.desc())
-        .all()
-    )
+    return list_weekly_notes(group, db)
 
 
 @router.get("/{join_code}/about", response_model=GuestAboutOut)
@@ -676,7 +666,8 @@ def list_guest_responsibility_dates(
         .all()
     )
     out: list[ResponsibilityGuestDateOut] = []
-    for date in dates:
+    shown_dates = upcoming_dates(group, [date.date for date in dates])
+    for date, shown_date in zip(dates, shown_dates, strict=True):
         schedules = (
             db.query(ResponsibilitySchedule)
             .join(
@@ -717,7 +708,7 @@ def list_guest_responsibility_dates(
         out.append(
             ResponsibilityGuestDateOut(
                 id=date.id,
-                date=date.date,
+                date=shown_date,
                 notes=date.notes,
                 locked=date.locked,
                 canceled=date.canceled,

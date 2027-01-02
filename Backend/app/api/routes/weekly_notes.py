@@ -21,6 +21,7 @@ from app.api.schemas import (
 from app.db.models import GroupPage, OwnerType, PieceRehearsalNote, User, WeeklyNote
 from app.db.session import get_db
 from app.services.common import get_or_404
+from app.services.group_lists import list_weekly_notes
 from app.services.groups import get_group_or_404, require_admin, require_member
 from app.services.pages import require_member_page_access
 from app.services.pieces import get_piece_or_404
@@ -62,16 +63,11 @@ def list_group_weekly_notes(
     group_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> list[WeeklyNote]:
-    get_group_or_404(group_id, db)
+) -> list[WeeklyNoteOut]:
+    group = get_group_or_404(group_id, db)
     require_member(group_id, current_user, db)
     require_member_page_access(group_id, GroupPage.weekly_notes, current_user.id, db)
-    return (
-        db.query(WeeklyNote)
-        .filter(WeeklyNote.group_id == group_id)
-        .order_by(WeeklyNote.note_date.desc(), WeeklyNote.created_at.desc())
-        .all()
-    )
+    return list_weekly_notes(group, db)
 
 
 @router.put("/weekly-notes/{note_id}", response_model=WeeklyNoteOut)

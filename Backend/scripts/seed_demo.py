@@ -4,8 +4,9 @@
 This drives the real HTTP API exactly as a choir admin would from the
 Frontend: register/login the dedicated `demo-admin` account, create the
 group, upload + review + distribute a handful of public-domain motets, and
-fill in the non-piece pages (homework, one weekly note, a responsibilities
-schedule with a few dates). The point is a permanent, no-login demo any
+fill in the non-piece pages (homework, weekly notes, About, a responsibilities
+schedule with a few dates). The backend keeps those dates current, see
+`app/services/demo.py`. The point is a permanent, no-login demo any
 visitor can reach at `<frontend>/join/DEMOSATB`.
 
 Why an API-driven script and not a DB fixture / Alembic data migration:
@@ -522,7 +523,7 @@ def _tolerant_post(api: ApiClient, path: str, conflict_markers: tuple[str, ...])
 
 
 def seed_homework(api: ApiClient, group_id: str, titles_to_piece: dict[str, str]) -> list[str]:
-    """A few assignments, due a week or two out. One is linked to a seeded
+    """A few assignments, due over the next weeks. One is linked to a seeded
     piece by `piece_id` when that piece made it in."""
     print("\n== homework ==")
     existing = {row["title"] for row in api.get(f"/groups/{group_id}/homework")}
@@ -535,7 +536,7 @@ def seed_homework(api: ApiClient, group_id: str, titles_to_piece: dict[str, str]
             "instructions": "Learn your part's notes and rhythms for the double fugue. "
             "Slow, with the score, hands off the keyboard once the subject and "
             "countersubject are solid.",
-            "due_date": (now + timedelta(days=10)).isoformat(),
+            "due_date": (now + timedelta(weeks=1)).isoformat(),
             "piece_title": "Requiem: Kyrie",
         },
         {
@@ -543,7 +544,7 @@ def seed_homework(api: ApiClient, group_id: str, titles_to_piece: dict[str, str]
             "range": "mm. 1-8",
             "instructions": "Memorize the opening through the first climax. "
             "Be ready to sing it without music at the next rehearsal.",
-            "due_date": (now + timedelta(days=14)).isoformat(),
+            "due_date": (now + timedelta(weeks=2)).isoformat(),
             "piece_title": "Requiem: Lacrimosa",
         },
         {
@@ -551,7 +552,7 @@ def seed_homework(api: ApiClient, group_id: str, titles_to_piece: dict[str, str]
             "range": "Full movement",
             "instructions": "Review the IPA sheet and speak the text in rhythm. "
             "No pitches needed yet, just clean vowels and final consonants.",
-            "due_date": (now + timedelta(days=18)).isoformat(),
+            "due_date": (now + timedelta(weeks=3)).isoformat(),
             "piece_title": None,
         },
     ]
@@ -576,27 +577,65 @@ def seed_homework(api: ApiClient, group_id: str, titles_to_piece: dict[str, str]
     return created
 
 
-def seed_weekly_note(api: ApiClient, group_id: str) -> list[str]:
-    print("\n== weekly note ==")
-    title = "Welcome to the demo choir"
-    existing = {row["title"] for row in api.get(f"/groups/{group_id}/weekly-notes")}
-    if title in existing:
-        print(f"  skip (exists): {title}")
-        return []
+def seed_weekly_notes(api: ApiClient, group_id: str) -> list[str]:
+    print("\n== weekly notes ==")
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    body = (
-        "This is a read-only tour of what a Divisi choir page looks like. "
-        "Open any piece to try the synced score and audio, switch which part you hear, "
-        "and check the Homework and Responsibilities tabs to see how a real week is organized. "
-        "Nothing here needs an account."
-    )
-    _tolerant_json_post(
-        api,
-        f"/groups/{group_id}/weekly-notes",
-        {"title": title, "body": body, "note_date": now.isoformat()},
-    )
-    print(f"  created: {title}")
-    return [title]
+    # Newest first.
+    plan = [
+        {
+            "title": "Welcome to the demo choir",
+            "body": "This is a read-only tour of what a Divisi choir page looks like. "
+            "Open any piece to try the synced score and audio, switch which part you hear, "
+            "and check the Homework and Responsibilities tabs to see how a real week is organized. "
+            "Nothing here needs an account.",
+        },
+        {
+            "title": "Kyrie and Lacrimosa",
+            "body": "Good work on the Kyrie fugue. Keep the sixteenth notes light and don't rush them. "
+            "In the Lacrimosa, save some sound for the crescendo in the opening bars. "
+            "Next time we start with the Domine Jesu, so please look over the Latin.",
+        },
+    ]
+    existing = {row["title"] for row in api.get(f"/groups/{group_id}/weekly-notes")}
+    created: list[str] = []
+    for weeks_ago, note in enumerate(plan, start=1):
+        if note["title"] in existing:
+            print(f"  skip (exists): {note['title']}")
+            continue
+        note_date = (now - timedelta(weeks=weeks_ago)).isoformat()
+        _tolerant_json_post(api, f"/groups/{group_id}/weekly-notes", {**note, "note_date": note_date})
+        created.append(note["title"])
+        print(f"  created: {note['title']}")
+    return created
+
+
+ABOUT_DESCRIPTION = (
+    "We're a made-up choir, here to show what Divisi can do. This season we're "
+    "singing movements from Mozart's Requiem. Everyone is welcome, and you don't "
+    "need to read music: open a piece, pick your part and sing along."
+)
+REHEARSAL = {"rehearsal_weekday": 2, "rehearsal_time": "19:00"}  # Wednesdays at 7 PM
+RESOURCES = [
+    {
+        "label": "Mozart's Requiem: free scores (IMSLP)",
+        "url": "https://imslp.org/wiki/Requiem_in_D_minor,_K.626_(Mozart,_Wolfgang_Amadeus)",
+    },
+    {"label": "About Mozart's Requiem (Wikipedia)", "url": "https://en.wikipedia.org/wiki/Requiem_(Mozart)"},
+]
+
+
+def seed_about(api: ApiClient, group: dict[str, Any]) -> None:
+    """Fill in whatever is still empty on the About page."""
+    print("\n== about ==")
+    path = f"/groups/{group['id']}"
+    if not group.get("description"):
+        _tolerant_json_put(api, f"{path}/description", {"description": ABOUT_DESCRIPTION})
+    if group.get("rehearsal_weekday") is None:
+        _tolerant_json_put(api, f"{path}/rehearsal-schedule", REHEARSAL)
+    existing = {row["label"] for row in api.get(f"{path}/resources")}
+    for resource in RESOURCES:
+        if resource["label"] not in existing:
+            _tolerant_json_post(api, f"{path}/resources", resource)
 
 
 def seed_responsibilities(api: ApiClient, group_id: str) -> dict[str, Any]:
@@ -639,19 +678,18 @@ def seed_responsibilities(api: ApiClient, group_id: str) -> dict[str, Any]:
         _tolerant_json_post(api, f"/responsibilities/schedules/{schedule_id}/roles", role)
         print(f"  added role: {role['name']}")
 
-    # Three dates spread across the next month. `date` is a datetime; the
+    # Three rehearsals, on Wednesday evenings like `REHEARSAL` (03:00 UTC on
+    # Thursday is 7 PM in San Francisco in winter). `date` is a datetime; the
     # API's `ResponsibilityDateCreate` also *requires* a non-empty
     # `schedule_ids`, so the date is born already attached to our schedule.
-    now = datetime.now(timezone.utc).replace(microsecond=0, second=0, minute=0, hour=19)
-    wanted_dates = [now + timedelta(days=offset) for offset in (7, 14, 28)]
-    existing_dates = api.get(f"/groups/{group_id}/responsibilities/dates")
-    existing_date_days = {row["date"][:10] for row in existing_dates}
+    now = datetime.now(timezone.utc).replace(microsecond=0, second=0, minute=0, hour=3)
+    first = now + timedelta(days=(3 - now.weekday()) % 7 or 7)
+    wanted_dates = [first + timedelta(weeks=i) for i in range(3)]
+    # By count: the demo's dates move along with the calendar.
+    have_dates = len(api.get(f"/groups/{group_id}/responsibilities/dates"))
 
     created_dates = 0
-    for when in wanted_dates:
-        if when.isoformat()[:10] in existing_date_days:
-            print(f"  skip date (exists): {when.date()}")
-            continue
+    for when in wanted_dates[have_dates:]:
         try:
             date_row = api._write(
                 "POST",
@@ -784,7 +822,8 @@ def main() -> int:
             entry["title"]: entry["piece_id"] for entry in api.get("/library/pieces")
         }
         homework = seed_homework(api, group_id, titles_to_piece)
-        weekly = seed_weekly_note(api, group_id)
+        weekly = seed_weekly_notes(api, group_id)
+        seed_about(api, group)
         responsibilities = seed_responsibilities(api, group_id)
 
         _print_join_code_reminder(group, args.join_code)
@@ -795,7 +834,7 @@ def main() -> int:
         print(f"  pieces seeded:   {seeded_pieces or '(none)'}")
         print(f"  pieces skipped:  {skipped_pieces or '(none)'}")
         print(f"  homework added:  {homework or '(none new)'}")
-        print(f"  weekly note:     {weekly or '(none new)'}")
+        print(f"  weekly notes:    {weekly or '(none new)'}")
         print(
             "  responsibilities: schedule "
             f"{responsibilities['schedule_id']}, {responsibilities['dates_created']} new date(s)"

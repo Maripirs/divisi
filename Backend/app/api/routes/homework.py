@@ -13,6 +13,7 @@ from app.api.schemas import HomeworkCreate, HomeworkOut, HomeworkUpdate
 from app.db.models import GroupPage, Homework, User
 from app.db.session import get_db
 from app.services.common import get_or_404
+from app.services.group_lists import list_homework
 from app.services.groups import get_group_or_404, require_admin, require_member
 from app.services.pages import require_member_page_access
 
@@ -54,16 +55,11 @@ def list_group_homework(
     group_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> list[Homework]:
-    get_group_or_404(group_id, db)
+) -> list[HomeworkOut]:
+    group = get_group_or_404(group_id, db)
     require_member(group_id, current_user, db)
     require_member_page_access(group_id, GroupPage.homework, current_user.id, db)
-    return (
-        db.query(Homework)
-        .filter(Homework.group_id == group_id)
-        .order_by(Homework.due_date.asc().nulls_last(), Homework.created_at.asc())
-        .all()
-    )
+    return list_homework(group, db)
 
 
 @router.get("/homework/{homework_id}", response_model=HomeworkOut)
