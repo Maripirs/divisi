@@ -80,7 +80,8 @@ from app.db.models import (
 from app.db.session import get_db
 from app.rendering.pipeline import RenderError, is_midi_file, render_file_path, render_manifest
 from app.services.carpool import list_events_ordered, serialize_posts
-from app.services.pages import guest_can_access, require_guest_page_access
+from app.services.custom_pages import custom_pages_out
+from app.services.pages import guest_can_access, guest_can_access_any, require_guest_page_access
 from app.services.participants import find_guest_matches
 from app.services.responsibilities import role_coverage, signup_display_name
 from app.services.teams import team_out
@@ -322,16 +323,6 @@ def get_guest_name_matches(join_code: str, name: str, db: Session = Depends(get_
     return out
 
 
-# The pages the guest tab strip can show besides Tracks (see `get_guest_tabs`).
-_GUEST_TAB_PAGES = (
-    GroupPage.homework,
-    GroupPage.weekly_notes,
-    GroupPage.responsibilities,
-    GroupPage.carpool,
-    GroupPage.about,
-)
-
-
 @router.get("/{join_code}", response_model=GuestGroupOut)
 def resolve_join_code(
     join_code: str, password: str | None = None, token: str | None = None, db: Session = Depends(get_db)
@@ -342,7 +333,7 @@ def resolve_join_code(
     # itself closed it just carries no pieces; with everything closed it is
     # the usual 404.
     tracks_visible = guest_can_access(group.id, GroupPage.tracks, db)
-    if not any(guest_can_access(group.id, page, db) for page in _GUEST_TAB_PAGES):
+    if not guest_can_access_any(group.id, db):
         require_guest_page_access(group.id, GroupPage.tracks, db)
 
     distributed_rows = (
@@ -488,6 +479,9 @@ def get_guest_tabs(
     (the same gate, no `Homework`/`WeeklyNote`/`ResponsibilityDate`/
     `CarpoolEvent` query at all), one call instead of several.
 
+    M9: also returns the custom pages open to guests, blocks included, so
+    any number of them costs a guest no request at all.
+
     B31: carpool joined this list as a built-in `GroupPage` once the
     generic `GroupCustomPage` system (and the `custom_pages` field this
     used to also return) was dropped."""
@@ -507,6 +501,7 @@ def get_guest_tabs(
         responsibilities_visible=_visible(GroupPage.responsibilities),
         carpool_visible=_visible(GroupPage.carpool),
         about_visible=_visible(GroupPage.about),
+        custom_pages=custom_pages_out(group.id, db, guest=True),
         group_name=group.name,
     )
 

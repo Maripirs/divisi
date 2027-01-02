@@ -267,6 +267,57 @@ class GroupPageSettings(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
+class CustomPage(Base):
+    """A page an admin builds from blocks, next to the built-in `GroupPage`s.
+    Always on: it is deleted rather than switched off. `audience` and
+    `min_identity` mean what they do on `GroupPageSettings`. `slug` is its
+    address in the group (`/sfcc/<slug>`), set once from the first title and
+    shared with the group's piece slugs (`app.services.clean_urls`)."""
+
+    __tablename__ = "group_pages"
+    __table_args__ = (UniqueConstraint("group_id", "slug", name="uq_group_page_slug"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    group_id: Mapped[str] = mapped_column(String, ForeignKey("groups.id"), nullable=False)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    slug: Mapped[str] = mapped_column(String, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    audience: Mapped[PageAudience] = mapped_column(
+        SAEnum(PageAudience, native_enum=False),
+        nullable=False,
+        default=PageAudience.members,
+        server_default="members",
+    )
+    min_identity: Mapped[PageMinIdentity] = mapped_column(
+        SAEnum(PageMinIdentity, native_enum=False),
+        nullable=False,
+        default=PageMinIdentity.anyone,
+        server_default="anyone",
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now, nullable=False
+    )
+
+
+class PageBlock(Base):
+    """One block on a `CustomPage`. `type` is a plain string on purpose: the
+    types live in `app/blocks/registry.py`, so a new one needs no migration.
+    `config` is whatever that type's schema validated."""
+
+    __tablename__ = "page_blocks"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    page_id: Mapped[str] = mapped_column(String, ForeignKey("group_pages.id"), index=True, nullable=False)
+    type: Mapped[str] = mapped_column(String, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    config: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now, nullable=False
+    )
+
+
 class OwnerType(str, enum.Enum):
     user = "user"
     group = "group"

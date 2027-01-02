@@ -38,11 +38,13 @@ class NicknameGuestAccessOut(BaseModel):
     """Returned only after a correct password (`token` set) or a valid
     existing guest token (`token` None): the same guest access a join link
     grants. `piece_id` is set when a requested piece slug names a piece
-    distributed to this group and not archived."""
+    distributed to this group and not archived. `page_slug` echoes the slug
+    when it names a custom page open to guests instead."""
 
     join_code: str
     token: str | None = None
     piece_id: str | None = None
+    page_slug: str | None = None
 
 
 class NicknameMembershipOut(BaseModel):

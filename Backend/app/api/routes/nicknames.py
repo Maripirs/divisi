@@ -43,7 +43,7 @@ from app.api.schemas import (
 )
 from app.core.rate_limit import rate_limit_guest
 from app.core.security import create_guest_token, decode_guest_token, verify_password
-from app.db.models import Distribution, Group, OwnerType, Piece, PieceVersion, User
+from app.db.models import CustomPage, Distribution, Group, OwnerType, PageAudience, Piece, PieceVersion, User
 from app.db.session import get_db
 from app.services.clean_urls import GROUP_TAB_SEGMENTS, normalize_nickname
 from app.services.groups import group_role
@@ -94,6 +94,18 @@ def _guest_piece_id(group: Group, piece_slug: str | None, db: Session) -> str | 
     return row[0] if row else None
 
 
+def _page_by_slug(group: Group, slug: str | None, db: Session) -> CustomPage | None:
+    if not slug:
+        return None
+    return db.query(CustomPage).filter(CustomPage.group_id == group.id, CustomPage.slug == slug.lower()).first()
+
+
+def _guest_page_slug(group: Group, slug: str | None, db: Session) -> str | None:
+    """The custom page a guest of `group` may open at `/<nickname>/<slug>`."""
+    page = _page_by_slug(group, slug, db)
+    return page.slug if page and page.audience == PageAudience.everyone else None
+
+
 @router.get("/{nickname}/public", response_model=NicknamePublicOut, dependencies=[Depends(rate_limit_guest)])
 def get_nickname_public(nickname: str, db: Session = Depends(get_db)) -> NicknamePublicOut:
     """What a logged-out visitor's `/<nickname>` page may show before any
@@ -126,6 +138,7 @@ def nickname_guest_auth(
         join_code=group.join_code,
         token=create_guest_token(group.id),
         piece_id=_guest_piece_id(group, payload.piece_slug, db),
+        page_slug=_guest_page_slug(group, payload.piece_slug, db),
     )
 
 
@@ -147,6 +160,7 @@ def nickname_guest_resume(
     return NicknameGuestAccessOut(
         join_code=group.join_code,
         piece_id=_guest_piece_id(group, payload.piece_slug, db),
+        page_slug=_guest_page_slug(group, payload.piece_slug, db),
     )
 
 
@@ -189,3 +203,18 @@ def get_nickname_piece(
     except HTTPException as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Piece not found") from exc
     return NicknamePieceOut(group_id=group.id, piece_id=piece.id)
+
+
+@router.get("/{nickname}/pages/{slug}", response_model=NicknameMembershipOut)
+def get_nickname_page(
+    nickname: str,
+    slug: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> NicknameMembershipOut:
+    """`/<nickname>/<slug>` for a custom page: the group to open it in. The
+    same plain 404 for a non-member and for no such page."""
+    group = _group_by_nickname_or_404(nickname, db)
+    if group_role(group.id, current_user.id, db) is None or _page_by_slug(group, slug, db) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    return NicknameMembershipOut(group_id=group.id)

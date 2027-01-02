@@ -1,5 +1,6 @@
 """Clean URLs: a group's optional nickname (`divisi.maripi.net/sfcc`) and
-its pieces' short names (`/sfcc/der-abend`).
+the short names of its pieces and custom pages (`/sfcc/der-abend`), which
+share one namespace.
 
 The one home for every rule about which strings may appear in those two
 URL positions: the nickname format, the reserved first-segment list, the
@@ -7,7 +8,7 @@ group tab segments (`/sfcc/carpool`), and the piece-slug generator. The
 Frontend never re-implements validation; it only shows the detail string
 the Backend rejects a nickname with.
 
-Pure functions apart from `unique_piece_slug`, which reads the owning
+Pure functions apart from the two `unique_*_slug` helpers, which read the
 group's existing slugs. The Alembic backfill (`b8e4d2a6c1f3`) carries its
 own frozen copy of `slugify` and the reserved slug list, so a later edit
 here can never change what an already-run migration did; a test keeps the
@@ -21,7 +22,7 @@ import unicodedata
 
 from sqlalchemy.orm import Session
 
-from app.db.models import OwnerType, Piece
+from app.db.models import CustomPage, Group, OwnerType, Piece
 
 NICKNAME_MIN_LENGTH = 2
 NICKNAME_MAX_LENGTH = 40
@@ -133,6 +134,10 @@ RESERVED_PIECE_SLUGS: frozenset[str] = frozenset(
     }
 )
 
+# A page is also opened by `?tab=<slug>`, next to the Frontend's own tab keys.
+# `primary` (Homework) is the one key that isn't already a tab segment.
+RESERVED_PAGE_SLUGS: frozenset[str] = RESERVED_PIECE_SLUGS | {"primary"}
+
 PIECE_SLUG_MAX_LENGTH = 60
 # What an all-punctuation or all-non-Latin title (nothing survives ASCII
 # folding) slugs to, before collision numbering.
@@ -177,8 +182,8 @@ _TRANSLITERATIONS = str.maketrans(
 )
 
 
-def slugify(title: str) -> str:
-    """A piece title as a URL segment: accents folded to plain ASCII
+def slugify(title: str, fallback: str = _EMPTY_SLUG_FALLBACK) -> str:
+    """A title as a URL segment: accents folded to plain ASCII
     ("Fauré" -> "faure", "Großer" -> "grosser"), apostrophes dropped
     ("Didn't" -> "didnt"), lowercase, every run of anything else turned
     into one hyphen, trimmed to `PIECE_SLUG_MAX_LENGTH` without a dangling
@@ -187,31 +192,42 @@ def slugify(title: str) -> str:
     ascii_only = folded.encode("ascii", "ignore").decode("ascii").lower()
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")
     slug = slug[:PIECE_SLUG_MAX_LENGTH].rstrip("-")
-    return slug or _EMPTY_SLUG_FALLBACK
+    return slug or fallback
 
 
-def pick_unique_slug(base: str, taken: set[str]) -> str:
+def pick_unique_slug(base: str, taken: set[str], reserved: frozenset[str] = RESERVED_PIECE_SLUGS) -> str:
     """`base`, or `base-2`, `base-3`, ... : the first that is neither taken
     nor reserved. A reserved `base` itself starts at `-2` too, so a piece
     titled "Homework" becomes `homework-2`."""
-    if base not in taken and base not in RESERVED_PIECE_SLUGS:
+    if base not in taken and base not in reserved:
         return base
     n = 2
     while True:
         candidate = f"{base}-{n}"
-        if candidate not in taken and candidate not in RESERVED_PIECE_SLUGS:
+        if candidate not in taken and candidate not in reserved:
             return candidate
         n += 1
+
+
+def _taken_slugs(group_id: str, db: Session) -> set[str]:
+    """Every slug in use by the group's pieces and custom pages. No database
+    constraint spans the two tables, so this locks the group row until the
+    caller commits: the next one to pick a slug waits and sees this one's."""
+    db.query(Group.id).filter(Group.id == group_id).with_for_update(key_share=True).first()
+    pieces = db.query(Piece.slug).filter(
+        Piece.owner_type == OwnerType.group, Piece.owner_id == group_id, Piece.slug.isnot(None)
+    )
+    pages = db.query(CustomPage.slug).filter(CustomPage.group_id == group_id)
+    return {row[0] for row in (*pieces, *pages)}
 
 
 def unique_piece_slug(group_id: str, title: str, db: Session) -> str:
     """The slug a new piece titled `title` gets inside group `group_id`.
     Called once, at creation: a rename never touches it, so a shared link
     keeps working after the title changes."""
-    taken = {
-        row[0]
-        for row in db.query(Piece.slug)
-        .filter(Piece.owner_type == OwnerType.group, Piece.owner_id == group_id, Piece.slug.isnot(None))
-        .all()
-    }
-    return pick_unique_slug(slugify(title), taken)
+    return pick_unique_slug(slugify(title), _taken_slugs(group_id, db))
+
+
+def unique_page_slug(group_id: str, title: str, db: Session) -> str:
+    """Same as `unique_piece_slug`, for a custom page."""
+    return pick_unique_slug(slugify(title, "page"), _taken_slugs(group_id, db), RESERVED_PAGE_SLUGS)

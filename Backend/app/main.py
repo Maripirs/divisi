@@ -7,6 +7,7 @@ from app.api.routes import (
     annotations,
     auth,
     carpool,
+    custom_pages,
     group_requests,
     group_resources,
     groups,
@@ -75,6 +76,7 @@ app.include_router(group_resources.router)
 app.include_router(teams.router)
 app.include_router(nicknames.router)
 app.include_router(set_lists.router)
+app.include_router(custom_pages.router)
 app.include_router(group_requests.router)
 app.include_router(admin.router)
 

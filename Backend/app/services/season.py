@@ -9,8 +9,8 @@ non-destructive category is `archive_pieces`, which only sets
 `Piece.archived_at`.
 
 What survives on purpose: the *structure* a new season reuses.
-Responsibility schedules and their roles, teams and their roles, and the
-standing carpool board (`CarpoolEvent.is_standing`, emptied but kept, since
+Responsibility schedules and their roles, teams and their roles, custom
+pages and their blocks, and the standing carpool board (`CarpoolEvent.is_standing`, emptied but kept, since
 `app.services.carpool.get_or_create_standing_event` would just recreate it).
 
 No DB-level cascades in this codebase (see `models.py`), so every child row

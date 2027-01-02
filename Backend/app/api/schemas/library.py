@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.api.schemas.custom_pages import CustomPageOut
 from app.db.models import DraftKind, OmrJobStatus, OwnerType, VersionSource, VersionStatus
 
 # Admin-set hint for how a piece first presents to a viewer who has never
@@ -319,6 +320,7 @@ class GuestTabsOut(BaseModel):
     responsibilities_visible: bool
     carpool_visible: bool
     about_visible: bool
+    custom_pages: list[CustomPageOut] = []
     # The header on a guest's tab route needs the group's own name, same as
     # every other guest tab already shows there. `group` is already loaded
     # in `get_guest_tabs` to run its own visibility checks, so this is a

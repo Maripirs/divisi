@@ -39,6 +39,7 @@ from app.db.models import Group, GroupMembership, GroupPage, GroupPageSettings, 
 from app.db.session import get_db
 from app.services.actors import is_group_admin
 from app.services.clean_urls import NicknameError, validate_nickname
+from app.services.custom_pages import get_custom_page_or_404
 from app.services.group_admin import create_group_with_admin
 from app.services.groups import get_group_or_404, remaining_admins_excluding
 from app.services.known_names import list_known_names, rename_known_name
@@ -356,6 +357,8 @@ def update_page_settings(
             row.audience = update.audience
         if update.min_identity is not None:
             row.min_identity = update.min_identity
+    for custom in payload.custom_pages:
+        get_custom_page_or_404(group_id, custom.id, db).audience = custom.audience
     db.commit()
     return (
         db.query(GroupPageSettings)

@@ -22,7 +22,7 @@ from datetime import datetime
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.db.models import GroupPage, GroupPageSettings, GroupRole, PageAudience, PageMinIdentity
+from app.db.models import CustomPage, GroupPage, GroupPageSettings, GroupRole, PageAudience, PageMinIdentity
 from app.services.groups import group_role
 
 # Audiences match the pre-B12 behavior exactly, so seeding a brand-new group and
@@ -47,6 +47,17 @@ DEFAULT_AUDIENCE: dict[GroupPage, PageAudience] = {
 # The pages a brand-new group starts with. An admin adds the rest from the
 # group page's "Add page" menu.
 STARTER_PAGES = frozenset({GroupPage.homework, GroupPage.tracks, GroupPage.members, GroupPage.about})
+
+
+# The built-in pages that have a guest view.
+GUEST_PAGES = (
+    GroupPage.tracks,
+    GroupPage.homework,
+    GroupPage.weekly_notes,
+    GroupPage.responsibilities,
+    GroupPage.carpool,
+    GroupPage.about,
+)
 
 
 def seed_default_page_settings(group_id: str, db: Session) -> None:
@@ -140,6 +151,17 @@ def require_guest_page_access(group_id: str, page: GroupPage, db: Session) -> No
 def guest_can_access(group_id: str, page: GroupPage, db: Session) -> bool:
     enabled, audience, _min_identity, _label = _effective(group_id, page, db)
     return enabled and audience == PageAudience.everyone
+
+
+def guest_can_access_any(group_id: str, db: Session) -> bool:
+    """Whether a join link has anything to show: a built-in page with a guest
+    view, or a custom page, open to everyone."""
+    return any(guest_can_access(group_id, page, db) for page in GUEST_PAGES) or (
+        db.query(CustomPage.id)
+        .filter(CustomPage.group_id == group_id, CustomPage.audience == PageAudience.everyone)
+        .first()
+        is not None
+    )
 
 
 def require_saved_identity(group_id: str, page: GroupPage, db: Session) -> None:

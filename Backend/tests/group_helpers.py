@@ -15,6 +15,7 @@ from app.db.models import (
     CarpoolPostKind,
     CarpoolRiderInterest,
     CarpoolSeatClaim,
+    CustomPage,
     Distribution,
     Group,
     GroupMembership,
@@ -23,6 +24,7 @@ from app.db.models import (
     Homework,
     OmrJob,
     OwnerType,
+    PageBlock,
     Piece,
     PieceMarkupMark,
     PieceRehearsalNote,
@@ -74,6 +76,8 @@ def populate_group(db, name, admin, member, guest, version_file=None, pdf_file=N
     add(db, GroupMembership(group_id=group.id, user_id=guest.id, role=GroupRole.member, is_guest=True))
     seed_default_page_settings(group.id, db)
     add(db, GroupResource(group_id=group.id, label="Drive", url="https://example.com"))
+    page = add(db, CustomPage(group_id=group.id, title="Picnic", slug="picnic", position=0))
+    add(db, PageBlock(page_id=page.id, type="text", position=0, config={"text": "Bring a dish"}))
 
     piece = add(db, Piece(title=f"{name} piece", owner_type=OwnerType.group, owner_id=group.id, slug="piece"))
     version = add(

@@ -88,12 +88,19 @@ class GroupPageSettingUpdate(BaseModel):
     min_identity: PageMinIdentity | None = None
 
 
+class CustomPageAudienceUpdate(BaseModel):
+    id: str
+    audience: PageAudience
+
+
 class GroupPageSettingsUpdate(BaseModel):
     """Partial: only the pages included get changed — a group always has
     a row per page already (seeded/backfilled), so this is an update, not a
     replace-everything-or-nothing operation."""
 
     pages: list[GroupPageSettingUpdate]
+    # Saved with the built-in ones, so the admin's one Save is all or nothing.
+    custom_pages: list[CustomPageAudienceUpdate] = []
 
 
 class GroupMemberAdd(BaseModel):

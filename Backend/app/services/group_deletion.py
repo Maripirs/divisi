@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import (
     CarpoolEvent,
+    CustomPage,
     Distribution,
     Group,
     GroupMembership,
@@ -25,6 +26,7 @@ from app.db.models import (
     GroupResource,
     Homework,
     OwnerType,
+    PageBlock,
     Piece,
     PieceRehearsalNote,
     ResponsibilityRole,
@@ -53,6 +55,7 @@ GROUP_ROWS = (
     SetList,
     Distribution,
     GroupResource,
+    CustomPage,
     GroupPageSettings,
     GroupMembership,
 )
@@ -88,16 +91,19 @@ def delete_group_rows(group: Group, db: Session) -> DeletedPieceFiles:
     ]
     files = delete_piece_rows(piece_ids, db)
 
-    # What the season reset keeps on purpose: roles, and set list entries.
+    # What the season reset keeps on purpose: roles, set list entries and
+    # the blocks of custom pages.
     schedule_ids = db.query(ResponsibilitySchedule.id).filter(ResponsibilitySchedule.group_id == group_id)
     role_ids = db.query(ResponsibilityRole.id).filter(ResponsibilityRole.schedule_id.in_(schedule_ids))
     team_ids = db.query(Team.id).filter(Team.group_id == group_id)
     set_list_ids = db.query(SetList.id).filter(SetList.group_id == group_id)
+    page_ids = db.query(CustomPage.id).filter(CustomPage.group_id == group_id)
     for column, ids in (
         (ResponsibilitySignup.role_id, role_ids),
         (ResponsibilityRole.schedule_id, schedule_ids),
         (TeamRole.team_id, team_ids),
         (SetListItem.set_list_id, set_list_ids),
+        (PageBlock.page_id, page_ids),
     ):
         db.query(column.class_).filter(column.in_(ids)).delete(synchronize_session=False)
 
