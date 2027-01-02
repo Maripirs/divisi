@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { trailOffsetMs, type SungMoment } from './timing';
+import { adjustedTimingMs, trailOffsetMs, type SungMoment } from './timing';
 
 const MPW = 2400;
 const PITCHES = [60, 62, 64, 65, 67, 65, 64, 62, 60, 67, 64, 60];
@@ -42,5 +42,23 @@ describe('trailOffsetMs', () => {
 		const held = [{ wholes: 0, durationWholes: 4, midiPitches: [60] }];
 		const sung = Array.from({ length: 400 }, (_, i) => ({ wholes: 0.5 + i / 400, midi: 60 }));
 		expect(trailOffsetMs(sung, held, MPW, false)).toBeNull();
+	});
+});
+
+describe('adjustedTimingMs', () => {
+	it('adds the lag to the setting, either way', () => {
+		expect(adjustedTimingMs(0, 120, 60)).toBe(120);
+		expect(adjustedTimingMs(120, -70, 60)).toBe(50);
+	});
+
+	it('stays within what the setting allows', () => {
+		expect(adjustedTimingMs(200, 450, 60)).toBe(400);
+		expect(adjustedTimingMs(380, 100, 60)).toBeNull();
+	});
+
+	it('never takes off more delay than there is', () => {
+		expect(adjustedTimingMs(0, -150, 90)).toBe(-90);
+		expect(adjustedTimingMs(0, -150, 30)).toBeNull();
+		expect(adjustedTimingMs(-90, -60, 90)).toBeNull();
 	});
 });

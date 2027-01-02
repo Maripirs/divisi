@@ -10,7 +10,6 @@
 	import { pinchZoom } from '$lib/actions/pinchZoom';
 	import ScoreZoomControls from '$lib/components/score/ScoreZoomControls.svelte';
 	import SingSettings from '$lib/components/SingSettings.svelte';
-	import { SING_TIMING_VISIBLE } from '$lib/features';
 	import type { MixPart, ParsedMIDI } from '$lib/midi/types';
 	import { m } from '$lib/paraglide/messages';
 	import { CountInPlayer, countInBeats } from '$lib/practice/game/countIn';
@@ -31,11 +30,10 @@
 		singCalibration,
 		storedSettings,
 		STRICTNESS,
-		TIMING_MS,
 		type Settings,
 		type SingSettingsPanel
 	} from '$lib/practice/game/singSettings';
-	import { trailOffsetMs, type SungMoment } from '$lib/practice/game/timing';
+	import { adjustedTimingMs, trailOffsetMs, type SungMoment } from '$lib/practice/game/timing';
 	import { nearestNote } from '$lib/audio/pitch/notes';
 	import { midiNoteName } from '$lib/practice/micTracker';
 	import { DEFAULT_PITCH_SESSION_SETTINGS, type PitchFrame } from '$lib/practice/pitchSession';
@@ -229,11 +227,13 @@
 				// The playhead's hold-back is the measured output latency (the
 				// reported one misses the `<audio>` bridge), so the trail and
 				// the scoring line up with the playhead.
-				estimateLatency: (sources) =>
-					Math.max(0, estimateLatencyMs({ ...sources, outputMs: Math.max(0, -settings.playheadMs) }) + settings.timingMs),
+				estimateLatency: (sources) => {
+					baseLatencyMs = estimateLatencyMs({ ...sources, outputMs: Math.max(0, -settings.playheadMs) });
+					return Math.max(0, baseLatencyMs + settings.timingMs);
+				},
 				onReading: (reading) => {
 					heard ||= reading.midi !== null;
-					if (reading.midi !== null && sung.length < 30_000) sung.push({ wholes: reading.wholes, midi: reading.midi });
+					if (measuring && reading.midi !== null && sung.length < 30_000) sung.push({ wholes: reading.wholes, midi: reading.midi });
 					stage?.addReading(reading, {
 						toleranceCents: STRICTNESS[settings.strictness].toleranceCents,
 						closeCents: STRICTNESS[settings.strictness].amberCents,
@@ -317,9 +317,10 @@
 	function disconnected(what: 'headphones' | 'mic') {
 		if (testing) void testMic(false);
 		if (!running) return;
+		// Before the pause: what was sung says nothing about the next route.
+		cutOff = what;
 		pause();
 		heldMic.release();
-		cutOff = what;
 	}
 
 	/** The microphone test in Practice Setup. */
@@ -353,35 +354,47 @@
 		});
 	});
 
-	/** Every pitch sung at the current timing, to see whether the trail as a
-	 * whole lies late. */
+	/** Every pitch sung since the singer pressed start, all at one timing, to
+	 * see whether the trail as a whole lies late. */
 	let sung: SungMoment[] = [];
-	let lateMs = $state<number | null>(null);
-	function checkTiming() {
-		// Hidden for now (`SING_TIMING_VISIBLE`): no notice to fill.
-		if (!SING_TIMING_VISIBLE || !part) return;
-		lateMs = trailOffsetMs(sung, part.steps, part.msPerWholeNote * (player.baseBPM / player.tempoBPM), settings.anyOctave);
-	}
-	function fixTiming() {
-		if (lateMs !== null) setTiming(settings.timingMs + lateMs);
-	}
-	function setTiming(ms: number) {
-		pause();
-		setSettings({ timingMs: Math.min(TIMING_MS.max, Math.max(TIMING_MS.min, ms)) });
+	/** False once the calibration changes mid-run: the run keeps the latency
+	 * it started with, so the rest of it no longer measures the new one. */
+	let measuring = true;
+	/** The run's estimated latency, before the timing setting. */
+	let baseLatencyMs = 0;
+	/** The run being ended goes straight on (back two bars, start over). */
+	let goingOn = false;
+	/** The timing just changed by itself: what it was, for Undo. */
+	let adjustedFrom = $state<number | null>(null);
+	/** Undo means the singer knows better, for as long as the game is open. */
+	let autoTiming = true;
+	/** After a run: when the trail clearly lay late or early, the next run
+	 * makes up for it. */
+	function adjustTiming() {
+		if (!autoTiming || !part) return;
+		const lateMs = trailOffsetMs(sung, part.steps, part.msPerWholeNote * (player.baseBPM / player.tempoBPM), settings.anyOctave);
 		sung = [];
-		lateMs = null;
+		const timingMs = lateMs === null ? null : adjustedTimingMs(settings.timingMs, lateMs, baseLatencyMs);
+		if (timingMs === null) return;
+		adjustedFrom = settings.timingMs;
+		setSettings({ timingMs });
+	}
+	function undoTiming() {
+		if (adjustedFrom === null) return;
+		autoTiming = false;
+		setSettings({ timingMs: adjustedFrom });
+		adjustedFrom = null;
 	}
 	// The Visual delay and the timing live in the Settings drawer's Advanced
-	// section, which can change them while the game is open. The playhead
-	// follows at once, even mid-run; a new timing starts its check afresh.
+	// section, which can change them (or reset them) while the game is open.
+	// The playhead follows at once, even mid-run.
 	onMount(() =>
 		singCalibration.subscribe((calibration) => {
 			const next = resolveCalibration(calibration, directOutput);
-			if (next.timingMs !== settings.timingMs) {
-				sung = [];
-				lateMs = null;
-			}
 			if (next.timingMs !== settings.timingMs || next.playheadMs !== settings.playheadMs) {
+				if (next.timingMs !== settings.timingMs) adjustedFrom = null;
+				sung = [];
+				measuring = false;
 				settings = { ...settings, ...next };
 			}
 		})
@@ -539,7 +552,6 @@
 		stage.setPart(part);
 		barStarts = stage.barStarts;
 		sung = [];
-		lateMs = null;
 		unheard = null;
 		notes = new Map();
 		setLoop(null);
@@ -585,7 +597,6 @@
 		player.setTempo(tempoBpm);
 		// The same delay is another distance on the score now.
 		sung = [];
-		lateMs = null;
 	}
 
 	/** The moment under the playhead: what the singer hears right now. */
@@ -641,8 +652,13 @@
 		}
 	}
 
-	async function start() {
+	/** `carryOn`: the singer never stopped (the next round of a loop, back two
+	 * bars), so what they sang so far still counts for the timing. */
+	async function start(carryOn = false) {
 		if (running || !part || !stage) return;
+		if (!carryOn) adjustedFrom = null;
+		if (!carryOn || !measuring) sung = [];
+		measuring = true;
 		if (!introSeen) {
 			introSeen = true;
 			try {
@@ -668,7 +684,6 @@
 		heard = false;
 		unheard = null;
 		missing = { ms: 0, at: 0, level: 0 };
-		lateMs = null;
 		controller.setSettings({ ...STRICTNESS[settings.strictness], anyOctave: settings.anyOctave, vibratoMs: VIBRATO_MS });
 		void keepAwake();
 		cutOff = null;
@@ -682,17 +697,20 @@
 	function ended(reason: string | null) {
 		beat = null;
 		stopWatch();
-		checkTiming();
+		// The player noticed the headphones going before this page did.
+		if (reason === 'paused' && player.headphonesLost) cutOff = 'headphones';
+		// One silent round of a loop is listening; after two they have probably
+		// put the phone down.
+		const nextRound = reason === 'finished' && loop !== null && (heard || silentRounds === 0);
+		// Not after a jump or a tempo change, which the trail was not sung to,
+		// nor on the way out, where nobody would see it.
+		if (!destroyed && !goingOn && !nextRound && !cutOff && (reason === 'finished' || reason === 'stopped' || reason === 'paused')) adjustTiming();
 		// Held open, a silent microphone would stay silent: open it afresh next time.
 		if (unheard === 'dead') heldMic.release();
 		restWholes = Math.min(stage?.endWholes ?? 0, Math.max(runStart, player.positionMs / (part?.msPerWholeNote || 1)));
 		void wakeLock?.release().catch(() => {});
 		wakeLock = null;
-		// The player noticed the headphones going before this page did.
-		if (reason === 'paused' && player.headphonesLost) {
-			cutOff = 'headphones';
-			heldMic.release();
-		}
+		if (cutOff) heldMic.release();
 		// However a run ends (the audio clock can jump when headphones are
 		// unplugged), the music stops with it: the button says play again.
 		player.pause();
@@ -700,10 +718,8 @@
 		if (loop) {
 			rounds = [...rounds, shown.accuracy];
 			goTo(loopSpan(barStarts, loop).from);
-			// One silent round is listening; after two they have probably put
-			// the phone down.
 			silentRounds = heard ? 0 : silentRounds + 1;
-			if (silentRounds < 2) queueMicrotask(() => void start());
+			if (nextRound) queueMicrotask(() => void start(true));
 			return;
 		}
 		// Only a whole sing-through counts as a result to beat.
@@ -742,17 +758,26 @@
 		}
 	}
 
+	/** Moves the playhead without the singer stopping: no timing change, whose
+	 * notice nobody would see. */
+	function jumpTo(wholes: number) {
+		goingOn = running;
+		goTo(wholes);
+		goingOn = false;
+	}
+
 	function restart() {
-		goTo(loop ? loopSpan(barStarts, loop).from : 0);
-		void start();
+		const wasRunning = running;
+		jumpTo(loop ? loopSpan(barStarts, loop).from : 0);
+		void start(wasRunning);
 	}
 
 	/** Two bars before the current one, singing on if a run was going. */
 	function backBars() {
 		const wasRunning = running;
 		const from = currentWholes();
-		goTo(Math.max(stage?.barStart(from, 2) ?? 0, loop ? loopSpan(barStarts, loop).from : 0));
-		if (wasRunning) void start();
+		jumpTo(Math.max(stage?.barStart(from, 2) ?? 0, loop ? loopSpan(barStarts, loop).from : 0));
+		if (wasRunning) void start(true);
 	}
 
 	let drag: { id: number; x: number; y: number; wholes: number; moved: boolean } | null = null;
@@ -852,9 +877,9 @@
 			{:else if unheard}
 				<strong role="alert">{unheard === 'dead' ? m.sing_mic_dead() : m.sing_mic_quiet()}</strong>
 				{#if !running}<button type="button" class="text-link" onclick={openMicTest}>{m.sing_mic_test()}</button>{/if}
-			{:else if SING_TIMING_VISIBLE && !running && lateMs !== null}
-				{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
-				<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
+			{:else if !running && adjustedFrom !== null}
+				{m.sing_timing_adjusted()}
+				<button type="button" class="text-link" onclick={undoTiming}>{m.markup_undo()}</button>
 			{:else if loop}
 				{m.sing_looping({ bars: barsLabel(loop) })}
 				{#if rounds.length > 0}<strong>{m.sing_round({ round: rounds.length, percent: asPercent(rounds[rounds.length - 1]) })}</strong>{/if}
@@ -1083,10 +1108,10 @@
 				{#if totals.stars === 0 && !anySung}
 					<p>{m.sing_mic_quiet()}</p>
 					<button type="button" class="btn btn-primary" onclick={openMicTest}>{m.sing_mic_test()}</button>
-				{:else if SING_TIMING_VISIBLE && lateMs !== null}
+				{:else if adjustedFrom !== null}
 					<p>
-						{lateMs > 0 ? m.sing_trail_late({ ms: lateMs }) : m.sing_trail_early({ ms: -lateMs })}
-						<button type="button" class="text-link" onclick={fixTiming}>{m.sing_trail_fix()}</button>
+						{m.sing_timing_adjusted()}
+						<button type="button" class="text-link" onclick={undoTiming}>{m.markup_undo()}</button>
 					</p>
 				{/if}
 				{#if suggestion}

@@ -4,6 +4,7 @@
 // a separate calibration. Pure.
 
 import { centsFrom } from '../pitchSession';
+import { TIMING_MS } from './singSettings';
 
 export interface SungMoment {
 	readonly wholes: number;
@@ -73,4 +74,13 @@ export function trailOffsetMs(
 	const seen = new Set<number>();
 	fit(offset, seen);
 	return seen.size >= MIN_NOTES ? offset : null;
+}
+
+/** The timing setting that puts right a trail measured `lateMs` late, or null
+ * when it can't move far enough to matter. `baseMs` is the estimated latency
+ * the setting adds to: below minus that, there is no delay left to take off. */
+export function adjustedTimingMs(timingMs: number, lateMs: number, baseMs: number): number | null {
+	const lowest = Math.max(TIMING_MS.min, -baseMs);
+	const next = Math.round(Math.min(TIMING_MS.max, Math.max(lowest, timingMs + lateMs)));
+	return Math.abs(next - timingMs) < MIN_OFFSET_MS ? null : next;
 }

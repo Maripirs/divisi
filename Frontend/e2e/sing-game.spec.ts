@@ -168,3 +168,87 @@ test('an old sing page link opens the piece in Sing mode', async ({ page }) => {
 		page.getByRole('group', { name: 'Practice mode' }).getByRole('button', { name: 'Sing' })
 	).toHaveAttribute('aria-pressed', 'true');
 });
+
+/** Makes the microphone hear what the page itself plays, `lateMs` late: with
+ * only the sung part playing, a perfect singer on a laggy device. */
+async function singBackLate(page: Page, lateMs: number) {
+	await page.addInitScript((seconds) => {
+		let heard: MediaStream | null = null;
+		const connect = AudioNode.prototype.connect as (this: AudioNode, ...args: unknown[]) => AudioNode;
+		const taps = new WeakMap<BaseAudioContext, AudioNode>();
+		AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+			if (args[0] === this.context.destination && this.context instanceof AudioContext) {
+				let tap = taps.get(this.context);
+				if (!tap) {
+					tap = new DelayNode(this.context, { maxDelayTime: 1, delayTime: seconds });
+					const out = new MediaStreamAudioDestinationNode(this.context);
+					connect.call(tap, out);
+					taps.set(this.context, tap);
+					heard ??= out.stream;
+				}
+				connect.call(this, tap);
+			}
+			return connect.apply(this, args);
+		} as typeof AudioNode.prototype.connect;
+		navigator.mediaDevices.getUserMedia = async () => heard!.clone();
+	}, lateMs / 1000);
+}
+
+const timingNotice = (page: Page) => page.getByText('Timing adjusted for your next run.');
+const storedTiming = (page: Page) =>
+	page.evaluate(() => JSON.parse(localStorage.getItem('divisi:sing-settings') ?? '{}').timingMs ?? 0);
+
+/** Opens Sing with only the soprano, the sung part, playing. */
+async function openSoloSoprano(page: Page) {
+	await openPiece(page);
+	await chooseSing(page);
+	await page.getByRole('button', { name: 'Open Practice Setup' }).click();
+	const setup = page.getByRole('complementary', { name: 'Practice Setup' });
+	await setup.getByRole('group', { name: 'Mix' }).getByRole('button', { name: 'Custom' }).click();
+	for (const slider of await setup.getByRole('slider', { name: /balance/i }).all()) {
+		const own = /soprano/i.test((await slider.getAttribute('aria-label')) ?? '');
+		await slider.fill(own ? '1' : '0');
+	}
+	await page.keyboard.press('Escape');
+}
+
+/** Sings the same stretch for a while, then pauses. */
+async function singAStretch(page: Page) {
+	await page.getByRole('slider', { name: 'Position in the piece' }).fill('0.1');
+	await page.getByRole('button', { name: 'Keep singing' }).click();
+	await expect(page.getByText('Microphone on')).toBeVisible();
+	await page.waitForTimeout(18_000);
+	await page.getByRole('button', { name: 'Pause', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Keep singing' })).toBeVisible();
+}
+
+test('sets the timing by itself after a late run, once', async ({ page }) => {
+	test.setTimeout(120_000);
+	await singBackLate(page, 250);
+	await openSoloSoprano(page);
+	await singAStretch(page);
+	await expect(timingNotice(page)).toBeVisible();
+	const timing = await storedTiming(page);
+	expect(timing).toBeGreaterThan(150);
+	expect(timing).toBeLessThan(400);
+
+	// The next run is on time, so there is nothing more to change.
+	await singAStretch(page);
+	expect(await storedTiming(page)).toBe(timing);
+	await expect(timingNotice(page)).toBeHidden();
+});
+
+test('Undo puts the timing back and leaves it alone', async ({ page }) => {
+	test.setTimeout(120_000);
+	await singBackLate(page, 250);
+	await openSoloSoprano(page);
+	await singAStretch(page);
+	await expect(timingNotice(page)).toBeVisible();
+	await page.getByRole('button', { name: 'Undo' }).click();
+	await expect(timingNotice(page)).toBeHidden();
+	expect(await storedTiming(page)).toBe(0);
+
+	await singAStretch(page);
+	expect(await storedTiming(page)).toBe(0);
+	await expect(timingNotice(page)).toBeHidden();
+});

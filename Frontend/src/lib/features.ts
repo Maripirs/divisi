@@ -10,8 +10,7 @@ export const PIECE_NOTES_VISIBLE = false;
  * back to true restores the button and the markers. */
 export const ANNOTATIONS_VISIBLE = false;
 
-/** The sing game's trail timing (the Trail timing slider in its settings and
- * the "your trail lands N ms late, Fix timing" notices), hidden from the UI
- * on 2026-12-24. A stored timing still applies; flipping this back to true
- * restores the slider and the notices. */
+/** The Trail timing slider (Settings > Advanced), hidden from the UI on
+ * 2026-12-24. The sing game sets the timing by itself after a run instead;
+ * flipping this back to true restores the slider. */
 export const SING_TIMING_VISIBLE = false;
