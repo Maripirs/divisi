@@ -5,7 +5,7 @@ import { lh } from '$lib/i18n';
 import { isPastDueDate } from '$lib/utils/dates';
 import { findAnyGuestJoinCode } from '$lib/server/guestSession';
 import { pieceHref } from '$lib/cleanUrls';
-import type { GroupOut, HomeworkOut, LibraryEntryOut, ResponsibilityDateOut } from '$lib/server/backendTypes';
+import type { GroupOut, GroupPage, GroupPageSettingOut, HomeworkOut, LibraryEntryOut, ResponsibilityDateOut } from '$lib/server/backendTypes';
 import type { PageServerLoad } from './$types';
 
 // B12: a group admin can disable the `homework`/`responsibilities` page for
@@ -23,6 +23,19 @@ async function groupJsonOrEmpty<T>(
 		if (err instanceof BackendApiError && err.status === 403) return [];
 		throw err;
 	}
+}
+
+/** The pages an admin has removed from one group. The Backend always lets an
+ * admin's own requests through, so their Home has to check the real setting.
+ * A member needs no check: the Backend already 403s a removed page. */
+async function loadRemovedPages(
+	token: string,
+	group: GroupOut,
+	fetch: typeof globalThis.fetch
+): Promise<Set<GroupPage>> {
+	if (group.role !== 'admin') return new Set();
+	const settings = await groupJsonOrEmpty<GroupPageSettingOut>(token, `/groups/${group.id}/page-settings`, fetch);
+	return new Set(settings.filter((s) => !s.enabled).map((s) => s.page));
 }
 
 /** The redirect gate keys off the session cookie, not `parent()`'s `user`:
@@ -75,13 +88,22 @@ async function loadPieceSlugs(
 
 async function loadHome(token: string, userId: string, fetch: typeof globalThis.fetch) {
 	const groups = await backendJson<GroupOut[]>(token, '/groups', undefined, fetch);
+	const removedPages = await Promise.all(groups.map((g) => loadRemovedPages(token, g, fetch)));
 	const [homeworkByGroup, pieceSlugs] = await Promise.all([
-		Promise.all(groups.map((g) => groupJsonOrEmpty<HomeworkOut>(token, `/groups/${g.id}/homework`, fetch))),
+		Promise.all(
+			groups.map((g, i) =>
+				removedPages[i].has('homework')
+					? []
+					: groupJsonOrEmpty<HomeworkOut>(token, `/groups/${g.id}/homework`, fetch)
+			)
+		),
 		loadPieceSlugs(token, groups, fetch)
 	]);
 	const responsibilitiesByGroup = await Promise.all(
-		groups.map((g) =>
-			groupJsonOrEmpty<ResponsibilityDateOut>(token, `/groups/${g.id}/responsibilities/dates`, fetch)
+		groups.map((g, i) =>
+			removedPages[i].has('responsibilities')
+				? []
+				: groupJsonOrEmpty<ResponsibilityDateOut>(token, `/groups/${g.id}/responsibilities/dates`, fetch)
 		)
 	);
 	const groupNameById = new Map(groups.map((g) => [g.id, g.name]));
