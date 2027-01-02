@@ -15,11 +15,13 @@ approved 2027-01-02.
   Home without removed pages, reordering custom pages and migration
   `f2b6d8a4c1e9` (carpool foreign key, one join code index) are all live.
   Backend on prod is `e0c8bd5`, frontend `0adc0c1` (no frontend change since).
-- Next: Sing timing (M3), waiting on the owner's choice of how a fix appears.
-  The measuring (`practice/game/timing.ts`) and a one-tap "Fix timing" notice
-  are built and shared by the piece page, but hidden since 2026-12-24 behind
-  `SING_TIMING_VISIBLE` (`Frontend/src/lib/features.ts`). Then the shared `ui/`
-  primitives (M4).
+- Sing timing (M3) is done locally, not deployed: after a run (pause or
+  finish) the game measures how late the trail lay and sets `timingMs` for the
+  next run, with a "Timing adjusted" notice and Undo. Undo also stops it until
+  the game is reopened. It skips runs cut off by unplugged headphones, and a
+  loop is only measured once it is paused. The slider stays hidden
+  (`SING_TIMING_VISIBLE`). Next: deploy it, try it on real devices, then the
+  shared `ui/` primitives (M4).
 - Rate limits (`Backend/app/core/rate_limit.py`): per visitor. The frontend
   server sends the visitor's address with a shared secret, `CLIENT_IP_SECRET`,
   set on both Render and the Cloudflare Worker; to rotate it, change both. It
@@ -198,11 +200,11 @@ drift is resolved (the `<audio>` bridge; computers play direct). Sing-along
 scoring was superseded by the sing game. Device checks live in M6.
 
 **Acceptance criteria:**
-- [ ] Sing calibrates latency per device, on the piece page as well as after a game run
-- [ ] `npm run check` / `test` / `build` green
+- [x] Sing calibrates latency per device, on the piece page as well as after a game run
+- [x] `npm run check` / `test` / `build` green
 
 **Tasks (Claude):**
-- [ ] Sing automatic latency calibration (S6): measuring and a one-tap fix are built but hidden everywhere by `SING_TIMING_VISIBLE`
+- [x] Sing automatic latency calibration (S6): sets itself after a run, with Undo, on the piece page and the standalone game
 - [ ] Score note colouring through the engine's `setNoteColors`, if still wanted (ask first)
 
 **Tasks (Human):**
