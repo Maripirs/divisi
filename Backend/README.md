@@ -209,6 +209,18 @@ go to Neon Object Storage via the `AWS_*` env vars (see `render.yaml` and
 migration runs inside the web container: a failed migration is a failed boot,
 not a blocked deploy.
 
+## Superadmin
+
+`/admin` (create and delete groups, assign their admins, answer group
+requests) is open to accounts with `users.is_superadmin` set. No API can set
+it, only SQL:
+
+```sql
+UPDATE users SET is_superadmin = true WHERE email = 'you@example.com';
+```
+
+Emails are stored lowercase. Never flag the demo group's admin account.
+
 ## Local test accounts
 
 Against the local dev Postgres (not production — see `mariapazmaluenda@gmail.com`'s

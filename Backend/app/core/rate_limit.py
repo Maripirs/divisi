@@ -1,7 +1,8 @@
 """Minimal per-IP rate limiting for B6's unauthenticated guest endpoints
-(the brute-force hardening called for in `Backend/plan.md`'s B6) and for
+(the brute-force hardening called for in `Backend/plan.md`'s B6), for
 the `/auth/login` and `/auth/register` endpoints (online password
-brute-forcing / email-enumeration hardening).
+brute-forcing / email-enumeration hardening), and for the public group
+request form (spam).
 
 Fixed-window counter, in-process memory only. Deliberately not a real
 distributed limiter (Redis, etc.): fine for a single-instance MVP behind
@@ -26,8 +27,13 @@ _MAX_REQUESTS_PER_WINDOW = 60
 _AUTH_WINDOW_SECONDS = 60
 _AUTH_MAX_REQUESTS_PER_WINDOW = 10
 
-# Shared across both buckets, keyed by `f"{bucket}:{ip}"` rather than just
-# `ip`, so the guest and auth limits never share a counter -- and so tests
+# M8: the public "request a group" form. Each hit writes a row the owner has
+# to read, so this is far tighter than the others.
+_GROUP_REQUEST_WINDOW_SECONDS = 600
+_GROUP_REQUEST_MAX_PER_WINDOW = 5
+
+# Shared across every bucket, keyed by `f"{bucket}:{ip}"` rather than just
+# `ip`, so two limits never share a counter -- and so tests
 # can reset every bucket at once by clearing this one dict (see
 # `tests/conftest.py`'s `client` fixture).
 _hits: dict[str, list[float]] = defaultdict(list)
@@ -54,3 +60,9 @@ def rate_limit_guest(request: Request) -> None:
 
 def rate_limit_auth(request: Request) -> None:
     _check_rate_limit("auth", request, _AUTH_MAX_REQUESTS_PER_WINDOW, _AUTH_WINDOW_SECONDS)
+
+
+def rate_limit_group_request(request: Request) -> None:
+    _check_rate_limit(
+        "group-request", request, _GROUP_REQUEST_MAX_PER_WINDOW, _GROUP_REQUEST_WINDOW_SECONDS
+    )

@@ -39,6 +39,7 @@ _NICKNAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 RESERVED_NICKNAMES: frozenset[str] = frozenset(
     {
         # Frontend/src/routes
+        "admin",
         "api",
         "demo-preview",
         "forgot-password",
@@ -65,7 +66,6 @@ RESERVED_NICKNAMES: frozenset[str] = frozenset(
         # Buffer
         "about",
         "account",
-        "admin",
         "app",
         "assets",
         "auth",

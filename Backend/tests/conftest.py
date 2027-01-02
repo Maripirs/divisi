@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.deps import get_current_user, require_group_creator
 from app.core import rate_limit
 from app.db import models  # noqa: F401  (register models on Base.metadata)
 from app.db import session as db_session_module
@@ -76,3 +77,18 @@ def client(monkeypatch, db_sessionmaker):
         yield c
     rate_limit._hits.clear()
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def anyone_may_create_groups():
+    """`POST /groups` is superadmin only, but most tests just need a group
+    to exist, so any signed-in user may create one here. Tests of the gate
+    itself opt out with the `real_group_gate` fixture."""
+    app.dependency_overrides[require_group_creator] = get_current_user
+    yield
+    app.dependency_overrides.pop(require_group_creator, None)
+
+
+@pytest.fixture()
+def real_group_gate(anyone_may_create_groups):
+    app.dependency_overrides.pop(require_group_creator, None)

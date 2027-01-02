@@ -1,7 +1,8 @@
 """Group routes: create groups, manage membership, role enforcement.
 
-A group's creator becomes its first admin. Only admins can add/remove
-members; a group is never left without at least one admin.
+Only a superadmin can create one (see also `app/api/routes/admin.py`). Only
+admins can add/remove members; a group is never left without at least one
+admin.
 """
 
 import re
@@ -10,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_group_creator
 from app.api.schemas import (
     GroupCreate,
     GroupDescriptionUpdate,
@@ -31,22 +32,21 @@ from app.api.schemas import (
 )
 from app.api.schemas.groups import SeasonResetIn, SeasonResetOut
 from app.core.config import get_settings
-from app.core.join_codes import generate_join_code, normalize_join_code
+from app.core.join_codes import normalize_join_code
 from app.core.rate_limit import rate_limit_guest
 from app.core.security import hash_password
 from app.db.models import Group, GroupMembership, GroupPage, GroupPageSettings, GroupRole, User
 from app.db.session import get_db
 from app.services.actors import is_group_admin
 from app.services.clean_urls import NicknameError, validate_nickname
-from app.services.groups import get_group_or_404
+from app.services.group_admin import create_group_with_admin
+from app.services.groups import get_group_or_404, remaining_admins_excluding
 from app.services.known_names import list_known_names, rename_known_name
-from app.services.pages import require_member_page_access, seed_default_page_settings
+from app.services.pages import require_member_page_access
 from app.services.participants import merge_participant
 from app.services.season import SeasonResetCategories, reset_season
 
 router = APIRouter(prefix="/groups", tags=["groups"])
-
-_JOIN_CODE_CREATE_ATTEMPTS = 5
 
 
 def _get_membership(group_id: str, user_id: str, db: Session) -> GroupMembership | None:
@@ -64,52 +64,18 @@ def _require_admin(group_id: str, current_user: User, db: Session) -> GroupMembe
     return membership
 
 
-def _remaining_admins_excluding(group_id: str, user_id: str, db: Session) -> int:
-    """How many admins this group would have left if `user_id` stopped
-    being one — shared by `remove_member` (leaving/being removed) and
-    `update_member_role` (being demoted), so a group can never end up with
-    zero admins either way."""
-    return (
-        db.query(GroupMembership)
-        .filter(
-            GroupMembership.group_id == group_id,
-            GroupMembership.role == GroupRole.admin,
-            GroupMembership.user_id != user_id,
-        )
-        .count()
-    )
-
-
 @router.post("", response_model=GroupOut, status_code=status.HTTP_201_CREATED)
 def create_group(
     payload: GroupCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_group_creator),
 ) -> GroupOut:
-    # join_code is generated here (not a column default) so a collision —
-    # astronomically unlikely at 8 chars over a 32-symbol alphabet, but not
-    # impossible — can just retry against the unique constraint instead of
-    # failing the request.
-    guest_password_hash = hash_password(payload.guest_password) if payload.guest_password else None
-    for attempt in range(_JOIN_CODE_CREATE_ATTEMPTS):
-        group = Group(
-            name=payload.name,
-            join_code=generate_join_code(),
-            guest_password_hash=guest_password_hash,
-        )
-        db.add(group)
-        try:
-            db.flush()
-            break
-        except IntegrityError:
-            db.rollback()
-            if attempt == _JOIN_CODE_CREATE_ATTEMPTS - 1:
-                raise
-    db.add(GroupMembership(group_id=group.id, user_id=current_user.id, role=GroupRole.admin))
-    # B12: seed every page's settings up front so each group has a full set
-    # of rows from creation, with no separate "does this group have settings
-    # yet" branch anywhere else.
-    seed_default_page_settings(group.id, db)
+    """Superadmin only, and the caller becomes the group's first admin. To
+    set a group up for someone else, without joining it, use
+    `POST /admin/groups`."""
+    group = create_group_with_admin(
+        name=payload.name, admin_user_id=current_user.id, guest_password=payload.guest_password, db=db
+    )
     db.commit()
     db.refresh(group)
     return _group_out(group, GroupRole.admin)
@@ -459,7 +425,7 @@ def remove_member(
     membership = _get_membership(group_id, user_id, db)
     if membership is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User is not a member")
-    if membership.role == GroupRole.admin and _remaining_admins_excluding(group_id, user_id, db) == 0:
+    if membership.role == GroupRole.admin and remaining_admins_excluding(group_id, user_id, db) == 0:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot remove the last admin")
     db.delete(membership)
     db.commit()
@@ -474,7 +440,7 @@ def update_member_role(
     current_user: User = Depends(get_current_user),
 ) -> GroupMemberOut:
     """Admin-only. Demoting the last admin is blocked the same way removing
-    them is (`_remaining_admins_excluding`) — promoting has no such risk,
+    them is (`remaining_admins_excluding`) — promoting has no such risk,
     so that direction is always allowed."""
     get_group_or_404(group_id, db)
     _require_admin(group_id, current_user, db)
@@ -484,7 +450,7 @@ def update_member_role(
     if (
         membership.role == GroupRole.admin
         and payload.role == GroupRole.member
-        and _remaining_admins_excluding(group_id, user_id, db) == 0
+        and remaining_admins_excluding(group_id, user_id, db) == 0
     ):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot demote the last admin")
     membership.role = payload.role

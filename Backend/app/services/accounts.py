@@ -69,6 +69,35 @@ NULLED_USER_COLUMNS = (
 )
 
 
+# Rows that count as "real activity" by an anonymous participant: work worth
+# keeping the row for. Each model has a `user_id` column.
+ACTIVITY_MODELS = (
+    ResponsibilitySignup,
+    Annotation,
+    TeamSignup,
+    CarpoolPost,
+    CarpoolSeatClaim,
+    CarpoolRiderInterest,
+)
+
+
+def has_activity(db: Session, user: User) -> bool:
+    return any(
+        db.query(model.id).filter(model.user_id == user.id).first() is not None
+        for model in ACTIVITY_MODELS
+    )
+
+
+def mark_claimed(user: User, db: Session) -> None:
+    """The account's owner has just set a password or signed in with Google:
+    it's theirs from here on, and every other link that could still set its
+    password stops working. Not committed."""
+    user.unclaimed = False
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None)
+    ).delete(synchronize_session=False)
+
+
 def _delete_piece(db: Session, piece: Piece) -> None:
     """A personally-owned piece and every row with a FK to it (or to its
     versions). Annotations, markup, and rehearsal notes on it can't outlive

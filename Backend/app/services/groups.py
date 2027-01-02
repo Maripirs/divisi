@@ -42,3 +42,18 @@ def require_member(group_id: str, user: User, db: Session) -> None:
 def require_admin(group_id: str, user: User, db: Session) -> None:
     if group_role(group_id, user.id, db) != GroupRole.admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
+
+
+def remaining_admins_excluding(group_id: str, user_id: str, db: Session) -> int:
+    """How many admins this group would have left if `user_id` stopped
+    being one. Shared by every route that removes or demotes one, so a
+    group can never end up with zero admins."""
+    return (
+        db.query(GroupMembership)
+        .filter(
+            GroupMembership.group_id == group_id,
+            GroupMembership.role == GroupRole.admin,
+            GroupMembership.user_id != user_id,
+        )
+        .count()
+    )

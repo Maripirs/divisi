@@ -46,37 +46,10 @@ from pathlib import Path
 # from the repo root (`python Backend/scripts/prune_anonymous_participants.py`).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.db.models import (  # noqa: E402
-    Annotation,
-    CarpoolPost,
-    CarpoolRiderInterest,
-    CarpoolSeatClaim,
-    ResponsibilitySignup,
-    TeamSignup,
-    User,
-)
+from app.db.models import User  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
-from app.services.accounts import delete_user_and_owned_data  # noqa: E402
+from app.services.accounts import delete_user_and_owned_data, has_activity  # noqa: E402
 from app.services.common import as_utc  # noqa: E402
-
-
-# Rows that count as "real activity" and keep a stale participant alive.
-# Each model has a `user_id` column pointing at the participant.
-ACTIVITY_MODELS = (
-    ResponsibilitySignup,
-    Annotation,
-    TeamSignup,
-    CarpoolPost,
-    CarpoolSeatClaim,
-    CarpoolRiderInterest,
-)
-
-
-def has_activity(db, user) -> bool:
-    return any(
-        db.query(model.id).filter(model.user_id == user.id).first() is not None
-        for model in ACTIVITY_MODELS
-    )
 
 
 def prune_anonymous_participants(db, days: int, dry_run: bool) -> dict:

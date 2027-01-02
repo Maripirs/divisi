@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
-from app.core.security import decode_access_token, decode_participant_token, pwd_ts
+from app.core.security import decode_access_token, decode_participant_token, decode_token_scope, pwd_ts
 from app.db.models import User
 from app.db.session import get_db
 
@@ -76,3 +76,39 @@ def get_optional_participant(
         return None
     user_id, _local_id = decoded
     return db.get(User, user_id)
+
+
+def _is_superadmin_session(user: User | None, token: str | None) -> bool:
+    """A scoped token (the public demo's read-only admin preview) decodes to
+    a real account, so it must never carry that account's superadmin flag."""
+    return (
+        user is not None
+        and user.is_superadmin
+        and not user.is_anonymous
+        and token is not None
+        and decode_token_scope(token) is None
+    )
+
+
+def require_superadmin(
+    token: str | None = Depends(oauth2_scheme_optional),
+    user: User | None = Depends(get_current_user_optional),
+) -> User:
+    """M8: the gate on every `/admin/*` route. Everyone else, signed in or
+    not, gets the same 404 an unknown path gives."""
+    if not _is_superadmin_session(user, token):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+    return user
+
+
+def require_group_creator(
+    token: str = Depends(oauth2_scheme),
+    user: User = Depends(get_current_user),
+) -> User:
+    """M8: who may call `POST /groups`. A 403 rather than `/admin`'s 404:
+    the route itself is no secret, and the reason is worth reading."""
+    if not _is_superadmin_session(user, token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="New groups are set up on request"
+        )
+    return user

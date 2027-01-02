@@ -31,8 +31,12 @@ Every step is idempotent: re-running after a partial failure re-uses the
 account/group/pieces/content that already exist rather than duplicating
 them, so it is safe to just run it again.
 
+Creating a group is superadmin only, and the demo admin must never be one.
+On a database without the demo group the script stops there and says what to
+create in `/admin` before running it again.
+
 IMPORTANT: group creation always mints a *random* join code (see
-`app/core/join_codes.py` and `create_group` in `app/api/routes/groups.py`),
+`app/core/join_codes.py` and `app/services/group_admin.py`),
 and there is no API to set a chosen one. So the memorable `DEMOSATB` code
 is not something this script can apply. It prints a one-line SQL statement
 for a human to run against the prod Neon DB afterwards.
@@ -335,6 +339,13 @@ def ensure_group(api: ApiClient) -> dict[str, Any]:
             dry_result={"id": "<dry-run-group-id>", "name": DEMO_GROUP_NAME, "join_code": "<random>"},
             json={"name": DEMO_GROUP_NAME},
         )
+    except RuntimeError as exc:
+        if "-> 403" not in str(exc):
+            raise
+        raise SystemExit(
+            f"Only a superadmin can create a group. Open /admin, create {DEMO_GROUP_NAME!r} with "
+            f"{DEMO_ADMIN_EMAIL} as its admin (the account exists now), then run this again."
+        ) from exc
     except DryRunSkip:
         created = {"id": "<dry-run-group-id>", "name": DEMO_GROUP_NAME, "join_code": "<random>"}
     print(f"  created group {created['id']} (join_code {created['join_code']})")

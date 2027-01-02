@@ -45,14 +45,25 @@ class User(Base):
     # a fallback resolver for when the `divisi_participant` cookie is lost but
     # localStorage survives. Only ever set on an anonymous participant row.
     anonymous_local_id: Mapped[str | None] = mapped_column(String, index=True, nullable=True)
+    # M8: the site owner's layer over every group (`/admin`). Only ever set
+    # directly in the database: no route, schema or script may write it.
+    is_superadmin: Mapped[bool] = mapped_column(default=False, server_default="false", nullable=False)
+    # M8: created from `/admin` for someone else and never taken over by them
+    # yet, i.e. its password is random and no Google sign-in has happened.
+    # While true, a superadmin may issue a new set-password link; the first
+    # password or Google sign-in clears it for good.
+    unclaimed: Mapped[bool] = mapped_column(default=False, server_default="false", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
 class PasswordResetToken(Base):
-    """A single-use, time-limited "forgot password" token. Only
-    `token_hash` (SHA-256 of the raw token) is ever stored — the raw token
-    itself only exists in the reset link (currently just logged
-    server-side, no email provider wired up yet, see `Backend/plan.md`).
+    """A single-use, time-limited token that sets an account's password:
+    "forgot password" (1 hour), or the 7-day link a superadmin hands to a
+    new group admin (`app/services/group_admin.py`). Only `token_hash`
+    (SHA-256 of the raw token) is ever stored. The raw token only exists in
+    the link: a forgot-password one is logged server-side (no email provider
+    wired up yet, see `Backend/plan.md`), a handover one is returned once in
+    the response and never logged.
     `used_at` set means the token's been spent; a null `used_at` past
     `expires_at` just means it expired unused. Old rows are never cleaned
     up (no scheduled-job runner exists in this backend yet) — an accepted
@@ -105,7 +116,7 @@ class Group(Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     # B6: lets a guest resolve this group's distributed pieces with no
     # login (`<frontend>/join/{join_code}`). Generated explicitly at
-    # creation time (app/api/routes/groups.py), not as a column default,
+    # creation time (app/services/group_admin.py), not as a column default,
     # so a rare collision can be retried against the unique constraint
     # below rather than failing silently.
     join_code: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
@@ -137,6 +148,35 @@ class Group(Base):
     # unique index.
     nickname: Mapped[str | None] = mapped_column(String, unique=True, index=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class GroupRequestStatus(str, enum.Enum):
+    open = "open"
+    approved = "approved"
+    dismissed = "dismissed"
+
+
+class GroupRequest(Base):
+    """M8: a visitor asking for a group (`POST /group-requests`, no account
+    needed), listed in `/admin` while `open`. Deliberately no FK to a user
+    or a group: the email is whatever was typed, unverified."""
+
+    __tablename__ = "group_requests"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    group_name: Mapped[str] = mapped_column(String, nullable=False)
+    requester_name: Mapped[str] = mapped_column(String, nullable=False)
+    email: Mapped[str] = mapped_column(String, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[GroupRequestStatus] = mapped_column(
+        SAEnum(GroupRequestStatus, native_enum=False),
+        nullable=False,
+        default=GroupRequestStatus.open,
+        server_default="open",
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class GroupMembership(Base):
@@ -202,7 +242,7 @@ class GroupPageSettings(Base):
     `audience` only matters while `enabled` is true, and controls whether
     the unauthenticated guest routes can reach it too (`everyone`) or it's
     members-only (`members`). Every group gets one row per page, seeded at
-    creation (see `app/api/routes/groups.py`) and backfilled for pre-B12
+    creation (see `app/services/group_admin.py`) and backfilled for pre-B12
     groups by this migration."""
 
     __tablename__ = "group_page_settings"

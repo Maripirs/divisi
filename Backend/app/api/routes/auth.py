@@ -16,6 +16,7 @@ from app.api.deps import get_current_user, get_optional_participant
 from app.api.schemas import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
+    MeOut,
     OAuthProviderStatusOut,
     ParticipantClaimOut,
     ParticipantNameUpdate,
@@ -52,7 +53,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_db
-from app.services.accounts import delete_user_and_owned_data
+from app.services.accounts import delete_user_and_owned_data, mark_claimed
 from app.services.common import as_utc
 from app.services.oauth import OAuthError, google_authorization_url, google_exchange_code
 from app.services.participants import merge_participant, resolve_participant
@@ -84,7 +85,7 @@ def login(payload: UserLogin, db: Session = Depends(get_db), _rl: None = Depends
     return Token(access_token=create_access_token(subject=user.id, password_changed_at=user.password_changed_at))
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/me", response_model=MeOut)
 def me(current_user: User = Depends(get_current_user)) -> User:
     return current_user
 
@@ -289,12 +290,21 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     )
     if record is None or record.used_at is not None or as_utc(record.expires_at) < datetime.now(timezone.utc):
         raise invalid
-    user = db.get(User, record.user_id)
+    user = db.get(User, record.user_id, with_for_update=True)
     if user is None:
+        raise invalid
+    # Conditional, so two requests racing on one link can't both spend it.
+    spent = (
+        db.query(PasswordResetToken)
+        .filter(PasswordResetToken.id == record.id, PasswordResetToken.used_at.is_(None))
+        .update({PasswordResetToken.used_at: datetime.now(timezone.utc)}, synchronize_session=False)
+    )
+    if spent != 1:
+        db.rollback()
         raise invalid
     user.hashed_password = hash_password(payload.new_password)
     user.password_changed_at = datetime.now(timezone.utc)
-    record.used_at = datetime.now(timezone.utc)
+    mark_claimed(user, db)
     db.commit()
     return {"detail": "Password updated"}
 
@@ -401,6 +411,10 @@ def oauth_callback(
             db.add(user)
             db.flush()
         db.add(OAuthAccount(user_id=user.id, provider=OAuthProvider.google, provider_user_id=profile["provider_user_id"]))
+        if user.unclaimed:
+            db.flush()
+            db.refresh(user, with_for_update=True)
+            mark_claimed(user, db)
     db.commit()
 
     access_token = create_access_token(subject=user.id, password_changed_at=user.password_changed_at)

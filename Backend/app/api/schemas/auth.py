@@ -83,6 +83,14 @@ class UserOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MeOut(UserOut):
+    """`GET /auth/me` only: the one response that carries `is_superadmin`,
+    and only about the caller, so the Frontend can show its Admin link. The
+    Backend never trusts it back (see `app.api.deps.require_superadmin`)."""
+
+    is_superadmin: bool
+
+
 class UserUpdate(BaseModel):
     """Full replace of the editable profile fields — just `name` for now
     (email changes aren't supported yet: they'd need their own re-

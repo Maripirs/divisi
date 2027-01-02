@@ -3,9 +3,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import (
+    admin,
     annotations,
     auth,
     carpool,
+    group_requests,
     group_resources,
     groups,
     guest,
@@ -73,6 +75,8 @@ app.include_router(group_resources.router)
 app.include_router(teams.router)
 app.include_router(nicknames.router)
 app.include_router(set_lists.router)
+app.include_router(group_requests.router)
+app.include_router(admin.router)
 
 
 @app.get("/health")
