@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { memberTabFromPath } from '$lib/cleanUrls';
 import type { GroupPage } from '$lib/server/backendTypes';
-import { computeGroupTabs, pickInitialTab, type GroupTabData } from './groupTabs';
+import { computeAddablePages, computeGroupTabs, pickInitialTab, type GroupTabData } from './groupTabs';
 
 const allEnabled: GroupTabData = {
 	homeworkEnabled: true,
+	tracksEnabled: true,
 	weeklyNotesEnabled: true,
 	membersEnabled: true,
 	responsibilitiesEnabled: true,
@@ -13,197 +14,84 @@ const allEnabled: GroupTabData = {
 	pageSettings: []
 };
 
+const ALL_PAGES: GroupPage[] = [
+	'homework',
+	'tracks',
+	'weekly_notes',
+	'members',
+	'responsibilities',
+	'carpool',
+	'teams',
+	'about'
+];
+
+/** What an admin gets: their own flags always read true (Backend bypass),
+ * so only the `pageSettings` rows say what's really on. */
+function adminData(on: GroupPage[]): GroupTabData {
+	return {
+		...allEnabled,
+		pageSettings: ALL_PAGES.map((page) => ({
+			page,
+			enabled: on.includes(page),
+			audience: 'members',
+			min_identity: 'anyone'
+		}))
+	};
+}
+
+const keys = (tabs: { key: string }[]) => tabs.map((t) => t.key);
+
 describe('computeGroupTabs', () => {
-	it('lists every built-in tab, in order, with About last, when every page is enabled', () => {
-		const tabs = computeGroupTabs(allEnabled, 'member');
-		expect(tabs.map((t) => t.key)).toEqual([
-			'primary',
-			'tracks',
-			'weeklyNotes',
-			'members',
-			'responsibilities',
-			'carpool',
-			'teams',
-			'about'
-		]);
+	it('lists every built-in tab, in order, with About last, when every page is on', () => {
+		const all = ['primary', 'tracks', 'weeklyNotes', 'members', 'responsibilities', 'carpool', 'teams', 'about'];
+		expect(keys(computeGroupTabs(allEnabled))).toEqual(all);
+		expect(keys(computeGroupTabs(adminData(ALL_PAGES)))).toEqual(all);
 	});
 
-	it('labels each tab the same in member and admin mode', () => {
-		const member = computeGroupTabs(allEnabled, 'member');
-		const admin = computeGroupTabs(allEnabled, 'admin');
-		expect(admin).toEqual(member);
+	it.each([
+		['homeworkEnabled', 'primary'],
+		['tracksEnabled', 'tracks'],
+		['weeklyNotesEnabled', 'weeklyNotes'],
+		['membersEnabled', 'members'],
+		['responsibilitiesEnabled', 'responsibilities'],
+		['carpoolEnabled', 'carpool'],
+		['teamsEnabled', 'teams']
+	] as const)('leaves out only the page a member finds off (%s)', (flag, key) => {
+		const tabs = keys(computeGroupTabs({ ...allEnabled, [flag]: false }));
+		expect(tabs).toEqual(keys(computeGroupTabs(allEnabled)).filter((k) => k !== key));
 	});
 
-	it('hides a built-in tab a member has no access to, but tracks/about stay unconditional', () => {
-		const tabs = computeGroupTabs({ ...allEnabled, homeworkEnabled: false, membersEnabled: false }, 'member');
-		expect(tabs.map((t) => t.key)).toEqual(['tracks', 'weeklyNotes', 'responsibilities', 'carpool', 'teams', 'about']);
+	it("goes by pageSettings, not the admin's always-true flags", () => {
+		const data = adminData(['homework', 'tracks', 'members', 'carpool', 'about']);
+		expect(keys(computeGroupTabs(data))).toEqual(['primary', 'tracks', 'members', 'carpool', 'about']);
 	});
 
-	it('hides carpool from a member when it is disabled, but tracks/about stay unconditional', () => {
-		const tabs = computeGroupTabs({ ...allEnabled, carpoolEnabled: false }, 'member');
-		expect(tabs.map((t) => t.key)).toEqual([
-			'primary',
-			'tracks',
-			'weeklyNotes',
-			'members',
-			'responsibilities',
-			'teams',
-			'about'
-		]);
+	it('gives an admin the same list a member of that group gets', () => {
+		const member = { ...allEnabled, tracksEnabled: false, teamsEnabled: false };
+		const admin = adminData(['homework', 'weekly_notes', 'members', 'responsibilities', 'carpool', 'about']);
+		expect(computeGroupTabs(admin)).toEqual(computeGroupTabs(member));
 	});
 
-	it('hides teams from a member when it is disabled, but tracks/about stay unconditional', () => {
-		const tabs = computeGroupTabs({ ...allEnabled, teamsEnabled: false }, 'member');
-		expect(tabs.map((t) => t.key)).toEqual([
-			'primary',
-			'tracks',
-			'weeklyNotes',
-			'members',
-			'responsibilities',
-			'carpool',
-			'about'
-		]);
-	});
-
-	it('admin mode shows every built-in tab regardless of the member flags', () => {
-		const tabs = computeGroupTabs(
-			{
-				homeworkEnabled: false,
-				weeklyNotesEnabled: false,
-				membersEnabled: false,
-				responsibilitiesEnabled: false,
-				carpoolEnabled: false,
-				teamsEnabled: false,
-				pageSettings: []
-			},
-			'admin'
-		);
-		expect(tabs.map((t) => t.key)).toEqual([
-			'primary',
-			'tracks',
-			'weeklyNotes',
-			'members',
-			'responsibilities',
-			'carpool',
-			'teams',
-			'about'
-		]);
-	});
-
-	it("member-mode preview reflects pageSettings' real enabled value, not the admin-bypassed *Enabled flags", () => {
-		// B12 fix: an admin's own `homeworkEnabled` etc. are always `true`
-		// (the Backend lets an admin's request through regardless), so the
-		// "view as member" preview must consult the real `page-settings` row
-		// instead when one is present.
-		const tabs = computeGroupTabs(
-			{
-				...allEnabled,
-				pageSettings: [{ page: 'homework', enabled: false, audience: 'members', min_identity: 'anyone' }]
-			},
-			'member'
-		);
-		expect(tabs.map((t) => t.key)).toEqual([
-			'tracks',
-			'weeklyNotes',
-			'members',
-			'responsibilities',
-			'carpool',
-			'teams',
-			'about'
-		]);
-	});
-
-	it("member-mode preview reflects carpool's real pageSettings enabled value too", () => {
-		const tabs = computeGroupTabs(
-			{
-				...allEnabled,
-				pageSettings: [{ page: 'carpool', enabled: false, audience: 'members', min_identity: 'anyone' }]
-			},
-			'member'
-		);
-		expect(tabs.map((t) => t.key)).toEqual([
-			'primary',
-			'tracks',
-			'weeklyNotes',
-			'members',
-			'responsibilities',
-			'teams',
-			'about'
-		]);
-	});
-
-	it("member-mode preview reflects teams' real pageSettings enabled value too", () => {
-		const tabs = computeGroupTabs(
-			{
-				...allEnabled,
-				pageSettings: [{ page: 'teams', enabled: false, audience: 'members', min_identity: 'anyone' }]
-			},
-			'member'
-		);
-		expect(tabs.map((t) => t.key)).toEqual([
-			'primary',
-			'tracks',
-			'weeklyNotes',
-			'members',
-			'responsibilities',
-			'carpool',
-			'about'
-		]);
+	it('always keeps About, even if its setting is off', () => {
+		expect(keys(computeGroupTabs(adminData([])))).toEqual(['about']);
 	});
 });
 
-describe('computeGroupTabs with onlyActivePages', () => {
-	const setting = (page: GroupPage, enabled: boolean) => ({
-		page,
-		enabled,
-		audience: 'members' as const,
-		min_identity: 'anyone' as const
-	});
-	// An admin's own `*Enabled` flags always read true (Backend bypass), so
-	// only the real `pageSettings` rows say what's actually on.
-	const fourPages: GroupTabData = {
-		...allEnabled,
-		pageSettings: [
-			setting('homework', true),
-			setting('tracks', true),
-			setting('weekly_notes', false),
-			setting('members', true),
-			setting('about', true),
-			setting('responsibilities', false),
-			setting('carpool', true),
-			setting('teams', false)
-		]
-	};
-
-	it('admin view shows only the enabled pages, plus About', () => {
-		const tabs = computeGroupTabs(fourPages, 'admin', true);
-		expect(tabs.map((t) => t.key)).toEqual(['primary', 'tracks', 'members', 'carpool', 'about']);
+describe('computeAddablePages', () => {
+	it('offers exactly the pages that are off, in strip order, each with a description', () => {
+		const addable = computeAddablePages(adminData(['homework', 'tracks', 'members', 'about']));
+		expect(addable.map((p) => p.page)).toEqual(['weekly_notes', 'responsibilities', 'carpool', 'teams']);
+		expect(addable.every((p) => p.label && p.description)).toBe(true);
 	});
 
-	it('admin view still shows every tab with the option off (the default)', () => {
-		expect(computeGroupTabs(fourPages, 'admin').map((t) => t.key)).toEqual(
-			computeGroupTabs(allEnabled, 'admin').map((t) => t.key)
-		);
-		expect(computeGroupTabs(fourPages, 'admin', false)).toHaveLength(8);
-	});
-
-	it('hides Tracks too when its page setting is off, but never About', () => {
-		const data: GroupTabData = {
-			...allEnabled,
-			pageSettings: (
-				['homework', 'tracks', 'weekly_notes', 'members', 'about', 'responsibilities', 'carpool', 'teams'] as const
-			).map((p) => setting(p, false))
-		};
-		expect(computeGroupTabs(data, 'admin', true).map((t) => t.key)).toEqual(['about']);
-	});
-
-	it('does not change member view', () => {
-		expect(computeGroupTabs(fourPages, 'member', true)).toEqual(computeGroupTabs(fourPages, 'member'));
+	it('is empty when everything is on, and never offers About', () => {
+		expect(computeAddablePages(adminData(ALL_PAGES))).toEqual([]);
+		expect(computeAddablePages(adminData([])).map((p) => p.page)).not.toContain('about');
 	});
 });
 
 describe('pickInitialTab', () => {
-	const visible = computeGroupTabs(allEnabled, 'member').map((t) => t.key);
+	const visible = computeGroupTabs(allEnabled).map((t) => t.key);
 
 	it('opens a requested tab the viewer can see', () => {
 		expect(pickInitialTab('carpool', visible, true)).toBe('carpool');
@@ -211,7 +99,7 @@ describe('pickInitialTab', () => {
 	});
 
 	it('falls back to the landing tab for a hidden, unknown, or missing request', () => {
-		const hidden = computeGroupTabs({ ...allEnabled, membersEnabled: false, carpoolEnabled: false }, 'member').map(
+		const hidden = computeGroupTabs({ ...allEnabled, membersEnabled: false, carpoolEnabled: false }).map(
 			(t) => t.key
 		);
 		expect(pickInitialTab('members', hidden, true)).toBe('primary');
@@ -221,9 +109,15 @@ describe('pickInitialTab', () => {
 	});
 
 	it('lands on tracks when homework itself is hidden, even with active homework', () => {
-		const noHomework = computeGroupTabs({ ...allEnabled, homeworkEnabled: false }, 'member').map((t) => t.key);
+		const noHomework = computeGroupTabs({ ...allEnabled, homeworkEnabled: false }).map((t) => t.key);
 		expect(pickInitialTab(null, noHomework, true)).toBe('tracks');
 		expect(pickInitialTab(memberTabFromPath('/sfcc/homework'), noHomework, true)).toBe('tracks');
+	});
+
+	it("sends an admin's link to an off page to the landing tab too", () => {
+		const on = computeGroupTabs(adminData(['homework', 'tracks', 'about'])).map((t) => t.key);
+		expect(pickInitialTab('teams', on, true)).toBe('primary');
+		expect(pickInitialTab('teams', on, false)).toBe('tracks');
 	});
 
 	it('falls back to the first visible tab when Tracks is hidden too', () => {

@@ -216,11 +216,8 @@ export const load: LayoutServerLoad = async ({ parent, locals, fetch, params, ur
 			// never 403s (the Backend's `require_member_page_access`
 			// always lets an admin through), so `homeworkEnabled` etc.
 			// stay `true` for an admin even when a page is actually
-			// disabled. That's fine for the admin's *real* view, but it
-			// means `groupTabs.ts`'s member-mode preview (an admin using
-			// the in-app "view as member" toggle, still the same
-			// request) can't tell a truly-enabled page from an
-			// admin-bypassed one without this. `GET .../page-settings`
+			// disabled. `groupTabs.ts` needs the real value to leave a page
+			// that is off out of the strip. `GET .../page-settings`
 			// itself 403s for a non-admin, so only fetched here; a
 			// non-admin doesn't need it; their own `*Enabled` flags
 			// above are already accurate for them.

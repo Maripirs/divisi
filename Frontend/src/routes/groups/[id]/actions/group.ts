@@ -6,6 +6,17 @@ import type { GroupPage, PageAudience, SeasonResetOut } from '$lib/server/backen
 import type { Actions } from '../$types';
 import { runAction } from './_shared';
 
+/** Partial on both levels: pages left out, and fields left out of a page,
+ * keep their stored value. */
+function putPageSettings(
+	token: string | null,
+	groupId: string,
+	pages: { page: GroupPage; enabled?: boolean; audience?: PageAudience }[],
+	fetch: typeof globalThis.fetch
+) {
+	return backendFetch(token, `/groups/${groupId}/page-settings`, { method: 'PUT', body: JSON.stringify({ pages }) }, fetch);
+}
+
 export const groupActions = {
 	updateGuestSettings: async ({ request, locals, fetch, params }) => {
 		const form = await request.formData();
@@ -57,30 +68,33 @@ export const groupActions = {
 		throw redirect(303, lh(nickname ? `/${nickname}/about?view=admin` : `/groups/${params.id}?tab=about&view=admin`));
 	},
 
-	// B12: admin-only replace of every page's enabled/audience in one go —
-	// the form always submits every page's current state (checkboxes for
-	// unchecked/disabled pages just don't appear in the FormData, but each
-	// page's `audience_*` <select> always does), so this builds the full set
-	// rather than a true partial patch even though the Backend endpoint
-	// itself supports one. Which pages exist is read off the submitted
-	// `audience_*` field names instead of a hand-maintained list here: a
-	// hardcoded list (missing `carpool` and `teams`, added after this was
-	// first written) silently dropped both from ever being saved even
-	// though `AboutTab.svelte`'s `PAGE_ORDER` rendered a row for each.
+	// Admin-only save of who can open each page. The form has one
+	// `audience_*` select per page that is on, and only the audience is sent,
+	// so this can't turn a page on or off. About is the exception: it can't
+	// be removed, so saving also repairs a group whose About was turned off
+	// back when that was possible.
 	updatePageSettings: async ({ request, locals, fetch, params }) => {
 		const form = await request.formData();
-		const pages = [...form.keys()]
-			.filter((key) => key.startsWith('audience_'))
-			.map((key) => key.slice('audience_'.length) as GroupPage);
-		const updates = pages.map((page) => ({
-			page,
-			enabled: form.get(`enabled_${page}`) === 'on',
-			audience: (form.get(`audience_${page}`) === 'everyone' ? 'everyone' : 'members') as PageAudience
-		}));
+		const pages = [...form.entries()]
+			.filter(([key]) => key.startsWith('audience_'))
+			.map(([key, value]) => {
+				const page = key.slice('audience_'.length) as GroupPage;
+				const audience: PageAudience = value === 'everyone' ? 'everyone' : 'members';
+				return page === 'about' ? { page, audience, enabled: true } : { page, audience };
+			});
 
-		return runAction('pageSettings', () =>
-			backendFetch(locals.token, `/groups/${params.id}/page-settings`, { method: 'PUT', body: JSON.stringify({ pages: updates }) }, fetch)
-		);
+		return runAction('pageSettings', () => putPageSettings(locals.token, params.id, pages, fetch));
+	},
+
+	// Admin-only: turn one page on or off. Its audience and its content stay
+	// as they were either way.
+	addPage: async ({ request, locals, fetch, params }) => {
+		const page = String((await request.formData()).get('page') ?? '') as GroupPage;
+		return runAction('addPage', () => putPageSettings(locals.token, params.id, [{ page, enabled: true }], fetch));
+	},
+	removePage: async ({ request, locals, fetch, params }) => {
+		const page = String((await request.formData()).get('page') ?? '') as GroupPage;
+		return runAction('removePage', () => putPageSettings(locals.token, params.id, [{ page, enabled: false }], fetch));
 	},
 
 	// Admin-only, full replace — a regular weekly rehearsal slot (e.g.

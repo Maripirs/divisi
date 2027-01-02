@@ -39,8 +39,7 @@ export interface GuestTabData {
 }
 
 /** F31/B31: the guest counterpart to `groupTabs.ts`'s `computeGroupTabs` —
- * same idea (ordered, filtered, labeled tabs), but no `mode` parameter: a
- * guest is never an admin. */
+ * same idea (ordered, filtered, labeled tabs). */
 export function computeGuestTabs(data: GuestTabData): GuestTabEntry[] {
 	const builtins: { key: GuestBuiltinTabKey; visible: boolean; label: string }[] = [
 		{ key: 'tracks', visible: true, label: m.tracks_tab_title() },

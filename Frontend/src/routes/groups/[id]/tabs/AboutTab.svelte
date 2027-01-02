@@ -8,23 +8,18 @@
 	import { lh } from '$lib/i18n';
 	import type { GroupPage, PageAudience } from '$lib/server/backendTypes';
 	import { WEEKDAY_LABELS, formatRehearsalSchedule } from '../rehearsalSchedule';
-	import { assertUngated } from '../groupTabs';
+	import { assertUngated, computeGroupTabs } from '../groupTabs';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import type { PageData, ActionData } from '../$types';
 
 	let {
 		data,
 		form,
-		mode,
-		onlyActivePages,
-		onOnlyActivePagesChange
+		mode
 	}: {
 		data: PageData;
 		form: ActionData;
 		mode: 'member' | 'admin';
-		/** Admin view's "Show only active pages" option, owned by
-		 * `+page.svelte` (it drives the tab strip there). */
-		onlyActivePages: boolean;
-		onOnlyActivePagesChange: (on: boolean) => void;
 	} = $props();
 	// This tab only ever mounts from `+page.svelte`'s non-gate branch, so
 	// `data.group`/`data.user` are always genuinely defined here: see
@@ -88,6 +83,8 @@
 	let savingGuestSettings = $state(false);
 	let savingNickname = $state(false);
 	let savingPageSettings = $state(false);
+	let removingPage = $state(false);
+	let pagesCard = $state<HTMLElement>();
 
 	// Backlog: Resources section — a stable link list, same click-to-reveal
 	// add form + `EditableCard` inline-edit pattern as Weekly Notes. One
@@ -99,45 +96,28 @@
 	let groupResourceUrlDraft = $state('');
 	let savingGroupResourceEdit = $state(false);
 
-	const PAGE_LABELS: Record<GroupPage, () => string> = {
-		homework: m.homework_tab_title,
-		tracks: m.tracks_tab_title,
-		weekly_notes: m.weekly_notes_tab_title,
-		members: m.groups_members_tab_title,
-		about: m.groups_about_tab_title,
-		responsibilities: m.responsibilities_tab_title,
-		carpool: m.carpool_tab_title,
-		teams: m.teams_tab_title
-	};
-	const PAGE_ORDER: GroupPage[] = [
-		'homework',
-		'tracks',
-		'weekly_notes',
-		'members',
-		'about',
-		'responsibilities',
-		'carpool',
-		'teams'
-	];
-	// Real two-way local state for the page-visibility form (matching the
-	// tabs' order, not the Backend's alphabetical one) — a plain one-way
-	// `checked={...}`/`selected={...}` binding here was the actual bug
-	// behind "saving page settings reset all the checkmarks": with no
-	// `bind:`, a re-render (e.g. `savingPageSettings` flipping) reapplies
-	// the checkbox's DOM property straight from `data`, discarding whatever
-	// the user had just clicked. `bind:` makes this state the source of
-	// truth instead, so a re-render has nothing to discredit it with.
-	let pageSettingsDraft = $state(
-		PAGE_ORDER.map((page) => {
-			const existing = data.pageSettings.find((s) => s.page === page);
-			return {
-				page,
-				enabled: existing?.enabled ?? true,
-				audience: (existing?.audience ?? 'members') as PageAudience
-			};
-		})
+	// The pages that are on, in the strip's order, one row each.
+	const pagesOn = $derived(computeGroupTabs(data));
+	// Real two-way local state for who can open each page: a plain one-way
+	// `selected={...}` was the actual bug behind "saving page settings reset
+	// everything". With no `bind:`, a re-render (e.g. `savingPageSettings`
+	// flipping) reapplies the DOM property straight from `data`, discarding
+	// whatever the user had just picked.
+	// svelte-ignore state_referenced_locally
+	let audienceDraft = $state<Partial<Record<GroupPage, PageAudience>>>(
+		Object.fromEntries(data.pageSettings.map((s) => [s.page, s.audience]))
 	);
 
+	const submitRemovePage: SubmitFunction = () => {
+		removingPage = true;
+		return async ({ result, update }) => {
+			await update({ reset: false });
+			removingPage = false;
+			// The pressed button went away with its row, so keep the keyboard
+			// user's place in this card.
+			if (result.type === 'success') pagesCard?.focus({ preventScroll: true });
+		};
+	};
 </script>
 
 <div class="content-narrow">
@@ -420,11 +400,9 @@
 		</form>
 	</section>
 
-	<section class="card">
-		<p class="card-eyebrow">{m.groups_page_visibility()}</p>
-		<p class="card-note">
-			{m.groups_page_visibility_note()}
-		</p>
+	<section class="card" tabindex="-1" aria-labelledby="pages-card-title" bind:this={pagesCard}>
+		<p class="card-eyebrow" id="pages-card-title">{m.groups_pages_title()}</p>
+		<p class="card-note">{m.groups_pages_note()}</p>
 		<form
 			method="POST"
 			action="?/updatePageSettings"
@@ -436,28 +414,40 @@
 					// `form.reset()` on success — fine for a one-shot
 					// "type something, submit, clear it" form, but wrong
 					// here: this form stays visible after saving, and a
-					// native reset snaps every checkbox/select back to
-					// its bare-markup default (unchecked / first option)
+					// native reset snaps every select back to its
+					// bare-markup default (the first option)
 					// since `bind:` values aren't written as literal
-					// `checked`/`selected` attributes. The real
-					// `pageSettingsDraft` state (and the actual saved
-					// data) is untouched either way — this was a purely
-					// visual "my toggles reset" bug. `reset: false` is
-					// SvelteKit's own escape hatch for exactly this.
+					// `selected` attributes. The real `audienceDraft`
+					// state (and the actual saved data) is untouched either way:
+					// this was a purely visual "my choices reset" bug.
+					// `reset: false` is SvelteKit's own escape hatch for it.
 					await update({ reset: false });
 				};
 			}}
 		>
-			{#each pageSettingsDraft as setting (setting.page)}
+			{#each pagesOn as p (p.page)}
 				<div class="page-setting-row">
-					<label class="checkline">
-						<input type="checkbox" name="enabled_{setting.page}" bind:checked={setting.enabled} />
-						<span>{PAGE_LABELS[setting.page]()}</span>
-					</label>
-					<select name="audience_{setting.page}" bind:value={setting.audience}>
+					<span>{p.label}</span>
+					<select
+						name="audience_{p.page}"
+						aria-label={m.groups_page_audience_label({ page: p.label })}
+						bind:value={() => audienceDraft[p.page] ?? 'members', (v) => (audienceDraft[p.page] = v)}
+					>
 						<option value="members">{m.groups_members_only()}</option>
 						<option value="everyone">{m.groups_everyone_guests_too()}</option>
 					</select>
+					<!-- About has no Remove: these settings live there. -->
+					{#if p.page !== 'about'}
+						<button
+							type="submit"
+							form="remove-page"
+							class="text-link text-link--danger"
+							name="page"
+							value={p.page}
+							aria-label={m.groups_page_remove_label({ page: p.label })}
+							disabled={removingPage}>{m.groups_page_remove()}</button
+						>
+					{/if}
 				</div>
 			{/each}
 
@@ -473,19 +463,15 @@
 			</button>
 		</form>
 
-		<!-- Outside the form on purpose: a per-browser display preference
-		     for this admin's own tab strip, applied instantly, never saved
-		     to the group. It follows the *saved* settings above, not the
-		     unsaved checkboxes. -->
-		<label class="checkline admin-pages-pref">
-			<input
-				type="checkbox"
-				checked={onlyActivePages}
-				onchange={(e) => onOnlyActivePagesChange(e.currentTarget.checked)}
-			/>
-			<span>{m.groups_admin_only_active_pages()}</span>
-		</label>
-		<p class="card-note">{m.groups_admin_only_active_pages_note()}</p>
+		<!-- Its buttons are in the rows above, tied in by `form="remove-page"`:
+		     a form can't nest, and removing must not submit unsaved audiences. -->
+		<form id="remove-page" method="POST" action="?/removePage" use:enhance={submitRemovePage}></form>
+		{#if form?.form === 'removePage' && form?.error}
+			<p class="error" role="alert">{form.error}</p>
+		{/if}
+		{#if form?.form === 'removePage' && form?.success}
+			<p class="success" role="status">{m.groups_page_removed()}</p>
+		{/if}
 	</section>
 
 	<!-- Danger zone, kept last on purpose. Every category but "archive
@@ -657,22 +643,28 @@
 		color: var(--text);
 	}
 
+	/* Fixed last column, so the selects line up on About's row too, which
+	   has no Remove. */
 	.page-setting-row {
-		display: flex;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto 4rem;
 		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
+		gap: 0.35rem 0.75rem;
 		padding: 0.35rem 0;
 	}
 
-	.page-setting-row select {
-		flex: 0 0 auto;
+	.page-setting-row .text-link {
+		justify-self: end;
 	}
 
-	.admin-pages-pref {
-		margin-top: 0.75rem;
-		padding-top: 0.75rem;
-		border-top: 1px solid var(--border);
+	@media (max-width: 30rem) {
+		.page-setting-row {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
+
+		.page-setting-row select {
+			grid-area: 2 / 1 / 3 / -1;
+		}
 	}
 
 	.danger-zone {

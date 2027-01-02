@@ -46,6 +46,7 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 			gate: parentData.gate,
 			homework: [],
 			tracks: [],
+			tracksEnabled: false,
 			setLists: [],
 			schedules: [],
 			pageSettings: [],
@@ -65,14 +66,18 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 	}
 
 	try {
-		const [library, setLists] = await Promise.all([
+		const [library, { data: setLists, tracksEnabled }] = await Promise.all([
 			backendJson<LibraryEntryOut[]>(locals.token, '/library/pieces', undefined, fetch),
-			// An extra on the Tracks tab: a page switched off for members (403),
-			// or a Backend from before set lists (404), only means none show.
-			backendJson<SetListOut[]>(locals.token, `/groups/${group.id}/set-lists`, undefined, fetch).catch((err) => {
-				if (err instanceof BackendApiError) return [];
-				throw err;
-			})
+			// An extra on the Tracks tab, so a failure only means none show,
+			// except a 403: that's how a member learns Tracks itself is off
+			// (an admin never gets one, and reads `pageSettings` instead).
+			backendJson<SetListOut[]>(locals.token, `/groups/${group.id}/set-lists`, undefined, fetch).then(
+				(data) => ({ data, tracksEnabled: true }),
+				(err) => {
+					if (err instanceof BackendApiError) return { data: [], tracksEnabled: err.status !== 403 };
+					throw err;
+				}
+			)
 		]);
 
 		// Admin-only management data — this endpoint 403s for a non-admin, so
@@ -126,6 +131,7 @@ export const load: PageServerLoad = async ({ parent, locals, fetch, url }) => {
 				pieceSlug: hw.piece_id ? (trackSlugById.get(hw.piece_id) ?? null) : null
 			})),
 			tracks,
+			tracksEnabled,
 			setLists,
 			schedules,
 			pageSettings,

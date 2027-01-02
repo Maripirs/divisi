@@ -2,31 +2,27 @@ import { m } from '$lib/paraglide/messages';
 import type { GroupOut, GroupPage, GroupPageSettingOut } from '$lib/server/backendTypes';
 import type { SessionUser } from '../../+layout.server';
 
-/** The eight built-in tabs, in their fixed display order. `+page.svelte`
- * switches between these with local `$state` (zero navigation).
- *
- * B31/F36: `carpool` joined this list as a built-in tab, promoted from the
- * generic `GroupCustomPage` system (its one and only template), which the
- * Backend dropped entirely. `teams` joined later the same way structurally
- * (a plain built-in tab, gated by `realEnabled` below like every other one
- * here) but for a different reason: it's a genuinely new page, not a
- * promotion — it started life as a frontend-only localStorage prototype
- * with no Backend model at all, and only got a real `GroupPage` value once
- * that design settled (see `TeamsTab.svelte`'s own doc comment). There is no
- * more per-group "which custom pages exist" question to answer, so unlike
- * every version of this file before F36, a tab entry is always exactly one
- * of these eight — no separate slug-addressed branch. */
+/** The eight built-in tabs. `+page.svelte` switches between these with local
+ * `$state` (zero navigation). */
 export type BuiltinTabKey = 'primary' | 'tracks' | 'weeklyNotes' | 'members' | 'responsibilities' | 'carpool' | 'teams' | 'about';
 
 export interface GroupTabEntry {
-	label: string;
 	key: BuiltinTabKey;
+	/** The Backend page this tab shows, as `page-settings` names it. */
+	page: GroupPage;
+	label: string;
 }
 
-/** What `+page.server.ts` (via its `+layout.server.ts` parent) has on hand
- * to compute this list. */
+/** One row of the admin's "Add page" menu. */
+export interface AddablePage extends GroupTabEntry {
+	description: string;
+}
+
+/** What `+page.server.ts` (with its `+layout.server.ts` parent) has on hand
+ * to compute these lists. */
 export interface GroupTabData {
 	homeworkEnabled: boolean;
+	tracksEnabled: boolean;
 	weeklyNotesEnabled: boolean;
 	membersEnabled: boolean;
 	responsibilitiesEnabled: boolean;
@@ -34,27 +30,76 @@ export interface GroupTabData {
 	teamsEnabled: boolean;
 	/** B12's real, admin-set per-page `enabled` value (`GET
 	 * .../page-settings`, admin-only). Empty for a non-admin caller, whose
-	 * own `*Enabled` flags above are already accurate for them (see
-	 * `realEnabled` below). For an admin, this is the only accurate source:
-	 * their own `*Enabled` flags above always read `true` because the
-	 * Backend lets an admin's request through regardless of a page's real
-	 * setting. */
+	 * own `*Enabled` flags above are already accurate for them. For an
+	 * admin, this is the only accurate source: their own `*Enabled` flags
+	 * always read `true` because the Backend lets an admin's request through
+	 * regardless of a page's real setting. */
 	pageSettings: GroupPageSettingOut[];
 }
 
-/** Looks up `page`'s real, admin-set `enabled` value out of
- * `data.pageSettings`. Falls back to `fallback` (one of the `*Enabled`
- * flags) when no matching row exists, which is always the case for a
- * non-admin caller (`pageSettings` is `[]` for them) — their `*Enabled`
- * flags are already correct, so the fallback is exactly right for them. For
- * an admin, a matching row is always present (the Backend returns all
- * seven pages) and wins over `fallback`, which is what lets `mode ===
- * 'member'` (the in-app "view as member" preview, still a real admin
- * request under the hood) reflect the actual setting instead of the
- * admin's own always-true bypassed fetch. */
-function realEnabled(data: GroupTabData, page: GroupPage, fallback: boolean): boolean {
-	const setting = data.pageSettings.find((s) => s.page === page);
-	return setting ? setting.enabled : fallback;
+/** Every page that can be added or removed, in strip order. About isn't
+ * here: it is always on, since the group's settings live there. */
+const OPTIONAL_PAGES: {
+	key: BuiltinTabKey;
+	page: GroupPage;
+	label: () => string;
+	description: () => string;
+	/** The caller's own flag, for when `pageSettings` has no row. */
+	flag: (data: GroupTabData) => boolean;
+}[] = [
+	{
+		key: 'primary',
+		page: 'homework',
+		label: m.homework_tab_title,
+		description: m.groups_add_page_homework_desc,
+		flag: (d) => d.homeworkEnabled
+	},
+	{
+		key: 'tracks',
+		page: 'tracks',
+		label: m.tracks_tab_title,
+		description: m.groups_add_page_tracks_desc,
+		flag: (d) => d.tracksEnabled
+	},
+	{
+		key: 'weeklyNotes',
+		page: 'weekly_notes',
+		label: m.weekly_notes_tab_title,
+		description: m.groups_add_page_weekly_notes_desc,
+		flag: (d) => d.weeklyNotesEnabled
+	},
+	{
+		key: 'members',
+		page: 'members',
+		label: m.groups_members_tab_title,
+		description: m.groups_add_page_members_desc,
+		flag: (d) => d.membersEnabled
+	},
+	{
+		key: 'responsibilities',
+		page: 'responsibilities',
+		label: m.responsibilities_tab_title,
+		description: m.groups_add_page_responsibilities_desc,
+		flag: (d) => d.responsibilitiesEnabled
+	},
+	{
+		key: 'carpool',
+		page: 'carpool',
+		label: m.carpool_tab_title,
+		description: m.groups_add_page_carpool_desc,
+		flag: (d) => d.carpoolEnabled
+	},
+	{
+		key: 'teams',
+		page: 'teams',
+		label: m.teams_tab_title,
+		description: m.groups_add_page_teams_desc,
+		flag: (d) => d.teamsEnabled
+	}
+];
+
+function isOn(data: GroupTabData, { page, flag }: (typeof OPTIONAL_PAGES)[number]): boolean {
+	return data.pageSettings.find((s) => s.page === page)?.enabled ?? flag(data);
 }
 
 /** `data.group`/`data.user` are typed `GroupOut | undefined` /
@@ -80,69 +125,23 @@ export function assertUngated<T extends { group?: GroupOut; user?: SessionUser |
 	}
 }
 
-/** F31/B31: the ordered, filtered, labeled tab list for the main group
- * page. Fixed order: Homework, Pieces, Weekly Notes, Members,
- * Responsibilities, Carpool, Teams, About. Carpool sits in the slot the old
- * single "Pages" list-tab used to occupy, back when it was the one custom
- * page any group could create; Teams just slots in after it as the next
- * built-in page to ship.
- *
- * `mode === 'admin'` bypasses every built-in page's member-visibility gate
- * (mirrors the Backend's own admin-always-passes rule) — see `+page.svelte`'s
- * own comment on why admin mode is a *view*, not tied to the caller's real
- * role. Labels never depend on `mode`: admin mode adds tabs, it never
- * renames them.
- *
- * `onlyActivePages` is the admin view's opt-in "Show only active pages"
- * option (remembered per browser, see `adminPagesPref.ts`): with it, admin
- * mode drops every page whose real B12 setting is off, Tracks included
- * (unlike member mode, where Tracks is unconditional), so the strip matches
- * the handful of pages the group actually uses. About always stays, since
- * that's where the pages get turned back on. Ignored in member mode, which
- * already filters by those same settings. */
-export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin', onlyActivePages = false): GroupTabEntry[] {
-	const bypass = mode === 'admin' && !onlyActivePages;
-	const builtins: { key: BuiltinTabKey; visible: boolean; label: string }[] = [
-		{
-			key: 'primary',
-			visible: bypass || realEnabled(data, 'homework', data.homeworkEnabled),
-			label: m.homework_tab_title()
-		},
-		{
-			key: 'tracks',
-			visible: mode === 'member' || bypass || realEnabled(data, 'tracks', true),
-			label: m.tracks_tab_title()
-		},
-		{
-			key: 'weeklyNotes',
-			visible: bypass || realEnabled(data, 'weekly_notes', data.weeklyNotesEnabled),
-			label: m.weekly_notes_tab_title()
-		},
-		{
-			key: 'members',
-			visible: bypass || realEnabled(data, 'members', data.membersEnabled),
-			label: m.groups_members_tab_title()
-		},
-		{
-			key: 'responsibilities',
-			visible: bypass || realEnabled(data, 'responsibilities', data.responsibilitiesEnabled),
-			label: m.responsibilities_tab_title()
-		},
-		{
-			key: 'carpool',
-			visible: bypass || realEnabled(data, 'carpool', data.carpoolEnabled),
-			label: m.carpool_tab_title()
-		},
-		{
-			key: 'teams',
-			visible: bypass || realEnabled(data, 'teams', data.teamsEnabled),
-			label: m.teams_tab_title()
-		}
+/** The group page's tab list: every page that is on, in order, then About.
+ * The same for a member and for an admin in either view. */
+export function computeGroupTabs(data: GroupTabData): GroupTabEntry[] {
+	return [
+		...OPTIONAL_PAGES.filter((p) => isOn(data, p)).map(({ key, page, label }) => ({ key, page, label: label() })),
+		{ key: 'about', page: 'about', label: m.groups_about_tab_title() }
 	];
+}
 
-	const about: GroupTabEntry = { key: 'about', label: m.groups_about_tab_title() };
-
-	return [...builtins.filter((b) => b.visible).map(({ key, label }) => ({ key, label })), about];
+/** The pages that are off, for the admin's "Add page" menu. */
+export function computeAddablePages(data: GroupTabData): AddablePage[] {
+	return OPTIONAL_PAGES.filter((p) => !isOn(data, p)).map(({ key, page, label, description }) => ({
+		key,
+		page,
+		label: label(),
+		description: description()
+	}));
 }
 
 /** The tab the group page opens on. A requested tab (`?tab=`, or the clean
@@ -151,8 +150,7 @@ export function computeGroupTabs(data: GroupTabData, mode: 'member' | 'admin', o
  * quietly falls back to the default landing tab instead of erroring:
  * Homework while there's active homework to do, otherwise Rehearsal
  * Tracks (also when Homework itself is hidden), or the first visible tab
- * when Tracks is hidden too (only possible in the admin view's "only
- * active pages" strip, see `computeGroupTabs`). */
+ * when Tracks is hidden too. */
 export function pickInitialTab(
 	requested: string | null,
 	visible: readonly BuiltinTabKey[],
