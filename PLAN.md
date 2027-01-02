@@ -6,7 +6,8 @@ Backend is FastAPI/Postgres (Render + Neon); frontend is SvelteKit
 (Cloudflare Workers). The iOS app is paused, recoverable from tag
 `pre-cleanup-audit-20260914`; keep pure-algorithm code platform-free.
 
-**Current milestone:** PDF to score
+**Current milestone:** Page list and Add page (M7), then M8 and M9. PDF to
+score (M1) waits on a real scan.
 
 ## Handoff
 
@@ -243,6 +244,84 @@ Human-only checks on real devices and accounts.
 - [ ] Guest name-match reconnect on a real phone or second browser
 - [ ] Carpool board and guest posting; carpool map once a Google Maps API key is set
 - [ ] Lyric generation on "The Challenge of Thor": generate, review, AI-edit spot fixes, approve
+
+### M7 Page list and Add page [~]
+
+Decided 2027-01-02. Admins see only the pages that are on, and add the rest
+when they want them. "On" is the existing `GroupPageSettings.enabled`;
+removing a page turns it off and never deletes its data.
+
+**Acceptance criteria:**
+- [ ] Admin and member views list the same pages; no off page shows in either
+- [ ] "+ Add page" at the end of the admin tab strip offers every built-in page that is off; adding one opens it
+- [ ] A page can be removed from Settings, and adding it back restores its content
+- [ ] A new group starts with Homework, Tracks, Members and About; existing groups keep what they have on
+- [ ] Backend pytest and frontend `check` / `test` / `build` green
+
+**Tasks (Claude):**
+- [ ] Backend: seed all 8 rows, only the 4 starters enabled; demo seed keeps every page on; tests
+- [ ] Frontend: drop the admin bypass and "Show only active pages" (`adminPagesPref.ts`); Add page menu; Pages card with audience and Remove; en and es strings
+
+**Tasks (Human):**
+- [ ] Remove Teams from the groups that don't use it
+
+### M8 God admin [ ]
+
+Decided 2027-01-02. `User.is_superadmin`, set only in the database, never
+accepted or changed by any API. Accounts are handed over with a single-use
+set-password link, never a temporary password.
+
+**Acceptance criteria:**
+- [ ] `/admin` lists every group; anyone but a superadmin gets a 404, in the page and in every route behind it
+- [ ] Create a group with its first admin by email, without the superadmin becoming a member
+- [ ] Add and remove a group's admins by email; an unknown email creates the account and returns a 7-day single-use link to copy
+- [ ] An email that already has an account gets no link, and its password is untouched
+- [ ] Delete a group after typing its name; no rows or stored files are left behind, other groups and all accounts intact
+- [ ] `POST /groups` is superadmin only; `/groups/new` tells everyone else how to request a group
+- [ ] Migration checked from scratch on real Postgres
+
+**Tasks (Claude):**
+- [ ] Migration and `require_superadmin` dependency
+- [ ] Set-password link on `PasswordResetToken` with its own expiry; the raw token is never logged
+- [ ] Group deletion service covering every table that points at a group (`carpool_events.group_id` has no FK on prod, see Backlog) and stored files
+- [ ] Admin routes, `/admin` page, request-a-group message
+
+**Tasks (Human):**
+- [ ] Decide where a group request goes (email address or form)
+- [ ] Confirm the owner account before the flag is set on prod
+
+### M9 Page builder [ ]
+
+Decided 2027-01-02. A custom page is a title plus an ordered stack of
+blocks. v1 blocks: Text, Checklist (ticks stay in the browser), Sign-up
+(names visible to everyone who can see the page), Poll (totals to everyone,
+names to admins). No columns, styling, nesting or raw HTML. The old
+`GroupCustomPage` (B23, dropped in B31) had one fixed template per page;
+this has blocks instead.
+
+**Adding a block type must touch only its own files plus one registry line
+on each side, with no migration:**
+- `group_pages`: group, title, slug, position, audience, min identity.
+- `page_blocks`: page, `type` (plain string, no DB enum or check), position, `config` JSON.
+- `block_responses`: block, `item_id`, user, `value` JSON. Shared by every block that stores answers.
+- Every item in a config has a stable id, so rewording keeps its ticks and answers.
+- Backend registry, type to handler: config schema, whether it takes responses, response rules (limits, single or multiple), and what each viewer may see. Routes, permissions, ordering and deletion are generic and never branch on type.
+- Frontend registry, type to label, icon, empty config, View and Editor components. The page and the Add block menu loop over it; an unknown type renders nothing instead of breaking the page.
+
+**Acceptance criteria:**
+- [ ] Admin creates a blank page from Add page, then adds, edits, reorders and deletes blocks
+- [ ] Members and, on an open page, guests can sign up and vote; guests reuse the anonymous participant identity
+- [ ] Sign-up limits hold under simultaneous requests
+- [ ] A non-admin's response payload never contains poll voters' names
+- [ ] Rewording an item keeps its responses; deleting one that has responses asks first
+- [ ] Merging or deleting an account, season reset and group deletion all handle responses
+- [ ] A test registers a throwaway block type and runs it through the generic routes, proving the extension point
+
+**Tasks (Claude):**
+- [ ] Tables, registry and generic routes, with Text and Checklist
+- [ ] Page view and editor, tab strip and Add page entry, clean URLs
+- [ ] Responses, with Sign-up and Poll
+- [ ] Guest access
 
 ## Backlog
 
