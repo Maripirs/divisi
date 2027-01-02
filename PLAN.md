@@ -265,7 +265,7 @@ removing a page turns it off and never deletes its data.
 **Tasks (Human):**
 - [ ] Remove Teams from the groups that don't use it
 
-### M8 God admin [ ]
+### M8 God admin [~]
 
 Decided 2027-01-02. `User.is_superadmin`, set only in the database, never
 accepted or changed by any API. Accounts are handed over with a single-use
