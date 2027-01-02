@@ -1,9 +1,8 @@
 """M8: deleting a whole group and every row that belongs to it.
 
 No DB-level cascades in this codebase (see `models.py`), so every child row
-is deleted by hand, leaves first. Two kinds of row have no foreign key to
-complain if they're missed: a group's pieces (`Piece.owner_id` is
-polymorphic) and, in the migrated database, `carpool_events.group_id`.
+is deleted by hand, leaves first. A group's pieces have no foreign key to
+complain if they're missed (`Piece.owner_id` is polymorphic).
 `tests/test_group_deletion.py` fails if a new FK to `groups.id` shows up
 that this doesn't know about.
 
