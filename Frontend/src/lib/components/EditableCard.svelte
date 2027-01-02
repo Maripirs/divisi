@@ -165,7 +165,7 @@
 		cursor: pointer;
 	}
 
-	.icon-btn:hover {
+	.icon-btn:hover:where(:not(:disabled)) {
 		opacity: 0.7;
 	}
 

@@ -41,11 +41,11 @@
 		background: var(--surface-2);
 	}
 
-	.icon-btn:hover {
+	.icon-btn:hover:where(:not(:disabled)) {
 		background: var(--surface-2);
 	}
 
-	.icon-btn--tinted:hover {
+	.icon-btn--tinted:hover:where(:not(:disabled)) {
 		background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
 	}
 

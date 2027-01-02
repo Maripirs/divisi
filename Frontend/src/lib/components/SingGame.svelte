@@ -1737,13 +1737,13 @@
 		font-weight: 700;
 	}
 
-	.btn:hover {
+	.btn:hover:where(:not(:disabled)) {
 		border-color: var(--accent);
 		background: var(--surface-2);
 	}
 
 	.btn-primary,
-	.btn-primary:hover {
+	.btn-primary:hover:where(:not(:disabled)) {
 		border-color: var(--accent);
 		background: var(--accent);
 		color: var(--accent-contrast);

@@ -285,7 +285,7 @@
 	cursor: pointer;
 }
 
-.btn:hover {
+.btn:hover:where(:not(:disabled)) {
 	border-color: var(--accent);
 	background: var(--surface-2);
 }
@@ -296,7 +296,7 @@
 	color: var(--accent-contrast);
 }
 
-.btn-primary:hover {
+.btn-primary:hover:where(:not(:disabled)) {
 	background: var(--accent-hover);
 	border-color: var(--accent-hover);
 }
@@ -307,7 +307,7 @@
 	background: transparent;
 }
 
-.btn-danger:hover {
+.btn-danger:hover:where(:not(:disabled)) {
 	background: color-mix(in srgb, var(--danger) 12%, var(--surface) 88%);
 	border-color: var(--danger);
 }
